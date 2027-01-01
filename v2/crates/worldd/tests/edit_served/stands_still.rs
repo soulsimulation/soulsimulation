@@ -137,7 +137,10 @@ fn nobody_is_shut_in_by_what_the_world_puts_up() {
         until: Some(75),
         ..Beside::default()
     };
-    let lay = somewhere(plan, 5);
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
+    let slots = entry.get("slots").and_then(J::obj).unwrap();
+    let lay: Vec<_> = slots.iter().map(|(l, _)| (l.clone(), lies(l))).collect();
     let crew = Crew::of(vec![USUAL]);
     let came = goes_up_beside("still-shut", plan, &lay, &crew, &beside, 12);
     assert!(came.set >= 12 && forced(&came) >= 6, "{came:?}");
