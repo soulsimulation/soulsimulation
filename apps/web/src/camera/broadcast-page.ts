@@ -32,6 +32,8 @@ export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: Mov
 export type StageRound = { round: Step; lead: string; souls: string[] };
 /** What a body is drawn doing that is no beat (follow-page.ts `PLAIN`): a change to anything else is a Soul acting. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
+/** #10938: how high the head of one who sits, and of one who stands, reaches (m). */
+const SITS = 1.35, STANDS = 1.8;
 /** #10938: the planner finds no place for a floor's picture for so long (s): the choice is given up. */
 const STUCK = 4;
 /** The activity of one asleep on the ground (people/asleep-pose.ts), and how much lower than one who stands it is measured (m). */
@@ -226,13 +228,16 @@ export class BroadcastStage {
     }
     this.rounded = false;
     let input: SubjectIn | null;
-    const faces = (g: { members: readonly { id: string }[] }, first: string) => g.members.map((m) => m.id).sort((x, y) => +(y === first) - +(x === first)).flatMap((id) => { const o = f.entities[id]; return o?.p && typeof o.yaw === 'number' ? [o.p[0], o.p[2], o.yaw, 1] : []; });
+    // (#10938, #12126: of one who has the floor, that one's face is looked for, not the most faces: the speaker was filmed from behind)
+    const told = (g: { members: readonly { id: string }[] }, first: string) => g.members.map((m) => m.id).sort((x, y) => +(y === first) - +(x === first)).flatMap((id) => { const o = f.entities[id]; return o?.p && typeof o.yaw === 'number' ? [o] : []; });
+    const faces = (g: { members: readonly { id: string }[] }, first: string) => told(g, first).flatMap((o) => [o.p[0], o.p[2], o.yaw as number, 1]);
+    const tops = (g: { members: readonly { id: string }[] }, first: string) => told(g, first).map((o) => o.p[1] + ((typeof o.activity === 'string' && /^(sit|rest)/.test(o.activity)) || o.state?.baseActivity === 'sit' ? SITS : STANDS));
     if (b.kind === 'scene') {
       if (scene) { this.follow.asScene(); input = { ...scene.input, direct: true, scene: { ...scene.scene, faces: faces(scene, choice.focus), ...(b.wide ? { wide: true } : {}) } }; }
       else input = null;
     } else {
       const own = this.follow.subject({ ...f, id: b.lead });
-      input = own ? { ...own, direct: true, ...(b.kind === 'member' && scene ? { scene: { ...scene.scene, faces: faces(scene, b.lead) } } : {}) } : null;
+      input = own ? { ...own, direct: true, ...(b.kind === 'member' && scene ? { scene: { ...scene.scene, faces: held ? faces(scene, b.lead).map((x, i) => (i > 3 && i % 4 === 3 ? 0 : x)) : faces(scene, b.lead), ...(held ? { tops: tops(scene, b.lead) } : {}) } } : {}) } : null;
     }
     if (!input) { this.leave(); return null; }
     // no jump cuts: when every Soul of the subject is in the picture already, a new lead is cut to only for a clear

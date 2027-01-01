@@ -21,7 +21,7 @@ test('an activity somebody has the floor of is offered with who has it first; on
   assert.deepEqual(new FloorPage().on([talk(['bob'])], (id) => id === 'bob', none, 0), [], 'one alone is filmed as ever');
 });
 
-test('a talk: the whole, the speaker, the screen soon after a new slide, the speaker, the whole now and then and at the end; no picture shorter than 6 s', () => {
+test('a talk: the whole, the speaker, the screen soon after a new slide, the speaker, the whole now and then and at the end; no picture shorter than 8 s', () => {
   const p = new FloorPage(), cuts: [number, string, string][] = []; let was: unknown = null, cut = -Infinity;
   for (let t = 0; t < 90; t += .25) {
     const on = p.on(t < 60 ? [talk(['bob'], t < 20 ? '1' : '2')] : [], yes, none, t), c = on[0]; if (!c) break;
@@ -31,7 +31,7 @@ test('a talk: the whole, the speaker, the screen soon after a new slide, the spe
   }
   assert.deepEqual(cuts.map((c) => c.slice(1)).filter((c, i, l) => i === 0 || c.join() !== l[i - 1]!.join()), [['scene', 'g'], ['member', 'bob'], ['sign', 'bob'], ['member', 'bob'], ['scene', 'g'], ['member', 'bob'], ['scene', 'g']]);
   const s = cuts.find((c) => c[1] === 'sign')![0]; assert.ok(s > 20 && s <= 24, `the screen at ${s}`);
-  for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i]![0] - cuts[i - 1]![0] >= 6, `${cuts[i - 1]} to ${cuts[i]}`);
+  for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i]![0] - cuts[i - 1]![0] >= 8, `${cuts[i - 1]} to ${cuts[i]}`);
 });
 
 test('a screen that can be read from nowhere is left out: whoever has the floor is filmed, and it is not asked for again until it changes', () => {

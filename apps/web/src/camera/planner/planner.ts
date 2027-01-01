@@ -163,6 +163,8 @@ export const USED = { worse: 0.1 };
  *  `mid` from the middle of the frame (in its half width), or `side` where it is `larger` times the Soul the shot is about.
  *  Of two, the camera's side of the line between them counts from `line` off it. */
 export const FRONT = { wide: 0.28, mid: 0.1, side: 0.45, larger: 1.25, line: 10 * DEG };
+/** #10938: how far under the top of the head of the one filmed its face is looked for, and the room the line there leaves over a head before it (m). */
+export const OVER = { face: 0.25, room: 0.05 };
 /** #11216: within a shot Broadcast's lens stands, so a move of its camera keeps the distance to the shot's first Soul: between
  *  `least` and `most` times what it was at the cut, never under `near` metres, and no faster round it than 45 degrees a
  *  second (`turn`, by the forecast, which lags a little). A way that would not is a wish: it is cut to if the limiter has a
@@ -768,7 +770,7 @@ export class FollowPlanner {
     const dx = f[0] - eye[0], dz = f[1] - eye[2], d = Math.hypot(dx, dz) || 1e-3, share = Math.max(this.asks, 0.2), half = (1.75 / (2 * share * d)) * this.aspect, off = Math.abs(wrap(Math.atan2(-dz, -dx) - f[2])); let beside = false;
     for (let k = 4; k < f.length; k += 4) {
       const ax = f[k] - eye[0], az = f[k + 1] - eye[2], z = (ax * dx + az * dz) / d;
-      if (z < 0.3 || z > d - 0.25) continue;
+      if (z < 0.3 || z > d - 0.25 || this.over(eye, z / d, k / 4)) continue;
       const x = Math.abs(ax * dz - az * dx) / d / (z * half);
       if (x < F.wide / (z * half) + F.mid) return 4;
       if (x < F.side && (d / z) * Math.min(d / z, 1 / share) > F.larger) beside = true;
@@ -788,6 +790,11 @@ export class FollowPlanner {
     const l = list.map((x) => ({ x, veil: this.veiled(s, eyeOf(x.shot, c[0], c[1], c[2], [0, 0, 0])) })), least = Math.min(...l.filter((q) => q.x.shot.kind !== 'close').map((q) => q.veil));
     return l.filter((q) => q.veil <= (q.x.shot.kind === 'close' ? 0 : least)).map((q) => q.x);
   }
+  /** #10938: whether the line from `eye` to the face of the one filmed passes over the head of the scene's `k`th, `u` of the way there. (Before a
+   *  stage and round a table people sit: looked past by their places alone, no front was free and the speaker was shown from the side.) */
+  private over(eye: readonly number[], u: number, k: number): boolean {
+    const t = this.sceneIn?.tops; return !!t && eye[1] + (t[0]! - OVER.face - eye[1]) * u > t[k]! + OVER.room;
+  }
   /** The faces of the scene: of its Souls where the page says them, else the subject's own. */
   private facesOf(s: Subject): number[] { return this.sceneIn?.faces?.length ? this.sceneIn.faces : s.faces; }
   /** How many of the subject's faces are seen from `eye` (at most `FACES.most`): turned to it within `FACES.turn`, in sight,
@@ -796,13 +803,14 @@ export class FollowPlanner {
     // (one member filmed closer: its own face counts half as much again, the others' where the picture reaches them)
     const f = this.facesOf(s), one = s.faces.length === 4, y = s.centre[1] + 1.4; let n = 0, near = Infinity, back = false;
     for (let i = 0; i < f.length; i += 4) {
+      if (!f[i + 3]) continue; // (#10938: it listens to the one filmed: it may stand in the way, its face is not looked for)
       const d = Math.hypot(eye[0] - f[i], eye[2] - f[i + 1]), off = Math.abs(wrap(Math.atan2(eye[2] - f[i + 1], eye[0] - f[i]) - f[i + 2]));
       if (d < near) { near = d; back = off > FACES.back; }
       if (off > FACES.turn || this.space.sight(eye[0], eye[1], eye[2], f[i], y, f[i + 1]) === 1) continue;
       let free = true;
       for (let k = 0; k < f.length && free; k += 4) if (k !== i) {
         const dx = f[i] - eye[0], dz = f[i + 1] - eye[2], u = ((f[k] - eye[0]) * dx + (f[k + 1] - eye[2]) * dz) / (dx * dx + dz * dz || 1);
-        if (u > 0 && u < 0.97 && Math.hypot(eye[0] + dx * u - f[k], eye[2] + dz * u - f[k + 1]) < FACES.wide) free = false;
+        if (u > 0 && u < 0.97 && !(i === 0 && this.over(eye, u, k / 4)) && Math.hypot(eye[0] + dx * u - f[k], eye[2] + dz * u - f[k + 1]) < FACES.wide) free = false;
       }
       if (free && one && i) { const ax = f[0] - eye[0], az = f[1] - eye[2], a = Math.hypot(ax, az); free = Math.abs(wrap(Math.atan2(f[i + 1] - eye[2], f[i] - eye[0]) - Math.atan2(az, ax))) < Math.atan((0.8 * aspect) / Math.max(this.asks, 0.2) / a); }
       if (free) n += one && !i ? 1.5 : 1;

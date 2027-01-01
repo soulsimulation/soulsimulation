@@ -40,7 +40,7 @@ test('a panel: the camera goes with the floor, waits for the end of a line, and 
   assert.equal(shownAt(list, 26).lead, 'a', 'not in the middle of the line');
   assert.equal(shownAt(list, 28.5).lead, 'b');
   assert.equal(shownAt(list, 45).lead, 'q');
-  assert.equal(shownAt(list, 58).lead, 'c');
+  assert.equal(shownAt(list, 61).lead, 'c');
 });
 
 test('a slow game is followed turn by turn; a quick one is seen whole, with a player near now and then', () => {

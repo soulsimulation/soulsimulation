@@ -125,7 +125,8 @@ instead of the table above, and names no kind:
 - a listener whose gesture begins, once in a while;
 - where the floor passes faster than pictures may change, the whole stays; where several perform, the whole and then one after the other.
 
-No picture is shorter than `FLOOR.cut`. A kind that declares none of this, and an activity whose floor nobody has, is filmed by the table. In replays of
+No picture is shorter than `FLOOR.cut`, and each is a cut (`SubjectIn.cut`), whatever the planner's count of cuts a minute. Of who has the floor the face is
+looked for, from a place that sees over the heads of those who sit before it (`SceneIn.tops`). A kind that declares none of this, and an activity whose floor nobody has, is filmed by the table. In replays of
 the past too: the page then has no facts of that time.
 
 ## Rules that bind

@@ -40,7 +40,7 @@ import { ViewRoses } from './space-map/rose.ts';
 import { rotate } from './space-map/inputs.ts';
 import type { Box, Pose as Placed } from './world-facts.ts';
 
-export type Entity = { p: readonly number[]; yaw?: number; activity?: unknown };
+export type Entity = { p: readonly number[]; yaw?: number; activity?: unknown; state?: { baseActivity?: unknown } };
 /** What a body is drawn doing that is no beat: standing and getting about. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
 /** A thing counts as in use within this far of the body (metres); farther, a reserved thing is where it is going. */

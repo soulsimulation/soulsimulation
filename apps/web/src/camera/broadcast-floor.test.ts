@@ -24,11 +24,13 @@ const SEATS: Record<string, { p: Vec3; yaw: number }> = { v2_n_0: { p: [0, 0, 2.
 const TURNS: [number, string][] = [[0, 'v2_n_0'], [2.5, 'v2_n_2'], [5.5, 'v2_n_4'], [9.5, 'v2_n_6'], [13.5, 'v2_n_0']], END = 16.5;
 /** The world's id of a body the page draws. */
 const node = (id: string) => id.slice(3).replace('_', '.');
+/** How far the face of `id` is turned from the camera (degrees). */
+const off = (eye: Vec3, id: string) => { const s = SEATS[id]!, a = Math.atan2(eye[2] - s.p[2], eye[0] - s.p[0]) - s.yaw; return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) * 180 / Math.PI; };
 type Shot = { t: number; lead: string; whole: boolean };
 
 /** The game played again and again, each turn `slow` times as long, for `seconds`: the pictures, and whose turn it is at `t`. */
 async function film(seed: number, slow: number, seconds: number): Promise<{ shots: Shot[]; turn: (t: number) => string; since: (t: number) => number }> {
-  const at = (t: number) => { const u = (t / slow) % END, i = TURNS.findLastIndex((x) => x[0] <= u); return { who: TURNS[i]![1], since: (u - TURNS[i]![0]) * slow }; };
+  const at = (t: number) => { const u = (t / slow) % END, i = TURNS.filter((x) => x[0] <= u).length - 1; return { who: TURNS[i]![1], since: (u - TURNS[i]![0]) * slow }; };
   const stage = new BroadcastStage(seed, await sequences(seed)), map = new SpaceMap(), fps = 20, ids = Object.keys(SEATS);
   map.apply(new SpaceWorkerState().receive({ t: 'snapshot', s: { nodes: [{ id: 'world', kind: 'souls:world', parent: null, slot: null, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0] } as MapNode], removed: [] } })!);
   stage.follow.world.space.map.apply({ tiles: [...map.tiles.values()], gone: [], rooms: map.rooms });
@@ -44,8 +46,7 @@ async function film(seed: number, slow: number, seconds: number): Promise<{ shot
     const out = stage.shot({ key: 'floor:table', focus: on.focus, members: on.members, tier: 1 }, { id: on.focus, entities, chunks: [], tick: t * 20, dt: 1 / fps, step: 1 / fps, fov: 45, shown, aspect: 16 / 9, roots: [] }, eye, look, t, cutAt, () => true);
     assert.ok(out && out !== 'reject' && !('round' in out) && !out.sign, `a picture at ${t} s`);
     const whole = 'on' in out.beat && out.beat.on === 'group';
-    if (process.env.DBG && out.pose.cut) console.log(t, who, out.beat.why, out.beat.kind, out.lead, out.pose.shot, out.pose.eye.map((v) => +v.toFixed(1)).join(), Math.round(out.pose.fov));
-    if (!shots.length || out.pose.cut) { shots.push({ t, lead: out.lead, whole }); cutAt = t; }
+    if (!shots.length || out.pose.cut) { if (!whole) assert.ok(off(out.pose.eye, out.lead) <= 75, `seed ${seed}, ${t} s: ${out.lead} from ${off(out.pose.eye, out.lead)} degrees off its face`); shots.push({ t, lead: out.lead, whole }); cutAt = t; }
     // (a turn that passes while all are in the picture changes its lead, not the picture)
     else if (!whole) assert.equal(out.lead, shots.at(-1)!.lead, `seed ${seed}, ${t} s: another is meant, and no cut shows them`);
     eye = out.pose.eye; look = out.pose.look; shown = out.pose.fov;
@@ -64,7 +65,7 @@ for (const seed of [1, 2, 3]) {
   test(`the same game with turns of 15 to 24 s, seed ${seed}: the picture follows each, and goes back to the whole`, async () => {
     const { shots, turn, since } = await film(seed, 6, 200);
     assert.ok(shots.slice(1).every((s, i) => s.t - shots[i]!.t >= FLOOR.cut), JSON.stringify(shots));
-    for (let t = 20; t < 200; t += .5) { const s = shots.findLast((x) => x.t <= t)!; if (!s.whole && since(t) > FLOOR.cut + 1) assert.equal(s.lead, turn(t), `who is seen at ${t} s: ${JSON.stringify(shots)}`); }
+    for (let t = 20; t < 200; t += .5) { const s = shots.filter((x) => x.t <= t).pop()!; if (!s.whole && since(t) > FLOOR.cut + 1) assert.equal(s.lead, turn(t), `who is seen at ${t} s: ${JSON.stringify(shots)}`); }
     assert.ok(new Set(shots.filter((s) => !s.whole).map((s) => s.lead)).size === 4, 'each of the four');
     const wholes = shots.filter((s) => s.whole); assert.ok(wholes.length >= 3, `the whole now and then: ${JSON.stringify(shots)}`);
   });
