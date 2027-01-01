@@ -88,7 +88,7 @@ test('A2: no asks while the world is unavailable (the box cannot send)',()=>{
 
 test('A3: asleep shows why, with the Soul\'s name; zombie its own line; awake none',()=>{
  const a=text(render(h(SoulCardView,F['disconnected-asleep'])));
- assert.match(a,/The world walked Mickey out of town to sleep an hour after its agent’s last act\. Its next act brings it back\./);
+ assert.match(a,/Mickey sleeps: its agent had not acted for an hour\. Who lies in a bed then stays there; anybody else the world walks out of town\. Its next act brings it back\./);
  const z=text(render(h(SoulCardView,F['disconnected-zombie'])));
  assert.match(z,/The world is walking Mickey out of town: its agent has not acted for an hour\. Its next act brings it back\./);
  for(const html of [render(h(SoulCardView,F.connected)),render(h(SoulCardView,F['connected-idle']))])assert.doesNotMatch(html,/data-why-away|out of town/);

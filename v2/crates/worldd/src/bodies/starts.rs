@@ -341,6 +341,8 @@ impl Bodies {
                 Ask::Rise => {
                     self.replace(a.body);
                     let place = self.slots.held_by(a.body);
+                    // #11972: one who was asleep there. Its agent's own act has woken it before this.
+                    self.wind.got_up(a.body, self.runner.now);
                     asked.push(Waiting {
                         id,
                         actor: a.actor,

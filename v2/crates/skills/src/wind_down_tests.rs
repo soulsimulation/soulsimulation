@@ -26,6 +26,8 @@ struct Town {
     /// Each walk's end and arrival time.
     walks: RefCell<BTreeMap<Id, ([i64; 2], Micros)>>,
     held: Vec<Id>,
+    /// Who lies in a bed, each at its [`Town::at`].
+    beds: RefCell<Vec<Id>>,
     now: RefCell<Micros>,
     /// Ground others work on (#11441): the middle of a circle and its radius.
     site: RefCell<Option<([i64; 2], i64)>>,
@@ -44,7 +46,11 @@ impl Town {
 
 impl Ground for Town {
     fn at(&self, body: Id) -> Option<[i64; 2]> {
-        self.at.borrow().get(&body).copied()
+        // In a bed it is not on the ground.
+        (!self.abed(body)).then(|| self.at.borrow().get(&body).copied())?
+    }
+    fn abed(&self, body: Id) -> bool {
+        self.beds.borrow().contains(&body)
     }
     fn held(&self, body: Id) -> bool {
         self.held.contains(&body)
@@ -59,7 +65,8 @@ impl Ground for Town {
         !(lying && self.on_site(p))
     }
     fn kept(&self, body: Id) -> bool {
-        self.at(body).is_some_and(|p| self.on_site(p))
+        let at = self.at.borrow().get(&body).copied();
+        at.is_some_and(|p| self.on_site(p))
     }
     fn leads(&self, _: Id, _: [i64; 2]) -> bool {
         let now = *self.now.borrow();
@@ -106,7 +113,8 @@ impl Town {
                 Do::Stop => {
                     self.walks.borrow_mut().remove(&o.body);
                 }
-                Do::Stand | Do::Lie => {}
+                Do::Stand => self.beds.borrow_mut().retain(|b| *b != o.body),
+                Do::Lie => {}
             }
         }
     }
@@ -179,6 +187,93 @@ fn read_phase(e: &Effect) -> Phase {
         Some(Value::Uint(n)) => Phase::from_code(*n).unwrap(),
         _ => panic!("no phase"),
     }
+}
+
+/// #11972: one sent to bed is there in the morning, asleep since its hour was over, and nothing was asked of its body; one
+/// beside it who stands goes its way out of town as ever. A restart finds both so, and an act wakes the one in the bed.
+#[test]
+fn i11972_who_lies_in_a_bed_sleeps_there_and_one_who_stands_walks_out() {
+    let (lies, stands, t) = (soul(1), soul(2), Town::default());
+    for b in [lies, stands] {
+        t.at.borrow_mut().insert(b, [5 * M, 2 * M]);
+    }
+    t.beds.borrow_mut().push(lies);
+    let mut w = WindDown::new(SHORT);
+    w.add(lies, 0);
+    w.add(stands, 0);
+    let (_, records) = run(&mut w, &t, 0, 60 * S);
+    let of = |b: Id| -> Vec<(Phase, Micros)> {
+        let its = records.iter().filter(|e| e.envelope.node == b);
+        its.map(|e| (read_phase(e), e.envelope.at)).collect()
+    };
+    assert_eq!(
+        of(lies),
+        [(Phase::Asleep, SHORT.wander)],
+        "once, at its hour"
+    );
+    assert!(t.abed(lies));
+    assert_eq!(w.word(lies), Some(Word::Asleep));
+    assert_eq!(of(stands).first(), Some(&(Phase::Wander, SHORT.wander)));
+    assert!(of(stands).len() > 2, "{:?}", of(stands));
+    assert!(t.outdoors(t.at(stands).unwrap()), "it walked out");
+    assert_eq!(w.next(), None, "nothing is due for either");
+    let mut again = WindDown::new(SHORT);
+    again.resume(&records, Some, [lies, stands], 61 * S);
+    assert_eq!(again.state(lies), w.state(lies));
+    assert_eq!(again.next(), None);
+    assert!(again.acted(lies, 70 * S).is_some(), "it was asleep");
+    assert_eq!(again.word(lies), Some(Word::Awake));
+    // Silent again, it sleeps again where it lies.
+    let (words, _) = run(&mut again, &t, 70 * S, 81 * S);
+    assert_eq!(words.last(), Some(&"asleep"));
+    assert!(t.abed(lies));
+}
+
+/// #11972: an hour that ran out while the world was down: whoever lies in a bed is asleep there at the rule's next look.
+#[test]
+fn i11972_one_whose_hour_ran_out_while_the_world_was_down_stays_in_bed() {
+    let (b, t) = (soul(1), Town::default());
+    t.at.borrow_mut().insert(b, [5 * M, 2 * M]);
+    t.beds.borrow_mut().push(b);
+    for start in [SHORT.wander + S, SHORT.wander + SHORT.zombie + S, 90 * S] {
+        let mut w = WindDown::new(SHORT);
+        w.resume_since(&[], Some, [b], start, 0, &BTreeMap::new());
+        run(&mut w, &t, start, start + 10 * S);
+        assert!(t.abed(b), "started at {start}");
+        assert_eq!(w.word(b), Some(Word::Asleep), "started at {start}");
+    }
+}
+
+/// #11972: one asleep in a bed who is got up, not by its agent, winds down from then on like anybody else. On ground others
+/// work on nobody sleeps on in a bed either.
+#[test]
+fn i11972_got_up_or_on_ground_others_work_on_it_winds_down_as_anybody() {
+    let (b, t) = (soul(1), Town::default());
+    t.at.borrow_mut().insert(b, [5 * M, 2 * M]);
+    t.beds.borrow_mut().push(b);
+    let mut w = WindDown::new(SHORT);
+    w.add(b, 0);
+    run(&mut w, &t, 0, 20 * S);
+    assert_eq!(w.word(b), Some(Word::Asleep));
+    t.beds.borrow_mut().clear();
+    w.got_up(b, 20 * S);
+    let (words, _) = run(&mut w, &t, 20 * S, 80 * S);
+    assert_eq!(words, ["idle", "zombie", "asleep"]);
+    assert!(t.outdoors(t.at(b).unwrap()));
+    w.acted(b, 80 * S);
+    w.got_up(b, 81 * S);
+    assert_eq!(w.state(b).unwrap().last, 80 * S, "awake: nothing changes");
+
+    let t = Town {
+        site: RefCell::new(Some(([0, 0], 12 * M))),
+        ..Town::default()
+    };
+    t.at.borrow_mut().insert(b, [5 * M, 2 * M]);
+    t.beds.borrow_mut().push(b);
+    let mut w = WindDown::new(SHORT);
+    w.add(b, 0);
+    run(&mut w, &t, 0, 60 * S);
+    assert!(!t.abed(b) && !t.on_site(t.at(b).unwrap()));
 }
 
 #[test]
