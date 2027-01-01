@@ -2,6 +2,7 @@
  *  Which conversation is shown, who speaks and until when are read from the lines the page already holds and from the
  *  world's time, live, paused and when looking back. */
 import {local} from '../start/browser-storage.ts';
+import {onAir} from '../start/on-air.ts';
 
 /** The choice in the Camera menu, kept in this browser. */
 export const CONVERSATION_CHOICES=['automatic','subtitles','bubbles','off'] as const;
@@ -13,7 +14,9 @@ export function readChoice(store:Store=local()):ConversationChoice{
  try{const v=store?.getItem(CHOICE_KEY);return CONVERSATION_CHOICES.find(c=>c===v)??'automatic';}catch{return 'automatic';}
 }
 let choice:ConversationChoice|null=null;const heard=new Set<()=>void>();
-export const conversationChoice=():ConversationChoice=>choice??=readChoice();
+/** On air Automatic is Subtitles, in the free camera too: a stream shows words in one place. */
+const first=(c:ConversationChoice):ConversationChoice=>c==='automatic'&&typeof location!=='undefined'&&onAir(location.search)?'subtitles':c;
+export const conversationChoice=():ConversationChoice=>choice??=first(readChoice());
 export function chooseConversation(next:ConversationChoice,store:Store=local()){
  choice=next;try{store?.setItem(CHOICE_KEY,next);}catch{/* storage off or full: the choice holds for this page */}
  for(const f of heard)f();

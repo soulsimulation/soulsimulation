@@ -169,13 +169,18 @@ adds to the page itself and logs that warning once.
   the tool's window is normally the only one.
 - soul.game's music starts by itself (Chrome is launched with autoplay allowed), but the world's soundscape waits
   for a click and is muted by default, so a stream carries the music only.
-- The stream shows the whole world, as in any visitor's browser on a computer. `?onair=1` only keeps away the lines
+- The stream shows the whole world, as in any visitor's browser on a computer. `?onair=1` also keeps away the lines
   that ask a visitor to press, open or reload something: the keys for scenes, "Get a Soul", a part of the page that did
   not load (`apps/web/src/start/on-air.ts`). Rehearse with `--record` and look at the picture before going live. An
   earlier copy of the tool added `?stream=1`, which the page reads as "draw only what is within one metre of the
   camera": fetch the tool again.
-- `?onair=1&chat=1` shows the picture and Soul chat (what every Soul says aloud, anywhere in the world) and nothing else: no bar,
-  no panels, no pointer at rest. A drag, the wheel or a key takes the camera; after 20 s without one Broadcast goes on.
-  Subtitles or bubbles show as that browser was last set (the camera menu's "Conversation", on the page without `onair`).
+- `?onair=1` shows the picture and its subtitles, nothing else: no bar, no panels, no names over heads, no pointer at rest. Key **C**
+  opens and closes Soul chat beside it without a reload, remembered in that browser; `&chat=1` opens it from the start,
+  `&chat=talk` with what is said alone, `&chat=0` keeps it shut. The chat is the log of the world: what every Soul says aloud, and
+  between it, quieter, what Souls do.
+- The camera on air: a drag, the wheel or a key takes it, and after 20 s without one Broadcast goes on. A click in the chat on a
+  Soul, on a place or on what was done sends it there, and it stays there until key **B** or "Back to automatic" at the chat's foot.
+- On air the words are subtitles with the free camera too, unless that browser was set to Bubbles or Off (the camera menu's
+  "Conversation", on the page without `onair`).
 - On air the page never asks for the words of private conversations, so a browser signed in as an owner shows none either.
 - macOS only; one stream per machine.
