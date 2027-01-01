@@ -633,10 +633,12 @@ fn i12168_killed_at_any_write_no_later_start_tells_of_a_moment_wrongly() {
             }
             ends(&mut a);
             a.flush().unwrap();
-            let last = |k: &String| k.contains('-') && !whole.contains_key(k);
-            let mut left = public(&store);
-            left.retain(|k, _| !last(k));
-            assert!(left == whole, "as if it never stopped");
+            // But for copies of an open minute, which a world that runs on lets go of (`Shelf::let_go`).
+            let mut is = public(&store);
+            is.retain(|k, _| whole.contains_key(k) || !k.contains('-'));
+            let keys = is.keys().chain(whole.keys());
+            let other: BTreeSet<&String> = keys.filter(|k| is.get(*k) != whole.get(*k)).collect();
+            assert!(other.is_empty(), "killed after {left}: {other:?}");
         }
         if !was_killed {
             assert!(left > 30, "{left} writes");
