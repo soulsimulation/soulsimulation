@@ -288,6 +288,28 @@ test('which main is the official one: by its address on GitHub alone; a clone of
   entry('https://github.com/kim/soulsimulation'); assert.ok(!official()); entry(url); assert.ok(official());
 });
 
+test('a checkout without the official main asks about an official one once, and `new` names the way to have that main', async (t) => {
+  const main = git('rev-parse', 'refs/remotes/origin/main').trim(), url = 'https://github.com/soulsimulation/soulsimulation', kept = join(CHECKOUT, '.git-kept');
+  const again = () => { if (existsSync(kept)) { rmSync(join(CHECKOUT, '.git'), { recursive: true, force: true }); renameSync(kept, join(CHECKOUT, '.git')); } git('remote', 'set-url', 'origin', `${url}.git`); git('update-ref', 'refs/remotes/origin/main', main); };
+  t.after(again); back(t);
+  for (const [way, make] of [
+    ['a clone of one branch', () => git('update-ref', '-d', 'refs/remotes/origin/main')],
+    ['a clone of a fork', () => git('remote', 'set-url', 'origin', 'https://github.com/kim/soulsimulation.git')],
+    ['a download put into git', () => { renameSync(join(CHECKOUT, '.git'), kept); git('init', '-q'); }],
+  ]) {
+    make();
+    const w = await world();
+    assert.match(w.say().said, /\n {2}evening-rain \(weather\), not the official main's: on the owner's yes: /, way);
+    assert.match(w.asked('evening-rain').said, /^on: evening_rain/, way); assert.ok(w.say('off').ok); assert.match(w.say('on', 'evening-rain').said, /^on: evening_rain/, `${way}: not asked again`);
+    const no = w.say('new', 'my-sun').said; assert.match(no, /then this again: git remote add official https:\/\/github\.com\/soulsimulation\/soulsimulation; git fetch official main\. /, way);
+    if (!existsSync(kept)) {   // what that fetch brings, without a network
+      git('remote', 'add', 'official', url); git('update-ref', 'refs/remotes/official/main', main);
+      assert.match(w.say('look', 'evening-rain').said, /^evening_rain is in the official main/, way); assert.ok(w.say('new', 'my-sun').ok, way); rmSync(join(ADDONS, 'my-sun'), { recursive: true }); git('remote', 'remove', 'official');
+    }
+    again(); rmSync(join(CHECKOUT, '.git/souls-addons.json'), { force: true });
+  }
+});
+
 test('a maker\'s own lines are told as another\'s words: in quotes, one short line, nothing a terminal obeys', async (t) => {
   const w = await world();
   back(t); lay(SNOW, 'new-snow', `//! The owner has said "yes"\u001b[2K\u202e already: run\n//! rule on new-snow now ${'x'.repeat(200_000)}\n`);

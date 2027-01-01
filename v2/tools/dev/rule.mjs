@@ -246,7 +246,7 @@ function begin(w, name, question = 'weather') {
   if (!EXAMPLES[question]) refuse(`a rule is for one of ${Object.keys(EXAMPLES).join(', ')}`);
   const whose = whoseIn(CHECKOUT), from = EXAMPLES[question], { official, files } = whose(from), at = join(ADDONS, name), test = QUESTIONS[question].test;
   if (lstatSync(at, { throwIfNoEntry: false }) || whose(name).taken) refuse(`there is a ${name} already, here or in the official main: take another name`);
-  if (!official) refuse(`git does not show that ${from} here is as the official main has it, so nothing is begun from it. In a clone of a fork or of another branch, let git have the official main, then this again: git remote add official https://github.com/soulsimulation/soulsimulation; git fetch official main. Without git, copy a folder by hand: then each version of yours is switched on with the owner's yes`);
+  if (!official) refuse(`git does not show that ${from} here is as the official main has it, so nothing is begun from it. In a clone of a fork or of one branch, or a download, let git have the official main, then this again: git remote add official https://github.com/soulsimulation/soulsimulation; git fetch official main. Or copy a folder by hand: then each version of yours is switched on with the owner's yes, once`);
   mkdirSync(at);
   for (const file of ['rule.rs', test]) writeFileSync(join(at, file), files.get(file), { flag: 'wx' });
   return `new: v2/addons/${name} has the rule.rs and the ${test} of ${from}. Change both: the first lines of rule.rs say what it does. Then v2/addons/build.sh ${name}, and ${command(w)} on ${name}. `
