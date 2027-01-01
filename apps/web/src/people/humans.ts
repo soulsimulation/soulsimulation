@@ -59,6 +59,7 @@ import { expressionAt } from './expression.ts';
 import { waterMotionAt } from './water-motion.ts';
 import type { DepictionBeat } from '../things/station-depiction.ts';
 import { handAtWork } from './at-work.ts';
+import { HANGS_BY_HANDS } from './one-hand-gestures.ts';
 import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, LOOPED, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, consumePress, pressAlong, pressWeight, type ActivityFrame } from './activity-poses.ts';
 import type { HeldSet, ConsumeMove } from './held-entry.ts';
 import { seatTurn, type SeatTurn } from './seat-turn.ts';
@@ -811,9 +812,10 @@ export class HumanViews {
     // is drawn idle.
     const span=v.gestureSpan&&v.gestureSpanTime!==undefined&&v.gestureSpanTime>=v.gestureSpan.start&&RETURNS.has(v.gestureSpan.activity)?v.gestureSpan:undefined;
     const spanNow=v.gestureSpanTime??0;
-    const back=(v.activity==='idle'||v.activity===v.base&&v.base.startsWith('sit'))&&span&&spanNow>=span.end?(spanNow-span.end)/1e6:-1, gestureBack=back>=0&&back<GESTURE_RETURN;
+    const falls=!!span&&HANGS_BY_HANDS.has(span.activity)&&spanNow>=span.end&&GAIT_ACTS.has(v.activity); // #12300: whoever hung by their hands and walks off comes down first as they who stay
+    const back=(falls||v.activity==='idle'||v.activity===v.base&&v.base.startsWith('sit'))&&span&&spanNow>=span.end?(spanNow-span.end)/1e6:-1, gestureBack=back>=0&&back<GESTURE_RETURN;
     const drawnAct=RETURNS.has(v.activity)&&v.since===undefined?'idle':v.activity;
-    const meetsOf=({start,meets:m}:GestureSpan)=>m&&{meets:{contact:(m.contact-start)/1e6,leaves:(m.leaves-start)/1e6,end:(m.end-start)/1e6,...(m.at?{at:m.at,up:(m.at[1]-h.position.y)/(v.dims?v.dims.pivotH+v.dims.sh.up:1.34)}:{})}}, meets=span&&meetsOf(span);
+    const meetsOf=({start,meets:m}:GestureSpan)=>m&&{meets:{contact:(m.contact-start)/1e6,leaves:(m.leaves-start)/1e6,end:(m.end-start)/1e6,...(m.at?{at:m.at,...(()=>{const tall=v.dims?v.dims.pivotH+v.dims.sh.up:1.34;return{up:(m.at[1]-h.position.y)/tall,size:tall/1.34};})()}:{})}}, meets=span&&meetsOf(span);
     const holds=this.hugOf(v),hug=holds&&{hug:holds},aside=this.seatTurnOf(v);
     const left=v.prevSpan&&v.prevSpan.activity===v.prevAct?{since:(v.prevSpan.end-v.prevSpan.start)/1e6,...hug,...meetsOf(v.prevSpan)}:undefined;
     const point = v.pointAim, pointNow = v.pointAimTime;
@@ -832,7 +834,7 @@ export class HumanViews {
       pointFrame.lookYaw = Math.max(-1, Math.min(1, d)) * Math.max(0, Math.min(1, (pointHand[2] + 0.6) / 0.62)) * (pointFrame.handW?.[1] ?? 1);
     }
     // #9637: a reach to the place of a thing the world hands over goes out over the last steps of the walk to it: the legs walk on
-    const armsFree = w < 0.5 || v.activity === 'reach' && !!v.handAt;
+    const armsFree = w < 0.5 || falls || v.activity === 'reach' && !!v.handAt;
     const act1: ActivityFrame | null = !(recordedPress && v.activity === 'operate') && freeBody && !engineHands && armsFree && !waveClip && !interactClip && (!clipBody || styled) && lib.rise === undefined
       ? letGo ? activityFrame('sing', 'idle', tSec, pairPhase, { since: 9, released: v.since, accompanist: null })
       : fluteRelease ? activityFrame('play-music','idle',tSec-v.since!,pairPhase,{instrument:'flute',actorId:h.name,released:v.since,priorAge:v.prevDuration})
@@ -889,6 +891,9 @@ export class HumanViews {
     const tilt = pn?.tilt ? pn.tilt.k : 1;
     if(act&&pn?.tilt)act={...act,handW:[(act.handW?.[0]??1)*tilt,(act.handW?.[1]??1)*tilt]};
     if(act && waveActive && !waveClip)act.handW=act.hands?.[0]&&!act.hands[1]?[waveBlend,0]:[0,waveBlend];
+    // #12300: and whoever goes from hanging straight into another act falls as far as they hung, whatever that act is
+    const hung = !gestureBack && left && v.since !== undefined && HANGS_BY_HANDS.has(v.prevAct!) ? activityFrame(v.prevAct!, 'idle', tSec, h.name, { ...left, since: undefined, released: v.since, priorAge: left.since })?.hop : undefined;
+    if (act && hung !== undefined) act = { ...act, hop: Math.max(act0?.hop ?? 0, hung) };
     h.rotation.z = 0; h.rotation.x = 0;
     let lieFloor = h.position.y;
     if (act?.lying) {
@@ -899,7 +904,7 @@ export class HumanViews {
         // on a slope the whole body lies along the ground (head uphill or down), not level above its highest point
         if (fit.k !== 0 && !v.bench) h.quaternion.premultiply(_tilt.setFromAxisAngle(_axis.set(-s, 0, c), Math.atan(fit.k))); }
       else { h.rotation.z = -(Math.PI / 2 - act.lying.raise) * tilt; h.position.y += 0.06 * tilt; }
-    } else if (act && act.hop > 0 && b.sitW === 0) h.position.y += act.hop;
+    } else if ((act?.hop ?? hung ?? 0) > 0 && b.sitW === 0) h.position.y += act?.hop ?? hung!;
     // a standing body pitched forward about its feet (a yoga flow's plank and dogs), still a standing posture
     if (act?.pitch && !act.lying && b.sitW === 0) h.rotation.z = -act.pitch;
     // leisure: a rider moves with the swing or the see-saw plank they sit on (play-motion.ts); the scenery seat follows

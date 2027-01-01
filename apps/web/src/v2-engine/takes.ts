@@ -13,6 +13,7 @@ import type { LieIn } from '../people/lie-in.ts';
 import { feetTimes } from '../people/foot-points.ts';
 import { STAYS, type Hangs } from '../people/hanging.ts';
 import { LYING } from '../people/activity-poses.ts';
+import { HANGS_BY_HANDS } from '../people/one-hand-gestures.ts';
 import type { Levers, Pulls } from '../people/levers.ts';
 import type { HeldSet, ConsumeMove } from '../people/held-entry.ts';
 import { DRINK_AT } from '../people/at-a-thing.ts';
@@ -317,11 +318,22 @@ export function dozesAt(b: Body, t: number, stands: boolean): { from: number; to
 /** By then it is up again, µs. */
 const RISEN_US = 2_000_000;
 
+/** The gestures with each in which the body hangs by its hands ended where the body begins to walk. */
+function walkedOff(list: Body['gestures'], s: Body['samples']): Body['gestures'] {
+  if (!list?.some((g) => g.activity && HANGS_BY_HANDS.has(g.activity))) return list;
+  return list.map((g) => {
+    if (!g.activity || !HANGS_BY_HANDS.has(g.activity)) return g;
+    const i = s.findIndex((a, k) => k + 1 < s.length && a.at > g.start + TICK_US && a.at < g.end && Math.hypot(s[k + 1].p[0] - a.p[0], s[k + 1].p[2] - a.p[2]) / POS_Q >= WALKING * (s[k + 1].at - a.at) / 1e6);
+    return i < 0 ? g : { ...g, end: s[i].at };
+  });
+}
+
 /** The body's gestures as they are drawn, each ended where the body's own moves end it: a reach (`reachesCut`), and a move made lying as the
  *  same run gets up from the place. A move repeated for a while is recorded to the latest it can end, a whole move past its time, and it
- *  would go on on the ground beside the place. The same list when none is. */
-function drawnGestures(b: Pick<Body, 'gestures' | 'seatMoves'>): Body['gestures'] {
-  const list = reachesCut(b.gestures, b.seatMoves) as Body['gestures'], rises = b.seatMoves?.filter((m) => m.kind === 'rise');
+ *  would go on on the ground beside the place. The same list when none is. #12300: and one who hangs by its hands lets go as it walks off: the
+ *  world writes that move's end only at its next phase, seconds later. */
+function drawnGestures(b: Pick<Body, 'gestures' | 'seatMoves' | 'samples'>): Body['gestures'] {
+  const list = walkedOff(reachesCut(b.gestures, b.seatMoves) as Body['gestures'], b.samples), rises = b.seatMoves?.filter((m) => m.kind === 'rise');
   if (!rises?.length || !list?.some((g) => g.activity && LYING.has(g.activity))) return list;
   let cut = false;
   const out = list.map((g) => {
