@@ -1065,6 +1065,7 @@ fn an_archiver_keeps_going_through_a_store_that_does_not_answer_and_every_bundle
         base: 0,
         cut: 0,
         place: Place::default(),
+        latest: None,
     };
     let (ship, _shipped) = channel();
     let mut off = Off {
@@ -1315,6 +1316,23 @@ impl Staged {
         durable.compact(cut.unwrap().expect("a cut"));
     }
 
+    /// A checkpoint of the world after its first `parts` parts, beside its log.
+    fn checkpoint(&self, parts: usize) {
+        use sim::checkpoint::{Blobs, Checkpoints, replay};
+        let mut tree = replica::tree::Tree::start(self.root, self.kind.clone());
+        replay(&mut tree, &self.header, &self.parts[..parts], 0).unwrap();
+        let version = replica::ids::Version {
+            lineage: self.header.lineage,
+            zone: self.header.zone,
+            epoch: self.header.epoch,
+            sequence: tree.next(),
+        };
+        let folder = self.dir.join("checkpoints");
+        let mut kept = Checkpoints::open(&folder, 1, Blobs::default()).unwrap();
+        kept.take(&mut tree, version, parts as u64, b"").unwrap();
+        kept.wait().unwrap();
+    }
+
     /// The archiver's part of the store `s` under `name`.
     fn store(s: &directoryd::directory::stand_in::StandIn, name: &str) -> Under<Bucket> {
         let keys = |k: &str| match k {
@@ -1392,6 +1410,17 @@ impl Staged {
             base: 0,
             cut: 0,
             place: Place::default(),
+            latest: Some(Latest {
+                log: self.dir.join("log"),
+                handover: Arc::clone(&handover),
+                checkpoints: self.dir.join("checkpoints"),
+                waits: std::time::Duration::ZERO,
+                end: self.parts.len() as u64,
+                header: self.header.clone(),
+                closed: Default::default(),
+                kept: None,
+                text: None,
+            }),
         };
         let off = Off {
             ship: channel().0,
@@ -1808,6 +1837,67 @@ fn i12168_an_index_keeps_its_minutes_and_says_what_is_missing_until_a_start_is_t
     ended.unwrap();
     assert_eq!(index().bundles, whole.bundles);
     world.is_whole(&again, "started again");
+    let _ = std::fs::remove_dir_all(&world.dir);
+}
+
+/// #12168: a world that starts has made hardly anything of its past again, and the latest minutes are there all the same: they
+/// come from its checkpoint, the older of two where the newer one lies in the last minute that was saved.
+#[test]
+#[allow(clippy::disallowed_methods)] // It waits for other threads.
+fn i12168_the_latest_minutes_are_there_soon_after_a_start() {
+    let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+    let world = Staged::new("archiver-latest", false);
+    let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+    let public = world.dir.join("w").join("history");
+    let index = || {
+        let bytes = std::fs::read(public.join("bundles/00000000/index")).unwrap();
+        replica::history::DayIndex::read(&bytes).unwrap()
+    };
+    // It was stopped two thirds on, in the middle of a minute, and its log goes on.
+    let (all, saved) = (world.parts.len(), world.parts.len() * 2 / 3);
+    let mut first = world.at_work(&s, "w");
+    for (n, p) in world.parts.iter().enumerate().take(saved) {
+        first.off.take(n as u64, p, false);
+    }
+    first.ends().1.unwrap();
+    let was = index();
+    world.checkpoint(saved / 2);
+    world.checkpoint(saved);
+
+    let mut work = world.at_work(&s, "w");
+    let mut taken = 0;
+    // The day says only of the time from its newest minute's last change on that it may not tell of it.
+    let whole = |now: &replica::history::DayIndex| {
+        let last = now.bundles.last().map(|b| b.0);
+        matches!(now.unsure[..], [(from, None)] if Some(from) > last)
+    };
+    while taken < all / 3 && (taken == 0 || !whole(&index())) {
+        work.off.take(taken as u64, &world.parts[taken], false);
+        taken += 1;
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let now = index();
+    assert!(
+        whole(&now),
+        "after {taken} of {all} parts: {:?}",
+        now.unsure
+    );
+    assert!(now.bundles.len() > was.bundles.len() + 2);
+    for (_, key, _) in &now.bundles {
+        assert!(public.join(key).is_file(), "{key} is named and there");
+    }
+    // And the end is that of a world that never stopped.
+    for (n, p) in world.parts.iter().enumerate().skip(taken) {
+        work.off.take(n as u64, p, false);
+    }
+    work.off.handover.handed_to(540_000_000);
+    let (again, ended) = work.ends();
+    ended.unwrap();
+    // (Of the private archive, the stop closed an object early: its records lie in other objects, as after any stop.)
+    for (key, bytes) in world.history(all) {
+        let got = again.store.get(&key).unwrap().map(|o| o.bytes);
+        assert!(key.starts_with("archive/") || got == Some(bytes), "{key}");
+    }
     let _ = std::fs::remove_dir_all(&world.dir);
 }
 

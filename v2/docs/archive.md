@@ -187,6 +187,19 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    there yet, never the row before it. Until the run has taken all that the world had saved, no open minute is
    published: half made, it would take the place of the whole one. Then no index has key 6, and each is what a run on an
    empty store writes. A build that does not know the key reads the rows as ever.
+   **The latest minutes come first.** Meanwhile a second maker (`v2/crates/archive/src/live.rs`,
+   `v2/crates/worldd/src/serve/latest.rs`) goes on from one of the world's two checkpoints on a thread of its own, reads
+   the log after it and then follows the log, so its work does not grow with the world's age. It begins twelve
+   seconds after it is asked, when what the start itself needs of memory has passed its most, and its copies of the world
+   share what does not differ. Its minutes are the run's
+   own, under the same keys. They are stored only when the first of them is no later than the newest minute that the store
+   has and an index names, oldest first, each day named before anything of the next is stored: **between two minutes in the
+   store none is ever lacking unsaid**, since a run that is killed leaves no word of it. Once they are, the last day's
+   index is unsure from the time on before which everything is stored, a few seconds ago in a world where things happen,
+   and not from its last row on. **It never says more than is stored**, so it stays true when the second maker, the
+   archiver or the process ends there, for whatever reason, and nobody has to take it back. Where no checkpoint is old
+   enough (the world stood still since before both, or the store lagged behind them), the latest minutes wait for the run,
+   as does all when it fails; what it had stored by then stays.
    The world listens before its archiver has the claim and the store's answers, and until then nobody knows what the
    indexes lack. So before it listens it writes key 6 into the copies in its `history/` folder, for every time they name
    no minute for and for their last minute, and each is the store's again once that says what is missing.

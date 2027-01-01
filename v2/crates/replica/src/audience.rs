@@ -387,8 +387,8 @@ pub fn fork(state: &State, through: Id, redactions: &Redactions) -> State {
         .iter()
         .map(|id| {
             let mut n = state.nodes[id].clone();
-            n.fields = match scrub(Value::Map(n.fields.clone()), redactions) {
-                Value::Map(m) => m,
+            n.fields = match scrub(Value::Map(BTreeMap::clone(&n.fields)), redactions) {
+                Value::Map(m) => m.into(),
                 _ => unreachable!("a map stays a map"),
             };
             (*id, n)

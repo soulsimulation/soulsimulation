@@ -68,7 +68,7 @@ fn insert(s: &mut State, nodes: Option<&Value>, links: Option<&Value>) -> R<()> 
                 parent: m.get(&2).map(read_id).transpose()?,
                 slot,
                 audience: Audience::Everyone,
-                fields,
+                fields: fields.into(),
                 place: m.get(&6).cloned(),
                 motion: m.get(&7).cloned(),
             },
