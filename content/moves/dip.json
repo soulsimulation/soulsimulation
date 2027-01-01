@@ -6,5 +6,5 @@
   "cancels_on": ["claim_taken", "out_of_reach"],
   "effector": "hand",
   "reach_mm": 600,
-  "phases": { "start_up_us": 1200000, "slide_us": 8100000, "recovery_us": 1200000 }
+  "phases": { "start_up_us": 1100000, "slide_us": 7500000, "recovery_us": 1100000 }
 }

@@ -350,7 +350,7 @@ function pullUps(f: ActivityFrame, since: number, m: { contact: number; leaves: 
 }
 /** #12300: dips between two bars, a point of each for its own hand. The hands go onto them and the body pushes itself up by the move's contact; whole
  *  repetitions, the arms straight and bent; then it lowers itself and lets go. */
-const STRAIGHT = 0.5, BENT = 0.25, CLEAR = 0.05, A_DIP = 2.7;
+const STRAIGHT = 0.5, BENT = 0.25, CLEAR = 0.05, A_DIP = 2.5;
 function dips(f: ActivityFrame, since: number, m: { contact: number; leaves: number; end: number }, up: number, each: readonly [Meet['at'], Meet['at']], size = 1): ActivityFrame {
   const unit = (v: number) => Math.max(0, Math.min(1, v)), over = (up - 1) * SH, top = Math.max(CLEAR, over + STRAIGHT), low = Math.min(top, Math.max(CLEAR, over + BENT)), lasts = m.leaves - m.contact;
   const into = unit(since / Math.max(1e-6, m.contact)), off = unit((since - m.leaves) / Math.max(1e-6, m.end - m.leaves)), sets = Math.max(1, Math.round(lasts / A_DIP));
