@@ -3354,7 +3354,8 @@ fn i12168_a_forks_latest_minutes_are_there_before_its_open_is_through() {
         let mut tree = base.tree().unwrap();
         sim::checkpoint::replay(&mut tree, &fork.header, &raws[..30], 0).unwrap();
         let nothing = (ClosedKinds::default(), None);
-        let mut edge = Edge::based(tree.to_state(), &fork.header, nothing, Redactions::default(), &found);
+        let words = Redactions::default();
+        let mut edge = Edge::based(tree.to_state(), &fork.header, nothing, words, &found);
         for (n, raw) in raws.iter().enumerate().skip(30) {
             edge.feed(n as u64, raw).unwrap();
         }
@@ -3479,13 +3480,13 @@ fn i12168_a_minute_of_an_edge_that_ends_late_stays_as_long_as_it_is_named() {
         Ok(rx.take())
     };
     let (words, closed) = (Redactions::default(), ClosedKinds::default());
-    let a =
-        Archiver::open_based_keeping(&late, PREFIX, &base, words, closed, None, Some(&edge)).unwrap();
+    let a = Archiver::open_based_keeping(&late, PREFIX, &base, words, closed, None, Some(&edge))
+        .unwrap();
     assert!(late.edge.borrow().is_none(), "it ended in the open");
     assert!(a.shelf.found > 7, "the open found minutes of the edge's");
     let ix = DayIndex::read(&store.get(&key).unwrap().unwrap().bytes).unwrap();
     assert!(ix.bundles.len() > 7);
     for (start, k, _) in &ix.bundles {
-        assert!(store.get(k).unwrap().is_some(), "{start} is named and there");
+        assert!(store.get(k).unwrap().is_some(), "{start} is gone");
     }
 }

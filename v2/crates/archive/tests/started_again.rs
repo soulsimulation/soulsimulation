@@ -429,7 +429,7 @@ fn i12168_the_latest_minutes_are_there_while_the_rest_is_made_again() {
     let mut a = w.open(&store);
     a.catching_up().unwrap();
     assert!(says(&index(&store), &truth) > 300);
-    assert!(a.found().is_some());
+    assert!(a.found().unwrap().is_some());
     let (tx, rx) = std::sync::mpsc::channel();
     a.follow(rx);
     let last = w.parts.len() - 6;
