@@ -306,6 +306,6 @@ test('within a scene followed: who speaks beside those who do something together
   assert.ok(s.staying?.auto, 'it follows one by itself'); b.cutClock = -Infinity; s.staying!.aside = -Infinity;
   b.speaking = new Map([['ada', now], ['bo', now]]); assert.equal(s.beside(['ada'], on, now), null, 'one of these speaks');
   b.speaking = new Map([['bo', now]]); b.cutClock = now - 1; assert.equal(s.beside(['ada'], on, now), null, 'the picture has just come');
-  b.cutClock = now - 9; assert.equal(s.beside(['ada'], on, now), 'bo'); b.speaking = new Map(); assert.equal(s.beside(['ada'], on, now + 8), 'bo', 'a whole turn'); assert.equal(s.beside(['ada'], on, now + 12), null);
+  b.cutClock = now - 9; assert.equal(s.beside(['ada'], on, now), 'bo'); b.speaking = new Map(); assert.equal(s.beside(['ada'], on, now + 8), 'bo', 'a whole turn'); b.cutClock = now + 11; assert.equal(s.beside(['ada'], on, now + 12), 'bo', 'a new angle has just come'); assert.equal(s.beside(['ada'], on, now + 16), null);
   w.close();
 });

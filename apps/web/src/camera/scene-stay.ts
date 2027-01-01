@@ -224,7 +224,9 @@ export class SceneStay {
     const on = this.staying; if (!on) return null;
     const who = this.speaker(here);
     if (who && !of.includes(who) && !of.some(m => this.b.speaking.has(m)) && now >= on.aside && now - this.b.cutClock >= SETTLED) { on.focus = who; on.since = now; on.aside = now + TURN; }
-    return now < on.aside && here.includes(on.focus) ? on.focus : null;
+    // (nor is a picture that has just come left because the turn is over)
+    if (now >= on.aside && now - this.b.cutClock >= SETTLED) on.aside = -Infinity;
+    return on.aside > -Infinity && here.includes(on.focus) ? on.focus : null;
   }
   /** Broadcast's own scene, asked as often as the scenes are worked out. */
   private follow(live: readonly Scene[], input: DirectorInput, tick: number, dt: number): void {
