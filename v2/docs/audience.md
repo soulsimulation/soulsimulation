@@ -15,8 +15,8 @@ closed container and a field with an audience apart as it sends them (rule 3, `v
 1. **An audience is everyone, or an id naming a set of principals, and that set is written once.** Principals are
    Souls and creators, each named by an id the directory mints, never an account id. Any audience id that is not an
    audience node (rule 2) is one principal's own, with that one member for ever: a whisper's, a creator's private
-   state. An audience node's members are its own `souls:member` links, written in the entry that creates it and never
-   changed (no later member link or unlink). So **a record is seen by its
+   state. An audience node's members are its own `souls:member` links, written in the entry that creates it. The commit
+   never changes them; no check refuses a later member link or unlink, so a writer must not make one. So **a record is seen by its
    audience's members as they were when it was written**: a principal who joins later is a member of a new audience,
    not the old one, and is never sent what came before. A viewer is sent the public views, its own and those of each
    audience it is a member of (T7 rule 5).
@@ -33,8 +33,9 @@ closed container and a field with an audience apart as it sends them (rule 3, `v
    (`roles.now`, section 17) is a link type, resolved like any other. A creator cannot be a link end (T2 rule 7), so
    `owner` and `linked` name Souls. **When an audience is superseded,** the commit moves what has it to the new one,
    in entries of each audience: each facet ends and a new one takes its fields (rule 3), and each link of the old
-   audience at the thing is unlinked and linked again under the new one, with a new link id. A node other than a
-   facet may not have a group audience, except a `closed` container's children. Each change of members thus costs a new audience node, one member link per member and the moves: a crowd
+   audience at the thing is unlinked and linked again under the new one, with a new link id. Only a facet
+   and a `closed` container's children should have a group audience: no code refuses another node, and no world makes
+   one. Each change of members thus costs a new audience node, one member link per member and the moves: a crowd
    that churns under a `linked` rule (a lecture's listeners) should take the public audience, or a rule B5 and R3
    measure first.
 3. **A node has one audience for life (T6), so a field of another lives on a facet.** When a kind's field rule

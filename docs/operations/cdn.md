@@ -402,7 +402,8 @@ rule already lets `https://soul.game` read it.
    `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs --first-load eden on`
    (`off` turns it back; pages loaded after that load the host's files). A world the binding does not name follows the
    first binding's setting.
-2. Release owner, after every release (no workflow runs it), from a checkout with the R2 credentials (see Publishing):
+2. Only where a measurement shows a slow first visit, for the live build, from a checkout with the R2 credentials (see
+   Publishing); the next release's files are new ones:
 
    ```sh
    EDEN_ASSETS_CREDENTIALS=<file> node tools/cdn/mirror-first-load.mjs https://soul.game/w/eden/ --apply --out <new>/first-load-receipt.json

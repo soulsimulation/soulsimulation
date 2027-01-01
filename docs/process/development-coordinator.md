@@ -41,15 +41,15 @@ with half the limit. The coordinator chooses and writes the line.
   something a player would notice outside the zone; it names the feature it came from and why.
 - Files that several zones need have one holder at a time, through a claim.
 - At most one lane looks for faults. Its finds are lines on a list until the coordinator puts one on the route.
-- Start with six lanes. Add one, up to eight, only for an independent zone, while fewer than five read changes wait and measured friction is
-  under 10 %. Take one away when friction is above 10 %. Friction is the share of tokens spent on storing memory again, summaries and joining.
+- Six to eight lanes, each with an independent zone. Take one away when friction is above 10 %. Friction is the share of tokens spent on storing memory again, summaries and joining.
 - The owner names the pace at the start of a session: conserve, normal or burn. Burn means as fast as possible within that 10 %.
 - A lane is a fresh agent of type `lane`; a review is a fresh agent of type `reviewer`, one for each change or series.
 
 ## Landing
 
-A change lands when its required checks are green and an independent reader has approved that exact head. A script does it; it
-needs no word from the coordinator, who can hold a change by name with a reason. A lane has at most two changes waiting. When
+A change lands when its required checks are green and, where [one is due](agent-workflow.md#review), an independent reader
+has approved that exact head. A script does it; it needs no word from the coordinator, who can hold a change by name with a reason. Some changes wait for the
+maintainer's approval too: [what the train holds](agent-workflow.md#the-merge-train). A lane has at most two changes waiting. When
 more than ten read changes wait, landing comes before anything new.
 
 Main does not close. A release pins its commit; landing pauses at most until the release's test run has started.
@@ -57,7 +57,7 @@ Main does not close. A release pins its commit; landing pauses at most until the
 ## Release
 
 One release a day at most under the owner's standing approval, and only when all of this holds: every check is green; a
-fresh agent has tried for up to an hour to break what changed, with late, slow, lost and restarted parts forced; the page was looked at from a running large
+fresh agent has tried for up to an hour to break what changed, with late, slow, lost and restarted parts forced, only on an isolated world; the page was looked at from a running large
 world; the owner is not showing Souls. Otherwise ask. A broken core path is switched back and mended the same hour. Afterwards a
 short note. [Release procedure](../release.md)
 

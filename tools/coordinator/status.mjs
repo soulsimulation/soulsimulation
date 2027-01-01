@@ -21,6 +21,7 @@ import { isMain } from '../lib/is-main.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DEFAULT_CHECKS, READY, REBASE, blocker, maintainerApproved, APPROVED_LABEL } from '../../.github/scripts/merge-train.mjs';
+import { maintainerPaths, needsSignOff } from '../proof/gate.mjs';
 import { loadPolicy, tierFor } from '../proof/tier.mjs';
 
 /** `--since`: an ISO time, or a span back from `now` (30m, 6h, 2d). */
@@ -86,17 +87,18 @@ export async function collect({ repo, since, maintainer = repo.split('/')[0], re
     const n = i.number;
     const [pr, files] = await Promise.all([api.get(`repos/${repo}/pulls/${n}`).then(p => p[0] ?? p), api.get(`repos/${repo}/pulls/${n}/files?per_page=100`)]);
     const labels = (pr.labels ?? []).map(l => l.name);
-    const { tier } = tierFor(pages(files).flatMap(f => [f.filename, f.previous_filename]).filter(Boolean), policy, labels);
+    const paths = pages(files).flatMap(f => [f.filename, f.previous_filename]).filter(Boolean);
+    const { tier } = tierFor(paths, policy, labels), gated = needsSignOff(tier) || maintainerPaths(paths).length > 0;
     const sha = pr.head.sha;
     const [runs, statuses, workflowRuns, reviews, events] = await Promise.all([
       api.get(`repos/${repo}/commits/${sha}/check-runs?per_page=100`).then(p => pages(p, 'check_runs')),
       api.get(`repos/${repo}/commits/${sha}/statuses?per_page=100`).then(p => pages(p)),
       api.get(`repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`).then(p => pages(p, 'workflow_runs')),
-      ['T3', 'T4'].includes(tier) ? api.get(`repos/${repo}/pulls/${n}/reviews?per_page=100`).then(p => pages(p)) : [],
-      ['T3', 'T4'].includes(tier) && labels.includes(APPROVED_LABEL) ? api.get(`repos/${repo}/issues/${n}/events?per_page=100`).then(p => pages(p)) : [],
+      gated ? api.get(`repos/${repo}/pulls/${n}/reviews?per_page=100`).then(p => pages(p)) : [],
+      gated && labels.includes(APPROVED_LABEL) ? api.get(`repos/${repo}/issues/${n}/events?per_page=100`).then(p => pages(p)) : [],
     ]);
-    const approved = ['T3', 'T4'].includes(tier) ? maintainerApproved({ reviews, events, labels, maintainer }) : false;
-    return { number: n, title: pr.title, tier, head: sha.slice(0, 8), waits: blocker({ pr, tier, approved, defaultBranch: repoInfo.default_branch }), checks: checkStates({ runs, statuses, workflowRuns, required }) };
+    const approved = gated ? maintainerApproved({ reviews, events, labels, maintainer, head: sha }) : false;
+    return { number: n, title: pr.title, tier, head: sha.slice(0, 8), waits: blocker({ pr, tier, files: paths, approved, defaultBranch: repoInfo.default_branch }), checks: checkStates({ runs, statuses, workflowRuns, required }) };
   }));
   const needsRebase = pages(rebasePages).filter(i => i.pull_request).map(i => ({ number: i.number, title: i.title })).sort((a, b) => a.number - b.number);
   return { repo, since, merged, ready, needsRebase, actions: queueDepth([...pages(queued, 'workflow_runs'), ...pages(running, 'workflow_runs')]) };
@@ -230,7 +232,7 @@ export function taskRow(task, issue, openPrs = [], depState = new Map(), now = D
   else if (pr?.state === 'OPEN') {
     state = 'review';
     waits = prLabels.includes(REBASE) ? 'lane (rebase)'
-      : ['T3', 'T4'].includes(tier) && !prLabels.includes(APPROVED_LABEL) ? 'maintainer (T3+ sign-off)'
+      : needsSignOff(tier) && !prLabels.includes(APPROVED_LABEL) ? `maintainer (${tier} sign-off)`
         : prLabels.includes(READY) ? 'merge train' : 'coordinator (review)';
   } else if (labels.includes('agent:claimed')) [state, waits] = ['claimed', 'lane'];
   else if (task.done) [state, waits] = ['merged', null]; // a ticked box, and GitHub shows nothing still open
@@ -287,7 +289,8 @@ export function formatAgenda(a) {
   const tasksSince = r ? a.rows.filter(x => x.pr?.mergedAt && x.pr.mergedAt >= r.at).map(x => `#${x.number}`) : [];
   out.push(r ? `**Release:** last ${r.tag} at ${r.at.slice(0, 16)}Z; ${r.mergedSince} PRs merged since, ${tasksSince.length} of them ${a.plan ? 'plan' : 'agenda'} tasks${tasksSince.length ? ` (${tasksSince.join(', ')})` : ''}.` : '**Release:** none published.');
   const gene = a.rows.filter(x => x.waits?.startsWith('maintainer'));
-  out.push('', '## Needs Gene', '', ...(gene.length ? gene.map(x => `- #${x.number} PR #${x.pr.number}: ${x.tier} sign-off`) : ['- No task PR waits on a maintainer sign-off.']));
+  out.push('', '## Needs Gene', '', ...(gene.length ? gene.map(x => `- #${x.number} PR #${x.pr.number}: ${x.tier} sign-off`) : ['- No task PR waits on a maintainer sign-off.']),
+    '', 'T4 only. A PR held for a page only the maintainer merges shows in the ready list (`waits:awaiting-approval`).');
   if (a.needsGene) out.push('', `From the ${a.plan ? 'plan' : 'agenda'}:`, '', a.needsGene);
   if (a.elsewhere?.length) out.push('', 'In the plan, and not looked up here (another repository, or no number):', '', ...a.elsewhere.map(x => `- ${x}`));
   const lanes = [...new Set(a.rows.map(x => x.lane))];

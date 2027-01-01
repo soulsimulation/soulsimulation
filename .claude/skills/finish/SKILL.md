@@ -74,7 +74,7 @@ Apply confirmed fixes, then run the gate in order, stopping at the first failure
 | T0 | none beyond the gate |
 | T1 | focused `node --test` for the changed logic + `pnpm typecheck`, output quoted in the PR |
 | T2 | T1 + one uncut real-speed clip of the changed journey (`proof` skill), desktop, phone too if layout changed, on a fake-mind world; run related `e2e/` scenarios (`e2e` skill) |
-| T3 | T2 + scenario playtest, 2 repeats per arm (`tools/playtest`, see the `souls-director` skill's MEASURED.md), a reviewer pass, and maintainer sign-off: open the PR and request it, do not merge |
+| T3 | T2 + scenario playtest, 2 repeats per arm (`tools/playtest`, see the `souls-director` skill's MEASURED.md) |
 | T4 | release head only: the steps in `docs/release.md`. Not something a feature PR does |
 
 Exercise the real flow a user takes: a change to sitting means a Soul or visitor actually sits on camera, not that
@@ -130,8 +130,8 @@ One line, written for users, present tense, no internal jargon or ticket numbers
    # labels (only ones that exist: gh api repos/$REPO/labels --paginate --jq '.[].name')
    gh api repos/$REPO/issues/$N/labels -f 'labels[]=tier:T2'
    ```
-   Open as a draft (`-F draft=true`) while proof is pending. Never merge your own PR; T3+ waits for maintainer
-   sign-off.
+   Open as a draft (`-F draft=true`) while proof is pending. Never merge your own PR: code needs a
+   [reader's GO](../../../docs/process/agent-workflow.md#review).
 
 ## Guardrails (override any finding or subagent)
 1. Never weaken the gate: no skipped or deleted tests, loosened assertions, widened types, `any`, swallowed errors

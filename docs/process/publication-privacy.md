@@ -53,12 +53,9 @@ nicknames, unusual encodings and identifiers cannot all be recognized. Manually 
 
 `upload.mjs` preflights text/JSON files for the entire batch before its first upload, and refuses a clip sidecar and
 any clip whose sidecar records that the recorder saw the page's host or the Reconnect box during the take (the
-`proof` skill). Proof checking rejects leaking
-PR/issue/proof text without echoing it into the bot comment; generated proof comments are checked again before
-output. The privacy check runs before the `proof:waived` and Dependabot paths on purpose: a waiver excuses missing
-proof, never a leak. The automated reviewer also checks its complete assembled comment before posting, so a hygiene finding
-cannot repeat the offending value. Issue, review and comment writes made through a connector or the CLI
-do not pass through the proof uploader. Check them by hand as well. These checks take effect for CI from the checked-out base, after integration.
+`proof` skill). No check on GitHub reads the text of a PR, an issue or a comment: run the check yourself before you post,
+also through a connector or the CLI. `node tools/proof/acceptance.mjs` refuses a leaking PR, issue or proof text without
+repeating the value, a waived one too: a waiver excuses missing proof, never a leak.
 
 For media, inspect the whole recording and audible content, browser chrome, overlays, terminal panes and file
 metadata. Text scanning cannot inspect pixels, audio or binary container metadata. Capture without private material;

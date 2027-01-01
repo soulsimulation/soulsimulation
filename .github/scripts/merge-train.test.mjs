@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { awaitHead, blocker, conflicts, releaseFreeze, dropped, DROPPED, dropRunNote, failingGroupRun, groupRuns, reportDrop, staleAutoMerge, STALE_AUTO_MERGE_MS, enqueueArgs, fullScope, HEAD_WAIT_MS, holdAction, landingMode, mainCiState, maintainerApproved, MIXED_CAP, next, parseChecks, queued, queueRequired, summarizeChecks, wait, DEFAULT_CHECKS } from './merge-train.mjs';
+import { awaitHead, blocker, conflicts, releaseFreeze, dropped, DROPPED, dropRunNote, failingGroupRun, groupRuns, reportDrop, staleAutoMerge, STALE_AUTO_MERGE_MS, stuck, enqueueArgs, fullScope, HEAD_WAIT_MS, holdAction, landingMode, mainCiState, maintainerApproved, MIXED_CAP, next, parseChecks, queued, queueRequired, summarizeChecks, wait, DEFAULT_CHECKS } from './merge-train.mjs';
 import { JOBS } from './ci-scope.mjs';
+import { APPROVED_LABEL } from '../../tools/proof/gate.mjs';
 
 const M = 'owner';
 
@@ -17,13 +18,11 @@ test('maintainer approval: latest decisive review, or the label added by the mai
   assert.equal(maintainerApproved({ labels: [], events: ev(M), maintainer: M }), false);
 });
 
-test('blocker: T0-T2 go on green, T3-T4 wait for approval; drafts, needs:rebase and other bases wait', () => {
+test('blocker: T0-T3 go on green, T4 waits for approval; drafts, needs:rebase and other bases wait', () => {
   const pr = (o = {}) => ({ state: 'open', draft: false, labels: [{ name: 'merge:ready' }], base: { ref: 'main' }, ...o });
-  for (const t of ['T0', 'T1', 'T2']) assert.equal(blocker({ pr: pr(), tier: t, approved: false, defaultBranch: 'main' }), null);
-  for (const t of ['T3', 'T4']) {
-    assert.equal(blocker({ pr: pr(), tier: t, approved: false, defaultBranch: 'main' }), 'awaiting-approval');
-    assert.equal(blocker({ pr: pr(), tier: t, approved: true, defaultBranch: 'main' }), null);
-  }
+  for (const t of ['T0', 'T1', 'T2', 'T3']) assert.equal(blocker({ pr: pr(), tier: t, approved: false, defaultBranch: 'main' }), null);
+  assert.equal(blocker({ pr: pr(), tier: 'T4', approved: false, defaultBranch: 'main' }), 'awaiting-approval');
+  assert.equal(blocker({ pr: pr(), tier: 'T4', approved: true, defaultBranch: 'main' }), null);
   assert.equal(blocker({ pr: pr({ draft: true }), tier: 'T0', defaultBranch: 'main' }), 'draft');
   assert.equal(blocker({ pr: pr({ labels: [{ name: 'needs:rebase' }] }), tier: 'T0', defaultBranch: 'main' }), 'needs-rebase');
   assert.equal(blocker({ pr: pr({ base: { ref: 'release' } }), tier: 'T0', defaultBranch: 'main' }), 'not-default-branch');
@@ -127,9 +126,9 @@ test('wait: a failure must hold for two polls, so a re-run started by an approva
   assert.deepEqual(r.failed, ['proof-ok (failure)']);
 });
 
-test('next: oldest eligible PR first; an unapproved T3 is skipped with one comment', () => {
+test('next: oldest eligible PR first; an unapproved T4 is skipped with one comment, and the same PR at T3 goes', () => {
   const prs = {
-    5: { number: 5, title: 'engine', labels: [{ name: 'merge:ready' }], head: { ref: 'agent/5-x', sha: 'a5', repo: { full_name: 'o/r' } }, base: { ref: 'main' } },
+    5: { number: 5, title: 'engine', labels: [{ name: 'merge:ready' }, { name: 'tier:T4' }], head: { ref: 'agent/5-x', sha: 'a5', repo: { full_name: 'o/r' } }, base: { ref: 'main' } },
     9: { number: 9, title: 'docs', labels: [{ name: 'merge:ready' }], head: { ref: 'agent/9-y', sha: 'a9', repo: { full_name: 'o/r' } }, base: { ref: 'main' } },
     12: { number: 12, title: 'more', labels: [{ name: 'merge:ready' }], head: { ref: 'agent/12-z', sha: 'a12', repo: { full_name: 'o/r' } }, base: { ref: 'main' } },
   };
@@ -151,9 +150,30 @@ test('next: oldest eligible PR first; an unapproved T3 is skipped with one comme
   assert.equal(r.pr, 9);
   assert.equal(r.tier, 'T0');
   assert.equal(r.more, true);
-  assert.deepEqual(r.skipped, [{ pr: 5, tier: 'T3', why: 'awaiting-approval' }]);
+  assert.deepEqual(r.skipped, [{ pr: 5, tier: 'T4', why: 'awaiting-approval' }]);
   assert.equal(comments.length, 1);
-  assert.match(comments[0].body, /T3, so it waits/);
+  assert.match(comments[0].body, /T4, so it waits/);
+  prs[5].labels.pop();
+  const t3 = next({ repo: 'o/r', maintainer: M, api });
+  assert.deepEqual([t3.pr, t3.tier, t3.skipped, comments.length], [5, 'T3', [], 1]);
+});
+
+test('next: a PR that touches a page only the maintainer merges waits for them whatever its tier, renames included, and goes once they approve', () => {
+  for (const file of ['AGENTS.md', 'docs/process/agent-workflow.md', 'docs/process/PROOF-POLICY.yml', '.claude/settings.json', '.claude/agents/lane.md', 'CLAUDE.md', 'tools/proof/gate.mjs', '.github/scripts/merge-train.mjs', '.github/workflows/merge-train.yml']) {
+    const t = train({ files: ['docs/a.md', file] }), r = t.run();
+    assert.equal(r.pr, '', file);
+    assert.deepEqual(r.skipped, [{ pr: 20, tier: file.endsWith('PROOF-POLICY.yml') ? 'T3' : 'T0', why: 'awaiting-approval' }], file);
+    assert.equal(train({ files: [file], approved: 'h19' }).run().pr, '', `${file}: approved at an older head`);
+    assert.equal(t.comments.length, 1);
+    assert.ok(t.comments[0].body.includes(`touches \`${file}\`, which only the maintainer merges, so it waits`), t.comments[0].body);
+    assert.equal(train({ files: [file], approved: true }).run().pr, 20, file);
+    assert.equal(blocker({ pr: { state: 'open' }, tier: 'T0', files: [file], approved: false, defaultBranch: 'main' }), 'awaiting-approval', file);
+  }
+  const moved = train({ files: [{ filename: 'docs/old.md', previous_filename: 'AGENTS.md' }] }).run();
+  assert.deepEqual(moved.skipped, [{ pr: 20, tier: 'T0', why: 'awaiting-approval' }]);
+  assert.equal(train({ files: ['apps/web/AGENTS.md', '.claude/skills/proof/SKILL.md'] }).run().pr, 20);
+  // The label counts only from the maintainer; train() gives no event for it, so nobody is known to have added it.
+  assert.equal(train({ files: ['AGENTS.md'], labels: [APPROVED_LABEL] }).run().pr, '');
 });
 
 // A one-PR queue for next(): PR 20 is behind main (mergeable_state 'behind'), with every required check green on its
@@ -170,8 +190,8 @@ function train({ files, labels = [], approved = false, mainRuns = [run(2, 'succe
     gh: path => path === 'repos/o/r' ? { default_branch: 'main' } : path.includes('/actions/workflows/ci.yml/runs') ? { workflow_runs: mainRuns } : the,
     ghAll: path => {
       if (path.startsWith('repos/o/r/issues?')) return [{ number: 20, pull_request: {} }];
-      if (path.includes('/files')) return files.map(filename => ({ filename }));
-      if (path.includes('/reviews')) return approved ? [{ user: { login: M }, state: 'APPROVED' }] : [];
+      if (path.includes('/files')) return files.map(f => typeof f === 'string' ? { filename: f } : f);
+      if (path.includes('/reviews')) return approved ? [{ user: { login: M }, state: 'APPROVED', commit_id: approved === true ? 'h20' : approved }] : [];
       if (path.includes('/check-runs')) {
         const pending = headReads++ < pendingPolls;
         return [{ check_runs: DEFAULT_CHECKS.map((name, id) => ({ id, name, status: pending && name === 'proof-ok' ? 'queued' : 'completed', conclusion: pending && name === 'proof-ok' ? null : 'success' })) }];
@@ -199,8 +219,8 @@ test('landing: a T1 behind main, mergeable and green on its head merges as is (n
   for (const tier of ['T0', 'T1', 'T2']) assert.equal(landingMode({ ...GREEN, tier, files: ['docs/a.md'] }).mode, 'nonstrict');
 });
 
-test('landing: T3 stays strict (rebase and re-test), even approved and green', () => {
-  const r = train({ files: ['docs/a.md'], labels: ['tier:T3'], approved: true }).run();
+test('landing: T3 needs no approval and stays strict (rebase and re-test), even green', () => {
+  const r = train({ files: ['docs/a.md'], labels: ['tier:T3'] }).run();
   assert.equal(r.pr, 20);
   assert.equal(r.tier, 'T3');
   assert.equal(r.mode, 'strict');
@@ -226,7 +246,7 @@ test('landing: the lockfile, conformance pins, walk and bundle baselines and wor
     'packages/conformance/conformance/0042.json': 'conformance pins',
     'v2/tools/walk-gate/baseline/eden-2026.json': 'walk or bundle baseline',
     'tools/test-harness/bundle-budget/baseline.json': 'walk or bundle baseline',
-    '.github/workflows/merge-train.yml': 'workflows',
+    '.github/workflows/ci.yml': 'workflows',
   };
   for (const [f, why] of Object.entries(cases)) {
     assert.deepEqual(landingMode({ ...GREEN, tier: 'T1', files: [f] }), { mode: 'strict', why }, f);
@@ -369,7 +389,7 @@ function queueTrain({ prs, state = {}, rules = [{ type: 'pull_request' }, { type
         if (own === 'unreadable') throw new Error('HTTP 502');
         return own.map(filename => ({ filename }));
       }
-      if (path.includes('/reviews')) return approved.includes(Number(path.split('/')[4])) ? [{ user: { login: M }, state: 'APPROVED' }] : [];
+      if (path.includes('/reviews')) return approved.includes(Number(path.split('/')[4])) ? [{ user: { login: M }, state: 'APPROVED', commit_id: `h${path.split('/')[4]}` }] : [];
       return [];
     },
     comment: (repo, n, body) => reads.comments.push({ n, body }),
@@ -536,15 +556,44 @@ test('queue: a conflict is handed to the workflow, never rebased; unknown mergea
   assert.deepEqual(queueTrain({ prs: { 20: { mergeable: null } } }).run().enqueued, [20]);
 });
 
-test('queue: an unapproved T3 is not enqueued; an approved one is', () => {
-  const files = ['packages/engine-mars/src/nav.ts'];
-  const waiting = queueTrain({ prs: { 20: {} }, files });
+test('queue: a T3 is enqueued with no approval; an unapproved T4 is not, an approved one is', () => {
+  const files = ['packages/engine-mars/src/nav.ts'], t4 = () => ({ 20: { labels: [{ name: 'merge:ready' }, { name: 'tier:T4' }] } });
+  const t3 = queueTrain({ prs: { 20: {} }, files });
+  assert.deepEqual([t3.run().enqueued, t3.reads.comments], [[20], []]);
+  const waiting = queueTrain({ prs: t4(), files });
   const r = waiting.run();
   assert.equal(r.pr, '');
-  assert.deepEqual(r.skipped, [{ pr: 20, tier: 'T3', why: 'awaiting-approval' }]);
+  assert.deepEqual(r.skipped, [{ pr: 20, tier: 'T4', why: 'awaiting-approval' }]);
   assert.equal(waiting.reads.comments.length, 1);
   assert.deepEqual(waiting.reads.enqueued, []);
-  assert.deepEqual(queueTrain({ prs: { 20: {} }, files, approved: [20] }).run().enqueued, [20]);
+  assert.deepEqual(queueTrain({ prs: t4(), files, approved: [20] }).run().enqueued, [20]);
+});
+
+test('queue: a PR already on auto-merge or in the queue is taken out when it comes to need the maintainer, and only then', tt => {
+  const log = tt.mock.method(console, 'error', () => {});
+  const on = { autoMergeRequest: { enabledAt: 'now' } }, inside = { isInMergeQueue: true, ...on };
+  const filesFor = { 20: ['docs/a.md', 'AGENTS.md'], 21: ['packages/engine-mars/src/nav.ts'], 22: ['.claude/agents/lane.md'], 23: ['docs/a.md'], 24: ['packages/engine-mars/src/nav.ts'] };
+  const prs = () => ({ 20: {}, 21: { labels: [{ name: 'merge:ready' }, { name: 'tier:T4' }] }, 22: {}, 23: {}, 24: {} }), state = () => ({ 20: on, 21: inside, 22: on, 23: on, 24: on });
+  const t = queueTrain({ prs: prs(), state: state(), filesFor, approved: [22] });
+  const r = t.run();
+  assert.deepEqual(t.reads.held, [20, 21], 'the approved one and those nobody has to approve, a T3 among them, stay');
+  assert.deepEqual(r.skipped.filter(s => s.why === 'awaiting-approval'), [
+    { pr: 20, tier: 'T0', why: 'awaiting-approval', held: 'disablePullRequestAutoMerge' },
+    { pr: 21, tier: 'T4', why: 'awaiting-approval', held: 'dequeuePullRequest' }]);
+  assert.deepEqual([r.enqueued, t.reads.ejected], [[], []]);
+  // GitHub refuses to take one out: a warning, and the run goes on to the PRs behind it.
+  const refused = queueTrain({ prs: { ...prs(), 25: {} }, state: state(), filesFor: { ...filesFor, 25: ['docs/b.md'] }, approved: [22] }), hold = refused.api.hold;
+  refused.api.hold = s => { if (s.number === 20) throw new Error('GraphQL: refused'); return hold(s); };
+  const q = refused.run();
+  assert.deepEqual(q.skipped.filter(s => s.why === 'awaiting-approval').map(s => [s.pr, s.held]), [[20, 'refused'], [21, 'dequeuePullRequest']]);
+  assert.deepEqual(q.enqueued, [25]);
+  assert.ok(log.mock.calls.some(c => /::warning::.*#20 needs the maintainer/.test(c.arguments[0])));
+  const told = n => refused.reads.comments.filter(c => c.n === n).map(c => c.body).join('\n');
+  assert.match(told(20), /can still land without/);
+  assert.doesNotMatch(told(20), /so it waits/, 'nothing says it waits while it can land');
+  assert.match(told(21), /so it waits/);
+  assert.match(stuck(q), /NOT HELD.*#20/);
+  assert.equal(stuck(r), '');
 });
 
 const FORK = sha => ({ head: { ref: 'main', sha, repo: { full_name: 'someone/r' } } });
@@ -602,12 +651,19 @@ test('workflow: every required check reports on merge_group, and queue entries n
   for (const f of ['proof-check.yml', 'changelog-check.yml']) assert.doesNotMatch(read(f), /exit 1\s*$|^\s+if: .*draft/m, f);
 });
 
-test('workflow: only a label being added starts the train or the kick; removing one does not', async () => {
+test('workflow: a label being added, a push to a ready PR or approved:maintainer coming off starts the train; merge:ready coming off does not', async () => {
   const { readFileSync } = await import('node:fs');
   const yml = readFileSync(new URL('../workflows/merge-train.yml', import.meta.url), 'utf8');
   for (const label of ['merge:ready', 'approved:maintainer']) {
     assert.match(yml, new RegExp(`github\\.event\\.action == 'labeled' && github\\.event\\.label\\.name == '${label}'`));
   }
+  // A push to a ready PR does too: auto-merge outlives it, and the new commit may touch what only the maintainer merges.
+  assert.match(yml, /types: \[labeled, unlabeled, dequeued, synchronize\]/);
+  assert.match(yml, /github\.event\.action == 'synchronize' && contains\(github\.event\.pull_request\.labels\.\*\.name, 'merge:ready'\)/);
+  // The approval taken back: auto-merge is still on, so the train has to look, or it lands. merge:ready goes to relay-exit.
+  const kick = yml.slice(yml.indexOf('\n  kick:'), yml.indexOf('\n  relay-exit:'));
+  assert.match(kick, /github\.event\.action == 'unlabeled' && github\.event\.label\.name == 'approved:maintainer'/);
+  assert.doesNotMatch(kick, /'unlabeled' && github\.event\.label\.name == 'merge:ready'/);
 });
 
 test('workflow: the relays run for this repository\'s own branches only; a fork\'s read-only token could not dispatch', async () => {

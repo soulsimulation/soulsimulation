@@ -55,7 +55,7 @@ export const contentType = file => TYPES[extname(file).toLowerCase()] ?? 'applic
 export const kindOf = file => /^video\//.test(contentType(file)) ? 'video' : /^image\//.test(contentType(file)) ? 'image' : 'file';
 
 export class Blocked extends Error {}
-/** A clip whose proof.json entry would fail `proof-ok`, refused before anything is uploaded. */
+/** A clip whose proof.json entry would fail the proof advice (acceptance.mjs), refused before anything is uploaded. */
 export class IncompleteMedia extends Error { code = 'proof.media-incomplete'; }
 /** A clip that showed something private, or a sidecar, refused before anything is uploaded. */
 export class PrivateClip extends Error { code = 'proof.clip-private'; }
@@ -266,7 +266,7 @@ export async function uploadAll({ pr, files, proofPath = null, target, read = re
     assertPublishable(basename(file));
     if (file === proofPath || kindOf(file) === 'file') assertPublishable(readPublication(file, read, { json: file === proofPath }));
   }
-  // proof-ok fails a video without uncut and realSpeed, so say so now, not after the upload.
+  // acceptance.mjs fails a video without uncut and realSpeed, so say so now, not after the upload.
   if (proofPath) {
     const media = JSON.parse(read(proofPath, 'utf8')).media ?? [];
     const bad = files.filter(f => kindOf(f) === 'video' && !clipFacts(clipSidecar(f, read))).filter(f => { const m = media.find(x => x?.file && basename(x.file) === basename(f)); return m?.uncut == null || m?.realSpeed == null; });

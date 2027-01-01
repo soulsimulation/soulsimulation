@@ -830,18 +830,16 @@ to wait would take the place of a release already waiting.
 
 ## The first-load mirror
 
-After every release the release owner copies the page's first-load files to the CDN by hand
-(`tools/cdn/mirror-first-load.mjs`; the steps are in [cdn.md](operations/cdn.md)). No job does it or waits for it: until it
-has run for a build, pages load the host's own files.
+A release does not copy the page's first-load files to the CDN: pages load the host's own. Where a measurement shows a
+slow first visit, `tools/cdn/mirror-first-load.mjs` copies them for the live build ([cdn.md](operations/cdn.md)).
 
-## The changelog page and the proof manifest
+## The changelog page
 
 The site's public changelog page (`<base>/changelog`, currently `https://soul.game/changelog`) is `CHANGELOG.md`
 rendered into the web build (`apps/web/changelog.html`, `apps/web/src/build/changelog-page.ts`). So that the page shows the
 release being shipped, the ship job first compiles the shipped fragments into a copy outside the tree
 (`tools/changelog/compile.mjs --out`) and the build renders that copy (`SIM_CHANGELOG_FILE`); the tree stays exactly
 HEAD. Publish then writes the same section, with the same date from preflight, into the committed `CHANGELOG.md`.
-Beside it, the release owner writes the release proof manifest (`compile.mjs --proof-manifest release-proofs.json --range v<previous>..<sha> --version <v>`: each merged PR with a proof clip, its clip and meta links, tier and author) and attaches it to the GitHub Release (`gh release upload v<v> release-proofs.json`); it never changes the changelog.
 
 ## Retention
 

@@ -43,8 +43,8 @@ test('queueDepth: queued and running counted per workflow file, largest first', 
 
 test('collect + format: merges by merged_at, train order by number with tier and wait, needs:rebase, queue', async () => {
   const pr = (number, o = {}) => ({ number, title: `PR ${number}`, draft: false, state: 'open', base: { ref: 'main' }, head: { sha: `${number}`.padEnd(40, 'a') }, labels: [{ name: 'merge:ready' }], ...o });
-  const files = { 12: ['docs/a.md'], 9: ['packages/kernel/src/edge-x.ts'], 15: ['docs/b.md'] };
-  const prs = { 9: pr(9), 12: pr(12), 15: pr(15, { draft: true }) };
+  const files = { 12: ['docs/a.md'], 9: ['packages/kernel/src/edge-x.ts'], 15: ['docs/b.md'], 16: ['docs/a.md', 'AGENTS.md'] };
+  const prs = { 16: pr(16), 9: pr(9), 12: pr(12), 15: pr(15, { draft: true }) };
   const calls = [];
   const api = { get: async path => {
     calls.push(path);
@@ -52,7 +52,7 @@ test('collect + format: merges by merged_at, train order by number with tier and
     if (path.startsWith('search/issues')) { assert.match(decodeURIComponent(path), /repo:o\/r is:pr is:merged merged:>=2026-11-05T00:00:00Z/); return [{ items: [
       { number: 656, title: 'old PR merged late', pull_request: { merged_at: '2026-11-05T05:17:03Z' } },
       { number: 900, title: 'new PR', pull_request: { merged_at: '2026-11-05T01:00:00Z' } }] }]; }
-    if (path.includes('labels=merge%3Aready')) return [[{ number: 15, pull_request: {} }, { number: 9, pull_request: {} }, { number: 12, pull_request: {} }, { number: 3 }]];
+    if (path.includes('labels=merge%3Aready')) return [[{ number: 15, pull_request: {} }, { number: 9, pull_request: {} }, { number: 12, pull_request: {} }, { number: 16, pull_request: {} }, { number: 3 }]];
     if (path.includes('labels=needs%3Arebase')) return [[{ number: 777, title: 'behind', pull_request: {} }]];
     if (path.includes('actions/runs?status=queued')) return [{ workflow_runs: [{ status: 'queued', path: '.github/workflows/ci.yml' }] }];
     if (path.includes('actions/runs?status=in_progress')) return [{ workflow_runs: [] }];
@@ -65,7 +65,7 @@ test('collect + format: merges by merged_at, train order by number with tier and
   } };
   const s = await collect({ repo: 'o/r', since: '2026-11-05T00:00:00Z', maintainer: 'owner', required: ['ci-ok', 'proof-ok'], api });
   assert.deepEqual(s.merged.map(m => m.number), [900, 656], 'sorted by merged_at, so a late merge of an old PR shows');
-  assert.deepEqual(s.ready.map(p => [p.number, p.tier, p.waits]), [[9, 'T3', 'awaiting-approval'], [12, 'T0', null], [15, 'T0', 'draft']]);
+  assert.deepEqual(s.ready.map(p => [p.number, p.tier, p.waits]), [[9, 'T3', null], [12, 'T0', null], [15, 'T0', 'draft'], [16, 'T0', 'awaiting-approval']]);
   assert.deepEqual(s.ready[1].checks, { 'ci-ok': 'pass', 'proof-ok': 'missing' });
   assert.ok(calls.every(c => !/-X|POST|PATCH|DELETE/.test(c)), 'read-only');
   const text = format(s, '2026-11-05T06:00:00.000Z');
@@ -74,10 +74,11 @@ test('collect + format: merges by merged_at, train order by number with tier and
     'merged since 2026-11-05T00:00:00Z (2):',
     '  #900 11-05 01:00Z new PR',
     '  #656 11-05 05:17Z old PR merged late',
-    'train, merge:ready in order (3):',
-    `  1. #9 T3 waits:awaiting-approval @9aaaaaaa | proof-ok=missing | PR 9`,
+    'train, merge:ready in order (4):',
+    `  1. #9 T3 can go @9aaaaaaa | proof-ok=missing | PR 9`,
     `  2. #12 T0 can go @12aaaaaa | proof-ok=missing | PR 12`,
     `  3. #15 T0 waits:draft @15aaaaaa | proof-ok=missing | PR 15`,
+    `  4. #16 T0 waits:awaiting-approval @16aaaaaa | proof-ok=missing | PR 16`,
     'needs:rebase (1):',
     '  #777 behind',
     'actions: queued 1 (ci 1); running 0',

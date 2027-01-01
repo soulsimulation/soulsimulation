@@ -1,6 +1,6 @@
 ---
 name: journal
-description: Run one milestone the way this repo records work. Write acceptance criteria into the issue before any edit, build, run focused checks, record the proof (uncut clips, images, a proof.json summary), self-audit, then fill the PR as the milestone's journal entry. T3/T4 merges require maintainer approval; independent authorized batch work can continue. Use when picking up an issue (agent:ready or assigned), when starting any change bigger than a typo, when a PR's proof-ok check fails, or when asked to "write acceptance first", "journal this", "fill the PR" or "do it with proof".
+description: Run one milestone the way this repo records work. Write acceptance criteria into the issue before any edit, build, run focused checks, record the proof (uncut clips, images, a proof.json summary), self-audit, then fill the PR as the milestone's journal entry. T4 and the pages only the maintainer merges wait for their approval; independent authorized batch work can continue. Use when picking up an issue (agent:ready or assigned), when starting any change bigger than a typo, when a PR's text lacks its proof, or when asked to "write acceptance first", "journal this", "fill the PR" or "do it with proof".
 ---
 
 # journal: one milestone, acceptance first, proof at the end
@@ -10,10 +10,9 @@ The issue holds the plan and the acceptance, written before the work. The PR is 
 the evidence, what failed on the way, what it costs elsewhere, what is still limited. Nothing about the milestone
 goes into files in the tree: no status ledgers, no journals, no committed media.
 
-The tier sets the proof: `docs/process/PROOF-POLICY.yml` (`tiers` for what to produce, `pr_checks` for what the
-`proof-ok` check reads). `node tools/proof/tier.mjs` prints the tier of the current diff. The journal entry is
-advice: `proof-ok` fails only without an issue link and a one-line summary, on a privacy finding, or at T3–T4 until
-the maintainer signs off ([PR body](../../../docs/process/agent-workflow.md#pr-body)). Real-run evidence counts as it
+The tier sets the proof: `docs/process/PROOF-POLICY.yml` (`tiers` for what to produce, `pr_checks` for what the check
+in step 7 looks for). `node tools/proof/tier.mjs` prints the tier of the current diff. The journal entry is advice:
+`proof-ok` always passes ([PR body](../../../docs/process/agent-workflow.md#pr-body)). Real-run evidence counts as it
 is; never spend time reformatting a body to satisfy the checker.
 
 `gh pr` and `gh issue` may return 403 in cloud sessions. Use `gh api` REST throughout
@@ -132,25 +131,26 @@ Fill `.github/pull_request_template.md`:
   externalities (the numbers), known limits, docs.
 - **Changelog** fragment and **Risk**.
 
-Check it locally before you push the body. The `proof-ok` check runs the same code; it exits 1 only on the blocking
-minimum, and prints the rest as advice (`--strict` fails on the advice too):
+Check it locally before you push the body; no check on GitHub does. It exits 1 only on the required minimum and
+prints the rest as advice (`--strict` fails on the advice too):
 ```bash
 node tools/proof/acceptance.mjs check --body .e2e/journal/$N/pr.md --issue .e2e/journal/$N/issue.md \
   --proof .e2e/journal/$N/proof.json --base origin/main
 ```
-Open the PR as a draft and mark it ready once the proof is attached (`proof-ok` is skipped on drafts and runs on
-ready for review; until then the local check above is your check). Interrupted work stays a draft with honest unmet
+Open the PR as a draft and mark it ready once the proof is attached. Interrupted work stays a draft with honest unmet
 boxes. Never mark it done.
 
 ## 8. Review and authorized endpoint
 
-- **T0–T2**: once `ci-ok`, the security checks, the changelog check and `proof-ok` are green and the Claude review
-  has no blocking findings, the PR may go to the merge train (`merge:ready`) if the issue or the maintainer said so.
-- **T3/T4**: request maintainer review in the PR; do not merge before approval. Pause at a requested review stop
+- Code needs one [reader's GO](../../../docs/process/agent-workflow.md#review), at every tier. With it and green required
+  checks the PR may go to the merge train (`merge:ready`) if the issue or the maintainer said so.
+- **T4** and the pages only the maintainer merges: the train holds them until the maintainer has approved
+  (`tools/proof/gate.mjs`); never approve, add `approved:maintainer` or `proof:waived` yourself, and never merge around
+  the train.
+- Pause at a requested review stop
   or an unresolved product assumption. Dependent work needs the prerequisite's independent technical review and an
   explicit stack; unresolved review findings block that dependency. Independent authorized items may continue.
-  A review is not permission to merge or ship. `proof-ok` stays red until the maintainer approves
-  (`tools/proof/gate.mjs`); never approve, add `approved:maintainer` or `proof:waived` yourself.
+  A review is not permission to ship.
 - Answer review findings with fixes or reasons. Revisions stay in the same milestone.
 
 Follow [bounded execution](../../../docs/process/agent-workflow.md#bounded-execution). Finish checks, proof and review

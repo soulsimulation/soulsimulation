@@ -28,7 +28,7 @@ prefer single-digit-hour slices, and obtain Gene's approval before substantial e
 - **Review cadence**: default to completing the authorized batch for one maintainer review. Pause between milestones
   only when Gene requests it or a dependent item needs an unresolved decision. The policy's
   `review_after_milestones` is reviewer-agent cadence, not an automatic stop for Gene. Required independent review,
-  T3/T4 merge approval and release approval still apply.
+  the merge train's hold (T4, the policy pages) and release approval still apply.
 - **Long-tail checks** every milestone measures, and **files and areas** it touches, so parallel tranches can spot
   overlap.
 - **Out of scope**: deferred ambitions stay listed. Nothing is dropped silently.
@@ -47,8 +47,8 @@ issue, never a box ticked early.
 ## 3. Keep the journal index current
 
 After each milestone, update the tracking issue body:
-- Tick the milestone's checklist box only when its PR has merged, or is validated and waiting for review at
-  T3/T4. Mark it plainly.
+- Tick the milestone's checklist box only when its PR has merged, or is validated and waits only
+  for the maintainer's approval. Mark it plainly.
 - Keep a **Journal** section, one row per milestone PR:
 
   | Milestone | PR | Status | Proof | Notes |
@@ -76,13 +76,13 @@ and continue the next independent authorized item; do not ask whether to continu
   every five features, and schedule one only for concrete work.
 - The proposed next one or two milestones, and the decision you need from the maintainer.
 
-Honor an explicitly requested review stop even when the maintainer is away. Default batch review is not a waiver
-of T3/T4 merge approval, nor permission to implement past an unresolved product assumption.
+Honor an explicitly requested review stop even when the maintainer is away. Default batch review does not lift
+the merge train's hold, nor is it permission to implement past an unresolved product assumption.
 After a review:
 - Feedback comes before new work. Record which feedback each later milestone addresses.
 - Do not build dependent work on a critique that is still open. Independent milestones may continue.
-- A review is not permission to merge T3+ work or to ship a release. Those keep their own gates (the merge train
-  waits for the maintainer's approval; release.yml has its own approval).
+- A review does not open the later gates: the merge train still holds T4 and the policy pages for the maintainer's
+  approval, and a release has its own (release.yml).
 
 ## 5. Close
 

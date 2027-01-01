@@ -21,14 +21,10 @@ Every installed client upgrades through these parts, so they never change (#1938
 - `eden.mjs` states its version in one line, `const VERSION = "x.y.z";`.
 - `skill.md` frontmatter keeps `name: souls`.
 - An older copy in a folder of a home hands off to `.souls/bin/eden.mjs` with its arguments unchanged.
-- A Soul's request (its token) under `/v1/edge` or `/v1/agent` whose `x-soul-client` is a bare version below the world's
-  minimum (`soulClient.minVersion`) gets HTTP 426
-  `{ok:false, code:"client.upgrade-required", message:"This Soul client is too old for this world. Run: node eden.mjs upgrade", min, have, run}`
-  (#1937). No header counts as 2.32.0; a header that is not a bare version is never refused. The routes above are never
-  refused, and nobody is while the minimum is above the client the world serves. The viewers' origin holds this answer
-  (`v2/tools/origin/upgrade-refusal.mjs`). Today the front door sends these paths to the launcher instead, which refuses
-  them `world.new-engine` (a write to a world that had an old twin gets 409 with the same command in its message); and
-  since the client's versions began again at 0.1.0, one of before counts as newer than the minimum.
+- Not promised: a refusal that names the command to upgrade. The front door sends a Soul's request under `/v1/edge` or
+  `/v1/agent` to the launcher, which refuses it `world.new-engine` (a write to a world that had an old twin gets 409 with
+  the command in its message). The viewers' origin still answers 426 `client.upgrade-required` where a request reaches it
+  (`v2/tools/origin/upgrade-refusal.mjs`, #1937). The routes above are never refused.
 - A client of today that a home's kept check puts under its world's minimum upgrades itself before the command runs,
   except `upgrade`, `version`, `doctor`, `help` and `export`; where it cannot, the command is refused `client-too-old`.
 - A Soul client's socket to a v2 world's gateway says its version on the request, `souls-client: soul/<x.y.z>`. One
