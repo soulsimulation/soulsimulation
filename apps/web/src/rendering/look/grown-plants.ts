@@ -407,13 +407,18 @@ export function grownPlants(): LookFrame {
     for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); if (!shot) k.linkFirst(mesh); } if (performance.now() >= until) break; }
     return fresh;
   };
+  /** In turns behind the arrival card, from the moment the world is read: the first frame is drawn two seconds later, and plants that are first
+   *  grown then come one kind after the other into a picture that was whole, and each has the card wait for its program and its shadows. */
+  let turns: (() => void) | null = null;
+  const behind = (scene: THREE.Scene, tier: LookFrameContext['tier']) => { if (wanted?.length) turns ??= behindCard('start', (until) => { const instancer = instancerIn(scene); if (!instancer || !wanted?.length) return; if (tier !== 'phone') foresee(instancer); if (tend(instancer, false, until)) seen = -1; }); };
+  const end = () => { turns?.(); turns = null; clear(); };
   return {
     id: 'grown-plants', order: -20,
+    beforeLink({ scene, record, tier }) { if (tier === 'phone') return; wanted ??= record.plants.kinds; behind(scene, tier); return end; },
     start({ scene, record, shot, tier }) {
       const unask = lookProbe('__grownPlants', () => { const view = new THREE.Frustum(); if (seer) view.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(seer.projectionMatrix, seer.matrixWorldInverse)); return [...kinds.values()].map((k) => k.tally(view)); });
-      wanted = record.plants.kinds;
-      const stop = shot || !wanted.length ? () => {} : behindCard('start', (until) => { const instancer = instancerIn(scene); if (!instancer || !wanted?.length) return; if (tier !== 'phone') foresee(instancer); if (tend(instancer, false, until)) seen = -1; });
-      return () => { stop(); unask(); clear(); seer = null; const i = instancerIn(scene); if (i) i.revision++; };   // the kept sun shadow is drawn again
+      if (shot) clear(); wanted = record.plants.kinds; if (!shot) behind(scene, tier);   // a picture page grows them itself, at once
+      return () => { unask(); end(); seer = null; const i = instancerIn(scene); if (i) i.revision++; };   // the kept sun shadow is drawn again
     },
     frame(ctx: LookFrameContext) {
       const { record: { plants }, scene, camera, renderer, light, shot } = ctx;
