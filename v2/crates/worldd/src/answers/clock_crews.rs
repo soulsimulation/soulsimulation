@@ -246,6 +246,20 @@ impl Clock {
                 }
                 checked = Err(changed.into());
             }
+            // Whom it would shut in is led clear of it first.
+            if r.step == crate::assembly::Step::Forced
+                && let (Some(e), Some(b)) = (&mut self.engine, &mut self.bodies)
+                && let Ok(Some(pm)) = &mut checked
+                && let Some(goes) = pm.leads_out(b)
+                && e.shuts_in(r.activity, goes, now)
+            {
+                kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                checked = Err(Refusal {
+                    name: replica::edit::CUTS_OFF,
+                    detail: "somebody it would shut in is led clear of it first".into(),
+                }
+                .into());
+            }
             // #8725: a body may have taken a place of what a crew lifts or takes since its check: refused by that name,
             // also where the guard above saw it, so the refusal says the way out.
             let crew: Vec<Id> = members

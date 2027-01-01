@@ -982,15 +982,7 @@ impl Bodies {
         let Ok(at) = x.point(m.pose.position) else {
             return false;
         };
-        let size = self.town.size_of(body);
-        let taken: Vec<(Vec3, i64)> = (c.bodies().filter(|o| o.id != body))
-            .filter_map(|o| {
-                let stands = (o.pose.frame.node, o.pose.position);
-                let (on, p) = c.lands_at(o.id).unwrap_or(stands);
-                let apart = size.apart_mm(self.town.size_of(o.id)) * 1000;
-                (on == ground).then_some((p, apart))
-            })
-            .collect();
+        let taken = self.others_on(body, ground);
         let to = (self.town.out_to(body, ground, at, &taken))
             .or_else(|| self.town.nearest_for(body, ground, at));
         let Some((to, line)) = to.and_then(|to| Some((to, x.back(to).ok()?))) else {
@@ -1006,6 +998,49 @@ impl Bodies {
         };
         self.runner.end_order(body);
         self.runner.controller.carry_on(body, track).is_ok()
+    }
+
+    /// Where the others stand on `node`, or come to, each with the room that `body` keeps from them.
+    fn others_on(&self, body: Id, node: Id) -> Vec<(Vec3, i64)> {
+        let c = &self.runner.controller;
+        let size = self.town.size_of(body);
+        (c.bodies().filter(|o| o.id != body))
+            .filter_map(|o| {
+                let stands = (o.pose.frame.node, o.pose.position);
+                let (on, p) = c.lands_at(o.id).unwrap_or(stands);
+                let apart = size.apart_mm(self.town.size_of(o.id)) * 1000;
+                (on == node).then_some((p, apart))
+            })
+            .collect()
+    }
+
+    /// `body` stands where a part that the world is to put in would shut it in: the world walks it to the nearest place
+    /// that `open` keeps, straight over ground it may stand on, whatever it does. Whether it goes, or is on a way of its
+    /// own already.
+    pub fn leads_out(&mut self, body: Id, open: &dyn Fn(Vec3) -> bool) -> bool {
+        let c = &self.runner.controller;
+        let Some(m) = c.body(body).copied() else {
+            return false;
+        };
+        if c.carried(body) || self.runner.running(body) {
+            return true;
+        }
+        let (node, at) = (m.pose.frame.node, m.pose.position);
+        let town = &self.town;
+        let also = |p: Vec3| open(p) && town.walks_straight(&m, p);
+        let Some(to) = town.out_where(body, node, at, &self.others_on(body, node), &also) else {
+            return false;
+        };
+        let track = sim::controller::Track {
+            link: None,
+            line: vec![to],
+            speed: WALK,
+            to: node,
+            arrive: None,
+            hold: false,
+        };
+        self.runner.end_order(body);
+        self.runner.controller.carry(body, track).is_ok()
     }
 
     /// Whether `body` walks as [`Bodies::lead_off`] has it.

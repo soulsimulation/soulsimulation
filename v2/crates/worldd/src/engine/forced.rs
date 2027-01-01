@@ -14,6 +14,8 @@
 //! - **How.** One commit, as any other take or seating ([`crate::assembly::Step::Forced`]): the same transfers, joints and
 //!   origins, through the walkers' maps. No body holds it up. Who stands where a part comes to be is walked to the nearest
 //!   free place by the rule that takes any body off lost ground.
+//!   Who would be shut in by a part is led clear of it first, over open ground; where nobody can be led for
+//!   [`SHUTS`], another step goes before it, and then it goes in all the same.
 //!   Who stands on a part that is to be moved is carried down beside the build first ([`crate::bodies::Bodies::carries_off`]),
 //!   and the step is done once they are off it.
 //! - **Then** the crews that had a hand in it hold nothing and have nothing to do, and their members leave them as after any
@@ -46,6 +48,8 @@ const AGAIN: Micros = 1_000_000;
 const LATER: Micros = 5_000_000;
 /// How long an answer is waited for that is neither in the checker's line nor with its thread, µs.
 const LOST: Micros = 20_000_000;
+/// How long a part waits for those it would shut in, who are led clear of it first, µs.
+const SHUTS: Micros = 5_000_000;
 /// How far apart the rings of places are that a part may come to lie at, µm, and how many there are.
 const RING: i64 = 600_000;
 const RINGS: i64 = 60;
@@ -84,6 +88,8 @@ pub(in crate::engine) struct Pace {
     /// How many tries in a row were refused, and when the next is.
     tries: usize,
     next: Micros,
+    /// Since when it would shut somebody in, and whether they go clear of it now.
+    shuts: Option<(Micros, bool)>,
 }
 
 impl Pace {
@@ -96,6 +102,7 @@ impl Pace {
             going: None,
             tries: 0,
             next: now,
+            shuts: None,
         }
     }
 
@@ -915,7 +922,9 @@ impl Engine {
             return;
         };
         if !written {
-            pace.tries += 1;
+            // The same step again for those who go clear of it.
+            let goes = pace.shuts.as_mut().is_some_and(|s| std::mem::take(&mut s.1));
+            pace.tries += usize::from(!goes);
             pace.next = now + AGAIN;
             return;
         }
@@ -965,6 +974,17 @@ impl Engine {
             eprintln!("worldd: a step done for {} was not said: {r}", show(build));
         }
         self.collect(None);
+    }
+
+    /// Whether the step for `build` may wait for somebody it would shut in, who go clear of it now or do not.
+    pub(crate) fn shuts_in(&mut self, build: Id, goes: bool, now: Micros) -> bool {
+        let Some(pace) = self.forcing.get_mut(&build) else {
+            return false;
+        };
+        let (since, _) = pace.shuts.unwrap_or((now, goes));
+        let waits = now - since < SHUTS;
+        pace.shuts = Some((since, goes && waits));
+        waits
     }
 
     /// Whether what `r` writes was put together by a crew before the world did its step for it: never written after that.

@@ -1503,6 +1503,48 @@ impl PartMaps {
         sim::edit::safety::judge_by_class(&self.guard, &self.class_guards, classes, bodies)
     }
 
+    /// The bodies on their feet, none of whom the guard judges, to whom the part would leave no way out.
+    fn shuts_in(&self, b: &Bodies) -> Vec<sim::edit::safety::Who> {
+        let classes = b.classes();
+        let mut bodies = buildsafe::moving(b);
+        bodies.retain(|w| {
+            let guarded = self.guard_of(classes.get(&w.body).copied()).is_some();
+            guarded && self.holders.contains(&w.body) && w.pose.frame.slot.is_none()
+        });
+        let cut = self.judge(&bodies, &classes).unwrap_or_default();
+        let cut = cut.iter().filter(|u| u.name == replica::edit::CUTS_OFF);
+        let cut: BTreeSet<Id> = cut.map(|u| u.soul).collect();
+        bodies.retain(|w| cut.contains(&w.soul));
+        bodies
+    }
+
+    /// The guard of a body's class, the standard one where none is said.
+    fn guard_of(
+        &self,
+        size: Option<replica::kinds::sizes::Size>,
+    ) -> Option<&sim::edit::safety::Guard> {
+        match size {
+            None | Some(replica::kinds::sizes::Size::Standard) => Some(&self.guard),
+            Some(size) => self.class_guards.get(&size),
+        }
+    }
+
+    /// Leads those whom the part would shut in clear of it ([`Bodies::leads_out`]): none when it shuts nobody in, else
+    /// whether somebody goes.
+    fn leads_out(&self, b: &mut Bodies) -> Option<bool> {
+        let shut = self.shuts_in(b);
+        let classes = b.classes();
+        let mut goes = None;
+        for w in shut {
+            let guard = self.guard_of(classes.get(&w.body).copied());
+            let open = |p: Vec3| {
+                guard.and_then(|g| g.out_after(w.pose.frame.node, p, w.has)) == Some(true)
+            };
+            *goes.get_or_insert(false) |= b.leads_out(w.body, &open);
+        }
+        goes
+    }
+
     /// [`PartMaps::judge`] at the commit: refused by the first unsafe body, or `edit.class-unchecked` for a body whose
     /// class has no guard, as an edit's commit refuses it (#7584).
     fn commit_verdict(

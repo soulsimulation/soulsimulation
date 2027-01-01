@@ -815,7 +815,10 @@ pub(super) fn edit_checker(
                                 let mut souls = buildsafe::souls(&copy, &kinds);
                                 souls.retain(|w| !holders.contains(&w.body));
                                 let mut bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
-                                bodies.retain(|w| !holders.contains(&w.body));
+                                // The world's own step holds all: it is judged for each of their classes, and the
+                                // clock leads those whom it shuts in clear of it ([`PartMaps::leads_out`]).
+                                let forced = r.step == crate::assembly::Step::Forced;
+                                bodies.retain(|w| forced || !holders.contains(&w.body));
                                 part_of(copy.header(), &effects).and_then(|p| {
                                     let ground = buildsafe::open_ground(&copy);
                                     let t = town.on(&copy, ground, false).ok_or(Refusal {
@@ -824,7 +827,7 @@ pub(super) fn edit_checker(
                                     })?;
                                     let known = sim::edit::safety::Known::of(t);
                                     // #7230: each body on its own class's map, as the walkers' map cuts round it.
-                                    let ((guard, class_guards, v), rebuilt) =
+                                    let ((guard, class_guards, mut v), rebuilt) =
                                         sim::edit::safety::check_kept_classes(
                                             copy.tree(),
                                             copy.header(),
@@ -847,6 +850,10 @@ pub(super) fn edit_checker(
                                     // The ground the guard built is the walkers' too, on the same basis (#9242).
                                     let kept =
                                         sim::edit::PlannedMap::of(p.clone(), &known, rebuilt);
+                                    v.retain(|u| {
+                                        let mut theirs = bodies.iter().filter(|w| w.soul == u.soul);
+                                        !theirs.any(|w| holders.contains(&w.body))
+                                    });
                                     // The bodies in the way are kept by name: a landing waits for them (#7128).
                                     if let Err(error) = crate::setdown::part_verdict(&v) {
                                         unsafe_bodies = error.unsafe_bodies;
