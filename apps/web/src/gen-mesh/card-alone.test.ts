@@ -9,6 +9,7 @@ import { MaterialLib } from './materials.ts';
 import { capSharedGeometries } from './building-kit.ts';
 import { keepFewBuildings } from './building.mesh.ts';
 import { cardAlone, cardAloneStats, giveUp } from './card-alone.ts';
+import { WorldVisibilityInstances } from '../drawing/WorldVisibilityInstances.ts';
 
 type Holder = { array: THREE.TypedArray; onUploadCallback(): void };
 const holders = (o: THREE.Object3D) => { const out = new Map<string, Holder>(); o.traverse((c) => { const g = (c as THREE.Mesh).geometry; if (!g) return; for (const [k, a] of [...Object.entries(g.attributes), ['index', g.index] as const]) if (a) out.set(`${c.parent?.name}/${c.name}/${k}`, ((a as unknown as { data?: Holder }).data ?? a) as unknown as Holder); }); return out; };
@@ -43,4 +44,14 @@ test('on a phone in a very large world every library house gives up its normals,
 test('numbers written by somebody else are kept, until the card has them too', () => {
   cardAlone(true); const a = new THREE.BufferAttribute(new Float32Array([1, 2, 3]), 3); giveUp(a, () => new Float32Array([1, 2, 3])); cardAlone(false);
   a.onUploadCallback(); assert.ok(!kept(a as unknown as Holder)); assert.equal(a.count, 1); a.setX(0, 9); assert.deepEqual([...a.array], [9, 2, 3]);
+});
+test('a ray of the camera or the pointer meets a house as before, and brings nothing back from the card', () => {
+  const rays = (o: THREE.Object3D) => {
+    o.updateMatrixWorld(true); const v = new WorldVisibilityInstances(), out: unknown[] = [], b = new THREE.Box3().setFromObject(o), c = b.getCenter(new THREE.Vector3()), far = b.getSize(new THREE.Vector3()).length();
+    for (let i = 0; i < 24; i++) { const from = c.clone().add(new THREE.Vector3(Math.cos(i), .2 + (i % 5) / 6, Math.sin(i)).multiplyScalar(far)), ray = new THREE.Raycaster(from, c.clone().sub(from).normalize()); o.traverse((m) => { if (!(m as THREE.Mesh).isMesh) return; const hits: THREE.Intersection[] = []; v.intersect(m, ray, hits); for (const h of hits) out.push([m.name, h.distance, h.point.toArray(), h.faceIndex, h.face!.normal.toArray()]); }); }
+    return out;
+  };
+  const def = houses[0]!; keepFewBuildings(true); capSharedGeometries(0); house(def, { trim: '#12345b' });
+  try { const o = house(def, { trim: '#12345c' }), all = rays(o); assert.ok(all.length > 24); upload(o); const { holders: held, again } = cardAloneStats; assert.ok(held > 0); assert.deepEqual(rays(o), all); assert.deepEqual([cardAloneStats.holders, cardAloneStats.again], [held, again]); }
+  finally { keepFewBuildings(false); capSharedGeometries(); }
 });

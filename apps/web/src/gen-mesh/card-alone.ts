@@ -8,6 +8,7 @@ import type * as THREE from 'three';
 type Numbers = THREE.TypedArray;
 type Holder = { array: Numbers; onUpload(f: () => void): unknown };
 let on = false;
+const gone = new WeakSet<object>();
 /** What was given up and not asked for again since, and how often something was made again (tests and probes). */
 export const cardAloneStats = { holders: 0, bytes: 0, again: 0 };
 /** From now on shapes that are made give their numbers up; those that stand keep them. */
@@ -19,8 +20,16 @@ export function giveUp(holder: Holder, again: () => Numbers): void {
   holder.onUpload(() => {
     const had = Object.getOwnPropertyDescriptor(holder, 'array'); if (!had || had.get) return;
     const bytes = (had.value as Numbers).byteLength; if (!bytes) return;
-    cardAloneStats.holders++; cardAloneStats.bytes += bytes;
-    const back = (value: Numbers) => { cardAloneStats.holders--; cardAloneStats.bytes -= bytes; Object.defineProperty(holder, 'array', { value, writable: true, enumerable: true, configurable: true }); };
+    cardAloneStats.holders++; cardAloneStats.bytes += bytes; gone.add(holder);
+    const back = (value: Numbers) => { cardAloneStats.holders--; cardAloneStats.bytes -= bytes; gone.delete(holder); Object.defineProperty(holder, 'array', { value, writable: true, enumerable: true, configurable: true }); };
     Object.defineProperty(holder, 'array', { enumerable: true, configurable: true, set: back, get() { cardAloneStats.again++; const a = again(); back(a); return a; } });
   });
+}
+
+/** `o.raycast`, but normals the card alone holds stay there: a ray that hit a house had them all made again, for a hit's smoothed `normal`, which
+ *  nobody asks for. Such a hit has none; its `face.normal` comes from the corners as ever. */
+export function rayOver(o: THREE.Object3D, ray: THREE.Raycaster, hits: THREE.Intersection[]): void {
+  const at = cardAloneStats.holders ? (o as THREE.Mesh).geometry?.attributes as Record<string, unknown> | undefined : undefined, normal = at?.normal;
+  if (!normal || !gone.has(normal)) { o.raycast(ray, hits); return; }
+  at!.normal = undefined; try { o.raycast(ray, hits); } finally { at!.normal = normal; }
 }
