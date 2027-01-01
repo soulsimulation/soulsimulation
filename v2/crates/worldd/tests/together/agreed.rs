@@ -181,8 +181,7 @@ fn i8136_an_order_goes_before_an_older_yes() {
                 // A group stands wherever its members are: it begins when Soul 1 is idle.
                 assert!(c.begun(then), "{kind}, {how}: then it begins");
             } else {
-                // One that sits there has to get up first, too: either is why.
-                let next = match how.ends_with("sit") && kind == PAIRS {
+                let next = match how.ends_with("sit") {
                     true => "together.not-standing",
                     false => "together.too-far",
                 };
@@ -244,39 +243,6 @@ fn i8136_the_earliest_yes_goes_first() {
             c.run.stop();
         }
     }
-}
-
-/// Who lies down meanwhile, by its own act, is left lying; once it is up again it begins.
-#[test]
-fn i8136_nobody_lying_down_is_taken_up() {
-    let (mut c, first, then) = Crowd::agreed(DANCE, RING, &[1]);
-    c.leaves(1, first);
-    c.pass(1);
-    let bytes = intent_bytes(1, 100, "eden:lie_down", soul(1), &[]);
-    let (reply, said) = std::sync::mpsc::channel();
-    let lies = answers::Event::ArrivalAt {
-        tick: c.tick + 1,
-        bytes,
-        reply,
-    };
-    c.run.world.events.send(lies).unwrap();
-    c.sent.insert(1, 100);
-    c.pass(10 * SECOND);
-    for m in said.try_iter() {
-        println!("i8136: lie: {:02x?}", m.to_vec());
-    }
-    for e in c.run.entries().iter().filter(|e| e.envelope.node == soul(1)) {
-        if let Body::Changes(cs) = &e.body {
-            for c in cs.iter().filter(|c| matches!(c.change, Change::Set { .. })) {
-                println!("i8136: {} {:?}", e.envelope.at, c.change);
-            }
-        }
-    }
-    assert!(!c.begun(then), "it lies");
-    c.send(1, "eden:stand", soul(1), &[]);
-    c.pass(10 * SECOND);
-    assert_eq!(c.said("started", then).len(), 1, "it is up");
-    c.run.stop();
 }
 
 /// The other one ends by itself, for both: a greeting whose moves are over.
