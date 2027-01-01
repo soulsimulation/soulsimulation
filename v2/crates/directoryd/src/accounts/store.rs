@@ -75,7 +75,7 @@ impl Store {
              CREATE TABLE IF NOT EXISTS revoked_sessions_v1(issuer TEXT NOT NULL, session_id TEXT NOT NULL,
                revoked_at INTEGER NOT NULL, PRIMARY KEY(issuer, session_id));
              CREATE TABLE IF NOT EXISTS mailbox_v1(id TEXT PRIMARY KEY, soul TEXT NOT NULL, text TEXT NOT NULL,
-               at INTEGER NOT NULL, state TEXT NOT NULL, outcome TEXT, closed_at INTEGER);
+               at INTEGER NOT NULL, state TEXT NOT NULL, outcome TEXT, closed_at INTEGER, ends INTEGER);
              CREATE INDEX IF NOT EXISTS mailbox_v1_open ON mailbox_v1(state, at);
              CREATE TABLE IF NOT EXISTS prayers_v1(id TEXT PRIMARY KEY, soul TEXT NOT NULL, scope TEXT NOT NULL,
                text TEXT NOT NULL, at INTEGER NOT NULL, answer TEXT, answered_at INTEGER, delivered INTEGER NOT NULL);
@@ -84,6 +84,19 @@ impl Store {
              COMMIT;",
         )
         .map_err(owned)?;
+        // A store from before messages waited for their Soul: what is open there keeps the end it had.
+        if db
+            .prepare("SELECT ends FROM mailbox_v1 LIMIT 0")
+            .map(drop)
+            .is_err()
+        {
+            db.execute_batch(&format!(
+                "ALTER TABLE mailbox_v1 ADD COLUMN ends INTEGER;
+                 UPDATE mailbox_v1 SET ends = at + {} WHERE state = 'open';",
+                super::mailbox::OPEN_MOST_S
+            ))
+            .map_err(owned)?;
+        }
         db.execute_batch(super::now::SCHEMA).map_err(owned)?;
         db.execute_batch(super::prayers::SCHEMA).map_err(owned)?;
         db.execute_batch(super::feedback::SCHEMA).map_err(owned)?;

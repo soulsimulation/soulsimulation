@@ -873,7 +873,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // #4932: the hands of whoever drives a thing are on what it is steered by once the body sits; a move of its own or a
       // thing in a hand takes them from it, until that is over
       const steers = posture === 'sit' && seat?.holds && !(move && (move.kind !== 'sit' || t < move.land)) && !g && !nextProp && !nextHeldSet?.entries.length ? seat.holds : null, rounds = steers && seat!.rounds;
-      const nextSteers = steers ? { at: steers, ...(rounds ? { rounds } : {}), since: (b.gestures ?? []).reduce((s, x) => x.end <= t ? Math.max(s, x.end) : s, move?.land ?? 0) } : null, steersNow = JSON.stringify(nextSteers);
+      const nextSteers = steers ? { at: steers, ...(rounds ? { rounds } : {}), ...(steers && seat!.rider ? { rider: true } : {}), since: (b.gestures ?? []).reduce((s, x) => x.end <= t ? Math.max(s, x.end) : s, move?.land ?? 0) } : null, steersNow = JSON.stringify(nextSteers);
       if (k < ticks && steersNow !== (steersKey ?? 'null')) { changes.push([k, b.entity, 'steersBy', nextSteers]); steersKey = steersNow; }
       // #10414: and its feet on the pedals, whatever its hands do: from when it sits there until it begins to get up
       const pedalled = pedalledBy(b, t), pedalsNow = JSON.stringify(pedalled);

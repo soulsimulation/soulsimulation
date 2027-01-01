@@ -40,6 +40,8 @@ export type DirectorBody = { id: string; p: readonly number[]; activity?: string
 /** `rank` (#6511, camera/broadcast-views.ts): the night order, 0 lit, 1 the rest, 2 water and open ground; absent 1. */
 export type Landmark = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; rank?: number; dull?: true };
 export type DirectorInput = {
+  /** #10938: the activities somebody has the floor of now; none: every choice is as without them. */
+  floors?: readonly DirectorFloor[];
   bodies: readonly DirectorBody[];
   /** entity id → conversation thread and when it last spoke, and until when that line can be read over its head (seconds, same clock as `now`). */
   speaking: ReadonlyMap<string, { thread: string; at: number; until?: number }>;
@@ -76,6 +78,11 @@ export type DirectorInput = {
 };
 /** #6506: `tier` 1 is Souls together (a story, a conversation, a paired gesture); `why` what made it a choice, for the
  *  rundown; `story` the story a candidate is made from. */
+/** #10938: an activity somebody has the floor of (floor-page.ts); `last`: a member's newest line. */
+export type DirectorFloor = { id: string; focus: string; members: readonly string[]; last: number };
+/** One that goes on is stayed with for so long (s) before something else that happens may take it. */
+export const FLOOR_HOLD = 90;
+const ofFloor = (c: { key: string }) => c.key.startsWith('floor:');
 export type SubjectChoice = { kind: 'subjects'; key: string; label: string; score: number; focus: string; members: string[]; phase: string; twoShot: boolean;
   tier?: 1 | 2 | 3 | 4; why?: string; story?: Story;
   /** #6507: these Souls were on screen in the last MEMORY seconds and are back (the planner opens clearly unlike). */
@@ -188,7 +195,7 @@ const WORKING = /dance|paint|garden|plant|eat|read|write|cook|drink|play|craft|y
 /** Paired touch gestures (together.ts PAIRED, and a hand-over: the giver poses give, the taker take; both bodies share one
  *  start) and the CN5 choreographed games. */
 const PAIRED = /^(hug|high-five|fist-bump|handshake|dance|give)$/, GAME = /^play-(frisbee|petanque|volleyball)$/;
-const EVENT = /^(conversation:|game:|pair:|arrival:|ride:|activity:|crowd:|change:|made:)/;
+const EVENT = /^(floor:|conversation:|game:|pair:|arrival:|ride:|activity:|crowd:|change:|made:)/;
 /** #6506: a story's candidate films at most STORY_CAST of its members (the nearest to its place). Its air time: −1 for
  *  every SHOWN_STEP seconds on screen in the last SHOWN_WINDOW, at most −SHOWN_MOST. The floor: while a story is live,
  *  tier-1 shots have FLOOR_LOW to FLOOR_HIGH of the air time over the last FLOOR_WINDOW seconds; over FLOOR_HIGH the
@@ -356,6 +363,14 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
     out.push({ kind: 'subjects', key: s.key, label: s.kind === 'crowd' ? 'crowd' : 'together', score: s.base, focus: Number.isFinite(spoke.at) ? spoke.id : members[0], members,
       phase: 'working', twoShot: false, tier: 1, why: s.kind === 'crowd' ? 'crowd forming' : 'activity started', story: s });
   }
+  // #10938: an activity somebody has the floor of is one candidate; its members are not also offered alone, nor the talk among them
+  const inFloor = new Set<string>();
+  for (const a of input.floors ?? []) {
+    const at = a.members.filter(id => byId.has(id) && !inFloor.has(id) && !input.asleep?.has(id)); if (!at.length || !at.includes(a.focus)) continue;
+    a.members.forEach(id => inFloor.add(id));
+    out.push({ kind: 'subjects', key: 'floor:' + a.id, label: 'floor', score: 9 + (input.now - a.last < SPEECH_RECENT ? 3 : 0), focus: a.focus, members: at.slice(0, STORY_CAST), phase: 'presenting', twoShot: false, tier: 1 });
+  }
+  if (inFloor.size) for (let i = out.length - 1; i >= 0; i--) if (!ofFloor(out[i]) && inFloor.has(out[i].focus)) out.splice(i, 1);
   // One group per cluster: keep the best-scoring anchor of each overlapping group.
   const seen = new Set<string>();
   if (inStory.size) for (let i = out.length - 1; i >= 0; i--) if (!out[i].story && /^(soul|group|arrival):/.test(out[i].key) && inStory.has(out[i].focus)) out.splice(i, 1);
@@ -502,7 +517,7 @@ export class WorldDirector {
    *  on screen has had nothing to see for a while: it is left at once, not held to MIN_CUT after its cut. */
   reject(key: string, now: number, atOnce = false) {
     // (#10945: whoever is busy is soon there again: from another place, or with something new to show)
-    const on = this.current, busy = this.cast && on?.kind === 'subjects' && on.key === key && !key.startsWith('ride:') && on.members.some(id => this.atItAt.has(id));
+    const on = this.current, busy = key.startsWith('floor:') || this.cast && on?.kind === 'subjects' && on.key === key && !key.startsWith('ride:') && on.members.some(id => this.atItAt.has(id));
     if (on?.kind === 'subjects' && on.key === key) this.refusedFrom.set(on.focus, now);
     const until = now + (busy ? MIN_HOLD : BAN_SECONDS), raw = this.talkRaw.get(key) ?? (this.heldTalk?.id === key ? this.heldTalk.rawKey : undefined);
     // A downstream solver can reject the still-held choice after its partition disappeared.
@@ -1110,7 +1125,8 @@ export class WorldDirector {
     const left = this.left(c), mine = !!input.mine?.size && c.members.some(id => input.mine!.has(id));
     // (#7724: Souls together, tier 1, come back within it only for an event new to them: begun since they left, and not
     // a new key over an event of theirs already on then; a fresh key or a development is no new event)
-    if (now - left < (mine ? MINE_RETURN : RETURN) && !(c.tier === 1 ? this.newToThem(c, input, left) : this.developed(c, input, left))) return 1;
+    // (#10938: nor is a floor somebody has again a return: left at its longest, it cools first)
+    if (!ofFloor(c) && now - left < (mine ? MINE_RETURN : RETURN) && !(c.tier === 1 ? this.newToThem(c, input, left) : this.developed(c, input, left))) return 1;
     const f = input.bodies.find(b => b.id === c.focus), place = f ? cell(f.p) : null, last = mem.filter(r => !r.view).slice(-PLACE_RUN);
     if (place && c.tier !== 1 && last.length === PLACE_RUN && last.every(r => r.place === place && r.key !== c.key)) return 5;
     return 0;
@@ -1266,7 +1282,7 @@ export class WorldDirector {
       if (up && up.key !== cur?.key) return up;
       if (up) this.turn = null; // (the sleeper itself: it stays on screen, its turn is over)
     }
-    const held = now - this.since, longest = this.turn === 'idle' ? viewsAlone(input) ? DULL_HOLD : LANDMARK_HOLD : MAX_HOLD;
+    const held = now - this.since, longest = this.turn === 'idle' ? viewsAlone(input) ? DULL_HOLD : LANDMARK_HOLD : cur && ofFloor(cur) ? FLOOR_HOLD : MAX_HOLD;
     const effective = (c: SubjectChoice) => this.effective(c, now);
     // Something happening: an event (conversation, game, paired gesture, arrival, ride) or a talk; one Soul busy alone is not.
     const happening = (c: SubjectChoice) => EVENT.test(c.key) || c.key.startsWith('talk:') || c.score >= 9;

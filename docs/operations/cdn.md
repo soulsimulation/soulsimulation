@@ -376,8 +376,12 @@ anything that cannot be copied by name (a subfolder, a file without a content ha
 host's files, when an entry script does not load from the CDN; when no file of the CDN has arrived 8 s after the loader
 asked and the early entry is not in (a hung CDN; a slow one has delivered something by then, so a slow link is never
 made to download everything again); and, after the entry has loaded, when a lazy chunk or style fails (Vite's
-`vite:preloadError`) or a worker started from the CDN does not load. `?appcdn=0` turns all of these off, so the reload
-happens at most once per load. The stream worker loads the host's replica when the CDN's does not load, or its module
+`vite:preloadError`) that the page cannot do without, or a worker started from the CDN does not load while the cover is
+up (the stream's reader at any time: the page cannot live without it). A part that the page can do without, or that says itself that it did not come, is asked for again and never reloads
+the page; a part of the picture does so only while the cover is up and its last try failed, because later the viewer
+would lose their place, their chat and their camera (`apps/web/src/start/quietly.ts`, `retry-import.ts`,
+`drawn-part.ts`). Which parts still do is the list in `quietly.test.ts`. "Reload the page" on a panel that failed twice
+loads the host's files too. `?appcdn=0` turns all of these off, so the reload happens at most once per load. The stream worker loads the host's replica when the CDN's does not load, or its module
 has not loaded in 8 s. Data files the app fetches itself keep their own handling. A visitor can add `?appcdn=0` or
 `?replicacdn=0` to ask for the host's copies.
 

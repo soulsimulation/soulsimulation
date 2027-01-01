@@ -83,6 +83,27 @@ test('#11015: what stands high up in a driven thing is drawn at the height the t
   assert.deepEqual([obj.position.x, +obj.position.y.toFixed(3)], [-10, 0.96]);
 });
 
+test('#11169: a thing that stood by its whole pose, whichever way it faced, sets off facing that way', async () => {
+  for (const [stood, first] of [[3, 'drop'], [3, 'drive'], [-Math.PI / 2, 'drop'], [-Math.PI / 2, 'drive'], [-2.8, 'drop']] as const) for (const name of ['cart', 'boat']) {
+    const { layer, obj, frame } = await layerWithBalloon(name), inner = layer as unknown as { model: { resolvedDef: () => unknown }; drawn: Map<string, { motion: { yaw: number } }> };
+    inner.model.resolvedDef = () => ({ tags: ['transport'], components: {}, make: { kind: 'kit' } }); inner.drawn.get('e1')!.motion.yaw = stood; isDriven('e1');
+    for (let f = 0; f < 3; f++) { layer.nativeTransportPoses({ e1: { p: [-20, 0, -9], q: [Math.cos(stood / 2), 0, Math.sin(stood / 2), 0] } }); frame(); }
+    for (let f = 0; f < 4; f++) {
+      if (first === 'drop') layer.nativeTransportPoses({});
+      layer.poseOverride('e1', [-20, 0, -9 + f * 0.02], -stood); layer.nativeTransportPoses({}); frame();
+      const ahead = new THREE.Vector3(0, 0, 1).applyQuaternion(obj.quaternion);
+      assert.ok(ahead.distanceTo(new THREE.Vector3(Math.sin(stood), 0, Math.cos(stood))) < 1e-3, `${name}, ${stood}, ${first} first, picture ${f}: it faces ${ahead.toArray().map((v) => v.toFixed(2))}`);
+    }
+  }
+});
+
+test('#11169: a boat that comes to be, looking back, lies turned as it was put down, and does not come round to it', async () => {
+  const { layer, obj, frame } = await layerWithBalloon('boat'), inner = layer as unknown as { model: { resolvedDef: () => unknown }; drawn: Map<string, { motion: { yaw: number } }> };
+  inner.model.resolvedDef = () => ({ tags: ['transport'], components: {}, make: { kind: 'kit' } }); inner.drawn.get('e1')!.motion.yaw = -1.5; isDriven('e1');
+  obj.visible = false; obj.rotation.y = 0; layer.poseOverride('e1', [-20, 0, -9], 1.5); obj.visible = true; frame();
+  assert.equal(+obj.rotation.y.toFixed(3), -1.5);
+});
+
 test('#4932: the wheels of a thing the take drives turn by the way it goes, and stand still with it', async () => {
   const { layer, obj, frame } = await layerWithBalloon('bicycle');
   (layer as unknown as { model: { resolvedDef: () => unknown } }).model.resolvedDef = () => ({ tags: ['transport'], components: {}, make: { kind: 'kit' } });

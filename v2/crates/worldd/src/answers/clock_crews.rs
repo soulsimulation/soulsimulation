@@ -658,12 +658,16 @@ impl Clock {
     /// Counted outstanding until it is back, as every job is (#8788): a lockstep tick waits for it, so two runs read
     /// what was judged at the same tick. A free-running clock never waits.
     pub(super) fn places_again(&mut self, touched: BTreeSet<Id>) {
-        let (true, Some(b), Some(q)) = (self.place_classes, &self.bodies, &self.edits) else {
+        let (true, Some(b), Some(q)) = (self.place_classes, &mut self.bodies, &self.edits) else {
             return;
         };
         let now: Vec<sim::slots::PlaceAt> = b.slots.every_place().cloned().collect();
-        // #9046: until it is back, the acts do not refuse a thing of `touched` on its listing.
-        let sent = touched.clone();
+        // #9046: until it is back, the acts do not refuse a thing on its listing that it may list otherwise: one of
+        // `touched`, and (#12300) one near the ground this very change cut, as a boat whose shore is free again. Not one
+        // elsewhere: somebody who goes on editing there never keeps it from its answer.
+        let cut = b.town.take_cut_here();
+        let mut sent = crate::place_classes::near_cut(&now, b.town.ground, &cut);
+        sent.extend(touched.iter().copied());
         if q.send(CheckJob::PlaceClasses(Box::new((now, touched))))
             .is_ok()
         {

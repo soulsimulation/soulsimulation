@@ -1,7 +1,7 @@
 //! #7309: an activity a creator defines in a running world gets its activity kind as a starting entry's does. On a
 //! served world with three Souls, a god defines the toast (content's entry, in its own namespace) after the start; the
 //! world serves its activity at once (`activities.json`). Soul 1 proposes it (a guest role takes five places, so it is
-//! proposed, not offered), the three join it, it starts, each is given its role's move, and all three leave. A revised
+//! proposed, not offered), the three join it, it starts, each is given its role's move, and they leave. A revised
 //! definition's activity is served in place of the first and taken the same way; the world is started again, and the
 //! revision's activity is taken again. A definition whose roles do not read is refused at its commit, by path.
 #![allow(clippy::disallowed_methods, dead_code)]
@@ -126,7 +126,7 @@ fn wait(what: &str, mut f: impl FnMut() -> bool) {
 }
 
 /// Soul 1 proposes the toast (a guest role takes five places, so it is proposed, not offered) and joins it as its
-/// proposer, Souls 2 and 3 join as guests, Soul 1 starts it, it holds three members, and all three leave.
+/// proposer, Souls 2 and 3 join as guests, Soul 1 starts it, it holds three members, and they leave.
 fn toast_round(w: &Seeded, hands: &mut [Hand], activity: &str, round: &str) {
     let a = toast_begun(w, hands, activity, "party:raise_a_toast_activity@", round);
     toast_left(w, hands, a, round);
@@ -189,9 +189,9 @@ fn toast_begun(w: &Seeded, hands: &mut [Hand], activity: &str, prefix: &str, rou
     a
 }
 
-/// All three leave `a`.
+/// Two of the three leave `a`: a toast goes on with the beat, so it is over for the third as well (#12053).
 fn toast_left(w: &Seeded, hands: &mut [Hand], a: Id, round: &str) {
-    for h in hands.iter_mut() {
+    for h in hands[..2].iter_mut() {
         h.send("activity:leave", a, BTreeMap::new());
         let got = socket_end(&mut h.s);
         assert_eq!(got.kind, 1, "{round}: left: {got:?}");

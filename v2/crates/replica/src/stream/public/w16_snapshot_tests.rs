@@ -54,7 +54,7 @@ fn w16_snapshot_matches_exact_node_queries_with_opaque_frames_and_ordered_self_l
                 parent: Some(parent),
                 slot: None,
                 audience,
-                fields: BTreeMap::from([(30, Value::Uint(n))]),
+                fields: BTreeMap::from([(30, Value::Uint(n))]).into(),
                 place: Some({
                     let Value::Map(mut local) = (Pose {
                         frame: Frame {

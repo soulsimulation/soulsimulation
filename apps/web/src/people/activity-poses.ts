@@ -13,6 +13,7 @@ import {WORLD_BEAT} from './clip-library.ts';
 import {DRAWS} from '../v2-engine/draws.generated.ts';
 import type {ConsumeMove} from './held-entry.ts';
 import { OWN_LOOPS, OWN_ONCE, ownDrawing, type OwnPlace } from '../things/own-drawings.ts';
+import { drawnPart } from '../start/drawn-part.ts';
 // Body activities (ACTIVITIES-v1, Core `mars:pose_v1`) as a cosmetic, random-access renderer layer: hand goals
 // relative to each shoulder, whole-body layouts (sitting on the ground, lying on the back), procedural cycles for
 // exercise/dance ids, and small hand props. Pure function of (activity, base, prop, seconds, id): canonical
@@ -171,7 +172,7 @@ const KEYS_OVER=PIANO_KEY_HEIGHT-USUAL[1],PALM_SHORT=.13,KEYS_ASIDE=.6;
 export { PIANO_FADE };
 /** #12041: the hands on a thing whose entry says where they go (played-hands.ts), fetched as somebody plays one. */
 let playedFrame:typeof import('./played-hands.ts').playedFrame|undefined,playedAsked:Promise<void>|undefined;
-export const playedReady=():Promise<void>=>playedAsked??=import('./played-hands.ts').then((m)=>{playedFrame=m.playedFrame;},()=>{});
+export const playedReady=():Promise<void>=>playedAsked??=drawnPart('Hands on an instrument',()=>import('./played-hands.ts')).then((m)=>{playedFrame=m?.playedFrame;});
 
 /** One hand goal relative to that arm's shoulder: [forward, outward (+ away from the body midline), up] metres. */
 export type HandGoal = readonly [number, number, number];

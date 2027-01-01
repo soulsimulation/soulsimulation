@@ -6,7 +6,7 @@
 //! `cargo test -p worldd --test acts near_member -- --nocapture`.
 use super::*;
 
-/// Every event `event` written at `node` in the log: its field 2 (why).
+/// Every event `event` about `node` (its field 1) in the log: its field 2 (why).
 pub(super) fn told_at(store: &Mem, node: Id, event: &str) -> Vec<Option<Value>> {
     recover(&store.0.lock().unwrap().bytes)
         .unwrap()
@@ -14,9 +14,8 @@ pub(super) fn told_at(store: &Mem, node: Id, event: &str) -> Vec<Option<Value>> 
         .into_iter()
         .filter(|rec| !sim::recorder::is_input(rec))
         .flat_map(|rec| Part::read(&rec).unwrap().effects)
-        .filter(|e| e.envelope.node == node)
         .flat_map(|e| e.events.into_iter().flatten())
-        .filter(|ev| ev.name.as_str() == event)
+        .filter(|ev| ev.name.as_str() == event && ev.fields.get(&1) == Some(&node.to_value()))
         .map(|ev| ev.fields.get(&2).cloned())
         .collect()
 }
@@ -77,7 +76,7 @@ fn attend_and_rise(world: &answers::World, store: &Mem, initial: &Replica, from:
 }
 
 /// Risen before a restart, the listener is still one after it (its tie read back from the tree, its seat unknown), and
-/// walking 14 m off, beyond its role's 12 m, ends its link: told at the lecture why, `souls:out-of-reach`.
+/// walking 14 m off, beyond its role's 12 m, ends its link: told why, `souls:out-of-reach`.
 #[test]
 fn i7943_a_listener_risen_before_a_restart_is_kept_near_and_let_go_beyond_its_reach() {
     let (world, store, initial, _) = hall("near-restart", true);
@@ -118,8 +117,13 @@ fn i7943_a_listener_risen_before_a_restart_is_kept_near_and_let_go_beyond_its_re
     assert_eq!(
         why,
         vec![Some(Value::Text(name("souls:out-of-reach")))],
-        "told why, once, at the lecture"
+        "told why, once"
     );
+    // The whole log, before the restart and after it: its Soul is sent why once.
+    let sent = role_part::table_leave::ends_sent(&store, &[(w1(), at1())], hall_lecture());
+    println!("#8136 sent over the restart: {sent:?}");
+    let out = Value::Text(name("souls:out-of-reach"));
+    assert_eq!(sent, [vec![out]], "sent, once");
     world.stop();
 }
 

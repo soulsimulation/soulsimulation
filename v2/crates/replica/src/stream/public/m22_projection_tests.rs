@@ -24,7 +24,7 @@ fn kept_rows_match(redactions: &Redactions, mark: Option<Id>) -> (usize, usize) 
         };
         // A text reference in every node's fields, which the scrub marks removed when it is on the list.
         for n in state.nodes.values_mut().filter(|_| mark.is_some()) {
-            n.fields.insert(
+            std::sync::Arc::make_mut(&mut n.fields).insert(
                 900,
                 Value::Map(BTreeMap::from([(21, mark.unwrap().to_value())])),
             );

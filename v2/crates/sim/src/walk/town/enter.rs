@@ -222,6 +222,12 @@ impl Town {
         std::mem::take(&mut self.recut)
     }
 
+    /// The ground the installs cut again since this was last called (#12300): asked as each part's place classes are sent
+    /// to be judged, so it is the part's own cut, [`Town::take_recut`]'s being the tick's.
+    pub fn take_cut_here(&mut self) -> Recut {
+        std::mem::take(&mut self.cut_here)
+    }
+
     /// Whether an install cut ground again since [`Town::take_recut`] was last called.
     pub fn was_recut(&self) -> bool {
         !self.recut.is_empty()
@@ -377,11 +383,13 @@ impl Town {
             Some(cut)
         });
         let ground = self.ground;
-        let floors = touched.iter().copied().filter(|n| *n != ground);
-        self.recut.floors.extend(floors);
-        match &cut {
-            Some(cut) => self.recut.squares.extend(cut),
-            None => self.recut.whole |= touched.contains(&ground),
+        for recut in [&mut self.recut, &mut self.cut_here] {
+            let floors = touched.iter().copied().filter(|n| *n != ground);
+            recut.floors.extend(floors);
+            match &cut {
+                Some(cut) => recut.squares.extend(cut),
+                None => recut.whole |= touched.contains(&ground),
+            }
         }
         let mut left = Left::default();
         for (size, (f, _)) in classes {

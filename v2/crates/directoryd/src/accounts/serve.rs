@@ -74,6 +74,8 @@ const SENT_WITHIN: Duration = Duration::from_secs(60);
 const TAKEN_WITHIN: Duration = Duration::from_secs(60);
 /// The largest request body read.
 pub const BODY_MOST: usize = 4096;
+/// The most bytes of open messages in one answer: a gateway reads 4 MiB, and of more it would give nobody anything.
+const OPEN_BYTES_MOST: usize = 3 << 20;
 /// The largest body of a Soul's picture upload (W11): base64url of `pairing::souls::PICTURE_BYTES`, and its JSON.
 pub const PICTURE_BODY_MOST: usize = 360_000;
 /// The largest body of a prayer or an answer (G11): 4,000 characters of up to four bytes, escaped, and its JSON.
@@ -634,22 +636,36 @@ impl AccountRates {
     }
 }
 
+/// The last of `lines`, oldest first, that are at most `most` bytes together.
+fn newest(mut lines: Vec<String>, most: usize) -> String {
+    let mut bytes = 0;
+    let fits = |l: &&String| {
+        bytes += l.len();
+        bytes <= most
+    };
+    let fit = lines.iter().rev().take_while(fits).count();
+    lines.split_off(lines.len() - fit).concat()
+}
+
 /// A gateway's read of the open messages that found none, as its log note says it.
 const EMPTY_READ: &str = "0 open 0 answers";
 /// How often the empty reads counted are told, in seconds.
 const EMPTY_READS_TOLD: u64 = 60;
 
-/// The request log's line for each request, except a gateway's read of the open messages that found none: each
-/// gateway with an agent signed in reads every second, so those are counted, and told in one line a minute.
+/// The request log's line for each request, except a gateway's read of the open messages that found none, or what a
+/// read before it found: each gateway with an agent signed in reads every second, and a message may wait for hours, so
+/// those are counted, and told in one line a minute.
 #[derive(Default)]
 struct RequestLog {
-    /// Empty reads since the last line that told them, and when the first of them came (wall-clock seconds).
+    /// Reads counted since the last line that told them, and when the first of them came (wall-clock seconds).
     empty: u64,
     since: Option<u64>,
+    /// What the reads that found some were told as since then.
+    told: std::collections::BTreeSet<String>,
 }
 
 impl RequestLog {
-    /// The line to log for a request answered `status` with `note` at `now`, or None for an empty read counted.
+    /// The line to log for a request answered `status` with `note` at `now`, or None for a read counted.
     fn line(
         &mut self,
         method: &str,
@@ -658,7 +674,8 @@ impl RequestLog {
         note: &str,
         now: u64,
     ) -> Option<String> {
-        if !(method == "GET" && path == "/v1/mailbox/open" && status == 200 && note == EMPTY_READ) {
+        let read = method == "GET" && path == "/v1/mailbox/open" && status == 200;
+        if !read || (note != EMPTY_READ && self.told.insert(note.to_owned())) {
             return Some(format!("directoryd: {method} {path} {status} {note}\n"));
         }
         self.empty += 1;
@@ -666,8 +683,14 @@ impl RequestLog {
         (now >= since + EMPTY_READS_TOLD).then(|| {
             let n = std::mem::take(&mut self.empty);
             self.since = None;
+            let found = std::mem::take(&mut self.told);
+            let as_told = if found.is_empty() {
+                ""
+            } else {
+                " or as told before"
+            };
             format!(
-                "directoryd: GET /v1/mailbox/open 200 {EMPTY_READ}, {n} times in the last {} s\n",
+                "directoryd: GET /v1/mailbox/open 200 {EMPTY_READ}{as_told}, {n} times in the last {} s\n",
                 now - since
             )
         })
@@ -901,14 +924,23 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
         |_: super::store::StoreError| (500, json!({"refused": "store"}), "store".to_string());
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/v1/mailbox/open") if gateway() => Some(match app.store.mail_open(now()) {
-            Ok(m) => {
-                let lines: String = m
+            Ok(mut m) => {
+                // The gateway names the Souls it has a socket for, a grant a line; one that names none is told of all.
+                let here = String::from_utf8_lossy(&req.body);
+                let here: std::collections::BTreeSet<&str> = here.lines().collect();
+                m.retain(|m| here.is_empty() || here.contains(m.soul.as_str()));
+                let lines: Vec<String> = m
                     .iter()
                     .map(|m| {
-                        let frame = json!({"mail": {"id": m.id, "text": m.text, "at": m.at}});
+                        let mut frame = json!({"mail": {"id": m.id, "text": m.text, "at": m.at}});
+                        // it has no end: the client keeps it until its Soul answered
+                        if m.ends.is_none() {
+                            frame["mail"]["waits"] = json!(true);
+                        }
                         format!("{} {} {frame}\n", m.soul, m.id)
                     })
                     .collect();
+                let lines = newest(lines, OPEN_BYTES_MOST);
                 // G11: the answers not yet taken, to their Souls' sockets the same way.
                 let answers = match app.store.answers_open(now()) {
                     Ok(a) => a,
@@ -926,6 +958,19 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
             }
             Err(e) => store(e),
         }),
+        ("POST", "/v1/mailbox/ends") if gateway() => {
+            let (b, soul) = (body(), req.soul.clone().unwrap_or_default());
+            // `waits`: a client that knows waiting is there for it, so it has no end any more
+            let (id, waits) = (text(&b, "id"), b.get("waits") == Some(&json!(true)));
+            let set = match waits {
+                true => app.store.mail_waits(&id, &soul, now()),
+                false => app.store.mail_ends(&id, &soul, now()),
+            };
+            Some(match set {
+                Ok(set) => (200, json!({"ends": set && !waits}), format!("ends {set}")),
+                Err(e) => store(e),
+            })
+        }
         ("POST", "/v1/mailbox/close") if gateway() => {
             let b = body().get("close").cloned().unwrap_or(Value::Null);
             let (id, soul) = (text(&b, "id"), req.soul.clone().unwrap_or_default());
@@ -972,6 +1017,7 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
         | (
             "POST",
             "/v1/mailbox/close"
+            | "/v1/mailbox/ends"
             | "/v1/mailbox/pray"
             | "/v1/mailbox/prayers"
             | "/v1/mailbox/answer"
@@ -985,12 +1031,16 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
                     .store
                     .mail_put(&text(&b, "soul"), &text(&b, "text"), now())
                 {
-                    Ok(Some(id)) => (200, json!({"id": id}), "put".to_string()),
-                    Ok(None) => (
-                        400,
-                        json!({"refused": "mail-form"}),
-                        "mail-form".to_string(),
-                    ),
+                    Ok(Ok(id)) => (200, json!({"id": id}), "put".to_string()),
+                    // 200: the gateway reads no other answer, and the owner is to be told why
+                    Ok(Err(why)) => {
+                        let status = if why == super::mailbox::FULL {
+                            200
+                        } else {
+                            400
+                        };
+                        (status, json!({"refused": why}), why.to_string())
+                    }
                     Err(e) => store(e),
                 },
             )
@@ -3115,6 +3165,37 @@ mod request_log_tests {
         assert_eq!(
             log.line("GET", "/v1/worlds", 200, "list", 1_120).as_deref(),
             Some("directoryd: GET /v1/worlds 200 list\n")
+        );
+    }
+
+    #[test]
+    fn of_more_messages_than_a_gateway_reads_the_newest_are_told() {
+        let lines = || ["one\n", "two\n", "three\n"].map(String::from).to_vec();
+        assert_eq!(newest(lines(), 14), "one\ntwo\nthree\n");
+        assert_eq!(newest(lines(), 13), "two\nthree\n");
+        assert_eq!(newest(lines(), 5), "");
+    }
+
+    /// A message may wait for hours: what two gateways find again each second is told once, then once a minute.
+    #[test]
+    fn the_same_messages_found_again_are_not_logged_each_second() {
+        let mut log = RequestLog::default();
+        let mut read = |n: u32, at| {
+            let note = format!("{n} open 0 answers");
+            log.line("GET", "/v1/mailbox/open", 200, &note, at)
+        };
+        let lines: Vec<String> = (0..62)
+            .flat_map(|s| [read(1, 1_000 + s), read(2, 1_000 + s)])
+            .flatten()
+            .collect();
+        assert_eq!(
+            lines.len(),
+            4,
+            "two told, the count, and one told again: {lines:?}"
+        );
+        assert!(
+            lines[2].ends_with("as told before, 121 times in the last 60 s\n"),
+            "{lines:?}"
         );
     }
 }

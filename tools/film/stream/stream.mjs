@@ -214,13 +214,26 @@ export const FRAMES_EXPR = `(() => { const s = window.__soulsStream; if (s && ty
   if (!window.__soulsStreamProbe) { window.__soulsStreamProbe = { frames: 0 }; const f = () => { window.__soulsStreamProbe.frames++; requestAnimationFrame(f); }; requestAnimationFrame(f); }
   return { frames: window.__soulsStreamProbe.frames, source: 'probe' }; })()`;
 
-export function streamUrl(worldUrl) {
+// ---------- pure helpers (tested)
+// The world's address as given, with `?onair=1`: the page then draws what a visitor's browser shows, without its lines that ask a visitor to press or
+// reload something (apps/web/src/start/on-air.ts).
+export function airUrl(worldUrl) {
   const u = new URL(worldUrl);
-  u.searchParams.set('stream', '1');
+  u.searchParams.set('onair', '1');
   return u.toString();
 }
-
-// ---------- pure helpers (tested)
+// The watchdog's reload of the page; where Chrome refuses it, the same address opened on a fresh connection. → the page to go on with, or null.
+export async function reloadPage(page, { url, attach, say = log }) {
+  const r = await page.send('Page.reload', { ignoreCache: false });
+  if (!r.error) return page;
+  say(`watchdog: reload over CDP failed (${r.error.message}); navigating instead`); page.close();
+  try { const fresh = await attach(); await fresh.send('Page.navigate', { url: airUrl(url) }); return fresh; } catch { return null; }
+}
+// What `open` starts: Chrome for Testing on that address.
+export function chromeArgs({ app, dir, url, port }) {
+  return ['-na', app, '--args', `--user-data-dir=${join(dir, 'chrome')}`, `--app=${airUrl(url)}`,
+    `--window-size=${CSS_WIDTH},${CSS_HEIGHT}`, '--window-position=40,40', `--remote-debugging-port=${port}`, ...CHROME_FLAGS];
+}
 export function pickWindow(items, marker) {
   return items.find((w) => w.itemName?.includes(marker)) ?? null;
 }
@@ -341,22 +354,20 @@ async function start({ url, record, keep }) {
   try { mkdirSync(recordDir, { recursive: true }); } catch (e) { throw new Error(`cannot create the recording folder (${e.code ?? e.message})`); }
   mkdirSync(dir, { recursive: true });
 
-  // 1. Chrome for Testing: its own profile, an app window on the stream URL, no throttling when covered or in the background.
+  // 1. Chrome for Testing: its own profile, an app window on the world's address, no throttling when covered or in the background.
   if (await closeChrome(port)) { log('closed a stream Chrome left from before'); await wait(1500); }
-  const target = streamUrl(url);
   const browser = await ensureBrowser(dir);
-  execFileSync('open', ['-na', browser.app, '--args', `--user-data-dir=${join(dir, 'chrome')}`, `--app=${target}`,
-    `--window-size=${CSS_WIDTH},${CSS_HEIGHT}`, '--window-position=40,40', `--remote-debugging-port=${port}`, ...CHROME_FLAGS]);
+  execFileSync('open', chromeArgs({ app: browser.app, dir, url, port }));
   if (!(await cdpReady(port))) throw new Error('the stream Chrome did not open its debugging port');
-  writeState({ url, target, record, keep, port, bundleId: browser.bundleId, user: null, startedAt: new Date().toISOString() });
-  log(`chrome for testing (${browser.bundleId}) open on ${target}`);
+  writeState({ url, record, keep, port, bundleId: browser.bundleId, user: null, startedAt: new Date().toISOString() });
+  log(`chrome for testing (${browser.bundleId}) open on ${airUrl(url)}`);
   const page = await cdpPage(port);
-  const loaded = `location.origin === ${JSON.stringify(new URL(target).origin)} && document.readyState === 'complete'`;
+  const loaded = `location.origin === ${JSON.stringify(new URL(url).origin)} && document.readyState === 'complete'`;
   for (let i = 0; i < 60 && !(await page.evaluate(loaded)); i++) await wait(500);
   // Make the page area exactly 1920x1080 device pixels (960x540 CSS on a 2x screen): grow the window by whatever the
   // title bar takes.
   const { windowId } = (await page.send('Browser.getWindowForTarget')).result ?? {};
-  await page.send('Browser.grantPermissions', { origin: new URL(target).origin, permissions: ['windowManagement'] });
+  await page.send('Browser.grantPermissions', { origin: new URL(url).origin, permissions: ['windowManagement'] });
   let screens = [];
   for (let i = 0; i < 3 && !screens.length; i++, await wait(500)) screens = (await page.evaluate(`getScreenDetails().then((d) => d.screens.map((s) => ({ left: s.availLeft, top: s.availTop, w: s.availWidth, h: s.availHeight, dpr: s.devicePixelRatio })))`, 5000)) ?? [];
   const screen = chooseScreen(screens);
@@ -536,7 +547,7 @@ async function watch() {
   const w = { lastFrames: undefined, lastProgressAt: Date.now(), lastReloadAt: Date.now() };
   let obs = null, page = null, warnedProbe = false, stopping = false;
   process.on('SIGTERM', () => { stopping = true; log('watchdog: stop requested'); page?.close(); obs?.close(); process.exit(0); });
-  log(`watchdog: watching ${s.target}`);
+  log(`watchdog: watching ${s.url}`);
   while (!stopping) {
     if (!obs || obs.closed) { try { obs = await connectObs({ password: secrets.obsPassword }); log('watchdog: connected to obs'); } catch (e) { obs = null; log(`watchdog: obs not reachable (${e.message})`); } }
     if (page?.closed) { page = null; log('watchdog: lost the chrome page; reattaching'); }
@@ -549,8 +560,7 @@ async function watch() {
     for (const a of actions) {
       if (a.do === 'reload' && page) {
         log(`watchdog: reload page: ${a.why}`);
-        const r = await page.send('Page.reload', { ignoreCache: false });
-        if (r.error) { log(`watchdog: reload over CDP failed (${r.error.message}); navigating instead`); page.close(); page = null; try { page = await cdpPage(s.port); await page.send('Page.navigate', { url: s.target }); } catch { page = null; } }
+        page = await reloadPage(page, { url: s.url, attach: () => cdpPage(s.port) });
         w.lastFrames = undefined;
       } else if (a.do === 'restart-output' && obs) {
         log(`watchdog: restart ${oc.label}: ${a.why}`);

@@ -206,6 +206,8 @@ pub struct Leads {
     water: Option<crate::courses::Waters>,
     /// How large it is, a boat; none for anything else on a course, which goes as a point.
     hull: Option<punts::Hull>,
+    /// What is left to look at for all the places it is asked about ([`punts::LOOKS`]).
+    looks: std::cell::Cell<i64>,
 }
 
 impl Leads {
@@ -244,12 +246,18 @@ impl Leads {
             ground,
             hull: crate::hulls::hull(live, entries, punt),
             water: ground.and_then(|g| punts::waters_of(live, g).ok()),
+            looks: std::cell::Cell::new(punts::LOOKS),
         }
     }
 
     /// How far its front is ahead of its middle, which is what comes to where it is steered.
     pub fn ahead(&self) -> i64 {
         self.hull.map_or(0, |h| h.half[1])
+    }
+
+    /// Why it goes nowhere at all, one too large to be steered.
+    pub fn too_large(&self) -> Option<Refusal> {
+        crate::hulls::too_large(self.punt, self.hull?)
     }
 
     /// Where a steer toward `to` ends as far as the water alone says, all of a boat on it: there, or short of the first
@@ -260,7 +268,8 @@ impl Leads {
             let terrain = terrain.as_ref();
             match self.hull {
                 Some(hull) => {
-                    punts::reach_whole((waters, terrain, terrain), self.here, to, hull, &[]).ok()
+                    let on = (&waters[..], terrain, terrain);
+                    punts::reach_whole(on, self.here, to, hull, &[], &self.looks).ok()
                 }
                 None => punts::reach(waters, terrain, self.here, to),
             }

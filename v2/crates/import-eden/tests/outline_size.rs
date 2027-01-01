@@ -83,7 +83,8 @@ fn a6480_a1_one_entry_s_floor_fits_a_small_box_and_a_large_one() {
     );
     // #6895: a square box keeps the entry's axes, so its floor's own 10 by 10 m space is stretched 4/10.8 across and
     // 4/13.8 deep (before, turned, the other way round): 11 places at 4 by 4 m.
-    for (side, count) in [(4_000, 11), (16_000, 120)] {
+    // #8136: the second dancer stands twice as far from the first as the places are apart, where there is room.
+    for (side, count, second) in [(4_000, 11, 900_000), (16_000, 120, 1_800_000)] {
         let fields = outline(side, side);
         let s = slots(&fields);
         let floor = places(&s, FLOOR);
@@ -105,11 +106,11 @@ fn a6480_a1_one_entry_s_floor_fits_a_small_box_and_a_large_one() {
                 );
             }
         }
-        // The first two dancers stand side by side, as far apart as the entry says.
+        // The first two dancers stand side by side, never nearer than the entry says.
         let (dx, dz) = (floor[1].x - floor[0].x, floor[1].z - floor[0].z);
         assert_eq!(
             dx * dx + dz * dz,
-            900_000 * 900_000,
+            second * second,
             "{side} mm: the second place beside the first"
         );
         let deck = places(&s, DECK)[0];

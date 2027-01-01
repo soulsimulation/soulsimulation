@@ -373,6 +373,8 @@ pub struct Town {
     pub stale: BTreeMap<Id, usize>,
     /// The ground the installs cut again since it was last asked for ([`Town::take_recut`], #8794).
     recut: Recut,
+    /// The same, since it was last asked for by who has the place classes judged again ([`Town::take_cut_here`], #12300).
+    cut_here: Recut,
     /// Who may wade or swim, who stands in the water, and the open ground's wet surfaces (#3225).
     pub water: Water,
     /// The holds a ladder's kind gives it now, set by the world with its entries (#9283); without it, or where it says
@@ -445,6 +447,7 @@ impl Town {
             planned_squares: BTreeMap::new(),
             stale: BTreeMap::new(),
             recut: Recut::default(),
+            cut_here: Recut::default(),
             water: Water::default(),
             kind_holds: None,
             locks: Arc::default(),
@@ -1204,6 +1207,7 @@ impl Town {
             planned_squares: BTreeMap::new(),
             stale: BTreeMap::new(),
             recut: Recut::default(),
+            cut_here: Recut::default(),
             water: Water::default(),
             kind_holds: None,
             locks: Arc::default(),
@@ -1261,6 +1265,7 @@ impl Town {
             planned_squares: BTreeMap::new(),
             stale: BTreeMap::new(),
             recut: Recut::default(),
+            cut_here: Recut::default(),
             water: Water::default(),
             kind_holds: None,
             locks: Arc::default(),

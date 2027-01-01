@@ -339,7 +339,7 @@ fn a_small_town() {
                 parent: Some(parent),
                 slot: None,
                 audience: Audience::Everyone,
-                fields: fields.into_iter().collect(),
+                fields: fields.into_iter().collect::<BTreeMap<_, _>>().into(),
                 place: Some(Value::Map(BTreeMap::from([(
                     2,
                     Value::Array(vec![

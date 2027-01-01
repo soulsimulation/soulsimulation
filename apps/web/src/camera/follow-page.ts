@@ -40,7 +40,7 @@ import { ViewRoses } from './space-map/rose.ts';
 import { rotate } from './space-map/inputs.ts';
 import type { Box, Pose as Placed } from './world-facts.ts';
 
-export type Entity = { p: readonly number[]; yaw?: number; activity?: unknown };
+export type Entity = { p: readonly number[]; yaw?: number; activity?: unknown; state?: { baseActivity?: unknown } };
 /** What a body is drawn doing that is no beat: standing and getting about. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
 /** A thing counts as in use within this far of the body (metres); farther, a reserved thing is where it is going. */
@@ -125,7 +125,7 @@ function inCar(entities: Record<string, Entity | undefined>, me: Entity): boolea
  *  a default look (take-bodies.ts entityWithLook). */
 export const nodeFor = (w: Shared, entity: string) => w.nodeOf.get(entity) ?? w.nodeOf.get(entity.replace(/_[abc]$/, '')) ?? null;
 /** The entity the page draws for a body's node, among those drawn this frame. */
-function entityFor(entities: Record<string, Entity | undefined>, node: string): string | null {
+export function entityFor(entities: Record<string, Entity | undefined>, node: string): string | null {
   const base = entityOf(node);
   for (const id of [base, `${base}_a`, `${base}_b`, `${base}_c`]) if (entities[id]) return id;
   return null;

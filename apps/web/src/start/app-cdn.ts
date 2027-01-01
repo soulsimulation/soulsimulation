@@ -12,6 +12,10 @@ export const APP_CDN = 'https://cdn.soul.game/assets/app/';
 
 /** The window's set of errors of parts loaded alone (quietly.ts `loadAlone`): the page is not loaded anew for one of them. */
 export const ALONE = '__soulsAlone';
+/** The name (`new Worker(…, { name })`) of a worker the page cannot live without, the stream's reader: one that does not load always loads the page anew. */
+export const NEEDED = 'page-needs-it';
+/** The window function that loads a page whose code came from the CDN anew from the origin (`?appcdn=0`), once; no such function on any other page. */
+export const FROM_ORIGIN = '__soulsFromOrigin';
 
 /** The CDN directory holding this build's files when the config names exactly it, else '' (the origin). Self-contained
  *  and plain: the loader carries its text. */

@@ -54,6 +54,7 @@ use sim::checkpoint::replay;
 use sim::log::crc32c;
 
 pub mod changes;
+pub mod live;
 pub mod past;
 pub mod script;
 pub mod thin;
@@ -950,7 +951,8 @@ pub struct Bundler {
     after: State,
     shown: Option<Shown>,
     root: Id,
-    open: Option<(i64, Value, View)>,
+    /// The open window: where it starts, the public's copy there, which it shares with `before`, and what it gathered.
+    open: Option<(i64, State, View)>,
     based: Option<BasedHistory>,
     /// `before`'s public projection, by rows (#5577); stale after an effect whose rows could not be told one by one.
     public: Option<Projection>,
@@ -1042,6 +1044,14 @@ impl Bundler {
     /// The whole world as it stands after what was fed, what is in closed containers with it.
     fn world(&self) -> &State {
         self.shown.as_ref().map_or(&self.after, Shown::world)
+    }
+
+    /// The copies of the world share what `e`, applied to all of them, made.
+    fn share(&mut self, e: &Effect) {
+        if let Some(shown) = &self.shown {
+            self.after.share_made(e, shown.world());
+        }
+        self.before.share_made(e, &self.after);
     }
 
     /// What the public is told instead of `e`; none for `e` as it is.
@@ -1352,6 +1362,7 @@ impl Bundler {
                         self.public.as_mut().expect("projected").commit(rows);
                     }
                     self.before.apply_entry(header, e)?;
+                    self.share(e);
                 }
                 self.next(whole.envelope.sequence + 1, false);
             }
@@ -1365,13 +1376,14 @@ impl Bundler {
     }
 
     fn close(&mut self) -> R<Option<Bundle>> {
-        let (Some((start, snapshot, view)), Some(h)) = (self.open.take(), &self.header) else {
+        let (Some((start, state, view)), Some(h)) = (self.open.take(), &self.header) else {
             return Ok(None);
         };
         let out = view.output();
         if out.records.is_empty() || self.left_out == Some(start) {
             return Ok(None);
         }
+        let snapshot = public_snapshot(&state, &self.redactions);
         let made = Bundle::new(h.hash().to_bytes(), start, WINDOW, snapshot, out.to_value())?;
         Ok(self.fitting(Some(made)))
     }
@@ -1401,8 +1413,7 @@ impl Bundler {
                         audience: Audience::Everyone,
                     };
                     let view = View::new(key, header, &self.redactions);
-                    let snap = public_snapshot(&self.before, &self.redactions);
-                    self.open = Some((start, snap, view));
+                    self.open = Some((start, self.before.clone(), view));
                     (self.weight, self.weigh_at) = (0, BUNDLE_MOST);
                 }
                 self.after.apply_entry(header, e)?;
@@ -1412,6 +1423,7 @@ impl Bundler {
                     v.step(&self.before, e, &self.after, &self.redactions)?;
                 }
                 self.before.apply_entry(header, e)?;
+                self.share(e);
             }
             self.next(whole.envelope.sequence + 1, false);
         }
@@ -1429,7 +1441,7 @@ impl Bundler {
         if self.based.is_some() {
             return self.clone_based_open();
         }
-        let (Some((start, snapshot, view)), Some(h)) = (&self.open, &self.header) else {
+        let (Some((start, state, view)), Some(h)) = (&self.open, &self.header) else {
             return Ok(None);
         };
         if self.left_out == Some(*start) {
@@ -1443,7 +1455,7 @@ impl Bundler {
             h.hash().to_bytes(),
             *start,
             WINDOW,
-            snapshot.clone(),
+            public_snapshot(state, &self.redactions),
             out.to_value(),
         )
         .map(Some)
@@ -1570,12 +1582,15 @@ pub struct Shelf<S: Store> {
     /// #8939: the bundle objects a start found that this run has not made again. Once the run has passed a window it did
     /// not make, its object is gone from its day's index and the store ([`Shelf::drop_stale`]).
     stale: BTreeMap<String, Found>,
-    /// #12168: where the newest bundle that a start found begins, how far this run has come, whether it is still making
-    /// again what was there ([`Archiver::catching_up`]), and the days whose stored index says so.
-    newest_found: Option<i64>,
+    /// #12168: where the newest minute begins that a start found named in a day's index, or an edge has named since; how far
+    /// this run has come, whether it is still making again what was there ([`Archiver::catching_up`]), and the days whose
+    /// stored index says so.
+    last_named: Option<i64>,
     reached: Option<i64>,
     catching: bool,
     unsure: BTreeSet<i64>,
+    /// The time before which everything is stored, by what an edge made of the latest minutes meanwhile (`live.rs`).
+    told: Option<i64>,
     /// The files of large grounds in the store, by key, once it was asked for them.
     grounds: Option<BTreeSet<String>>,
     /// #10267: the bundles under their hash that a newer one of the same minute took the place of ([`Shelf::let_go`]).
@@ -1602,10 +1617,11 @@ impl<S: Store> Shelf<S> {
             found: 0,
             based: false,
             stale: BTreeMap::new(),
-            newest_found: None,
+            last_named: None,
             reached: None,
             catching: false,
             unsure: BTreeSet::new(),
+            told: None,
             grounds: None,
             older: BTreeMap::new(),
             kept: thin::Kept::new(i64::MIN),
@@ -1630,13 +1646,13 @@ impl<S: Store> Shelf<S> {
     /// #8939: notes every bundle that is there now, for the remake that begins ([`Shelf::drop_stale`]).
     fn find_bundles(&mut self) -> R<()> {
         self.stale = self.bundle_objects()?;
-        self.newest_found = self.stale.values().map(|f| f.start).max();
         Ok(())
     }
 
     /// #12168: the times of the index `ix` that its rows may not tell of yet, while the run makes again what was there: from
     /// each minute the store has and no row names to the next row, until the run has passed it; and from the last row of
-    /// the last day on, for a world that was killed had more to save than it had saved.
+    /// the last day on, for a world that was killed had more to save than it had saved, or from where an edge has told of
+    /// everything before (`live.rs`). Nothing else says how far the past is sure, and this stays so if the run ends here.
     fn unsure_of(&self, ix: &DayIndex) -> Vec<(i64, Option<i64>)> {
         if !self.catching {
             return Vec::new();
@@ -1653,9 +1669,12 @@ impl<S: Store> Shelf<S> {
             .map(|(_, found)| found.start)
             .filter(|s| !named.contains(s) && !passed(*s) && !self.thins(*s))
             .collect();
-        let last_day = self.newest_found.max(self.reached).map(day_of);
+        // A day is the last until another one has a row, also where the store has a minute of the other: this one's last row may
+        // be half a minute, and no list would say that the other's first one is not there yet.
+        let indexed = self.day.as_ref().map(|(ix, _)| ix.day);
+        let last_day = self.last_named.map(day_of).max(indexed);
         if last_day == Some(ix.day) {
-            lacks.extend(named.last());
+            lacks.extend(self.told.max(named.last().copied()));
         }
         let mut out: Vec<(i64, Option<i64>)> = Vec::new();
         for from in lacks {
@@ -1670,12 +1689,13 @@ impl<S: Store> Shelf<S> {
     /// #12168: the run begins to make again what was there: each day's index says from now on which times it may not tell
     /// of yet. One read for each day, and a write only where that says something new.
     fn catching_up(&mut self) -> R<()> {
-        if self.newest_found.is_none() {
+        if self.stale.is_empty() {
             return Ok(());
         }
         self.catching = true;
+        self.last_named = self.last_named.max(self.newest_named()?);
         let days = self.stale.values().map(|f| f.start);
-        let days: BTreeSet<i64> = days.chain(self.newest_found).map(day_of).collect();
+        let days: BTreeSet<i64> = days.chain(self.last_named).map(day_of).collect();
         for day in days {
             self.say_unsure(day)?;
         }
@@ -1944,16 +1964,15 @@ impl<S: Store> Shelf<S> {
     }
 
     fn bundle_key(&self, b: &Bundle, hashed: bool) -> String {
-        let day = day_of(b.start);
+        self.key_of(b.start, &b.hash(), hashed)
+    }
+
+    fn key_of(&self, start: i64, hash: &[u8; 32], hashed: bool) -> String {
+        let key = format!("{}bundles/{:08}/{start:020}", self.prefix, day_of(start));
         if hashed {
-            format!(
-                "{}bundles/{day:08}/{:020}-{}",
-                self.prefix,
-                b.start,
-                replica::encode::to_hex(&b.hash())
-            )
+            format!("{key}-{}", replica::encode::to_hex(hash))
         } else {
-            format!("{}bundles/{day:08}/{:020}", self.prefix, b.start)
+            key
         }
     }
 
@@ -2060,6 +2079,8 @@ pub struct Archiver<S: Store> {
     reached: Option<i64>,
     /// The uploads the parts fed so far name (`past.rs`).
     past: past::PastUploads,
+    /// The edge it follows until it has caught up (`live.rs`).
+    following: live::Following,
 }
 
 impl<S: Store + Clone> Archiver<S> {
@@ -2088,6 +2109,7 @@ impl<S: Store + Clone> Archiver<S> {
             stale,
             reached: None,
             past: past::PastUploads::default(),
+            following: live::Following::default(),
         })
     }
     /// An unbased archive just opened, its event index to say nothing of what goes into a thing of a `closed` kind
@@ -2124,10 +2146,10 @@ impl<S: Store + Clone> Archiver<S> {
         redactions: Redactions,
         closed: ClosedKinds,
     ) -> R<Self> {
-        Self::open_based_keeping(store, prefix, candidate, redactions, closed, None)
+        Self::open_based_keeping(store, prefix, candidate, redactions, closed, None, None)
     }
     /// [`Archiver::open_based_with_redactions`], its bundles to say nothing either of the fields `kept` names
-    /// ([`Bundler::keeping_fields`]).
+    /// ([`Bundler::keeping_fields`]); the latest minutes are there while it opens where `edge` starts one (`live.rs`).
     pub fn open_based_keeping(
         store: S,
         prefix: &str,
@@ -2135,6 +2157,7 @@ impl<S: Store + Clone> Archiver<S> {
         redactions: Redactions,
         closed: ClosedKinds,
         kept: Option<KeptFields>,
+        edge: Option<live::Starts<'_, S>>,
     ) -> R<Self> {
         let checked = Base::read(&candidate.header, &candidate.checkpoint)?;
         if checked.record != candidate.record {
@@ -2173,10 +2196,11 @@ impl<S: Store + Clone> Archiver<S> {
             stale: BTreeMap::new(),
             reached: None,
             past: past::PastUploads::default(),
+            following: live::Following::default(),
         };
         out.shelf.read_mark()?;
         let segments = fetched.map(|f| f.segments).unwrap_or_default();
-        out.rederive(redactions, &segments)?;
+        out.rederive(redactions, &segments, edge)?;
         Ok(out)
     }
 }
@@ -2234,12 +2258,19 @@ impl<S: Store> Archiver<S> {
         } else {
             Vec::new()
         };
-        self.rederive(redactions, &segments)?;
+        // What an edge made goes by the redactions as they were.
+        self.following = live::Following::default();
+        self.rederive(redactions, &segments, None)?;
         Ok(true)
     }
     /// Derives the public views again from the base, the closed `segments` and the packer's open object, and
     /// publishes them.
-    fn rederive(&mut self, redactions: Redactions, segments: &[Segment]) -> R<()> {
+    fn rederive(
+        &mut self,
+        redactions: Redactions,
+        segments: &[Segment],
+        edge: Option<live::Starts<'_, S>>,
+    ) -> R<()> {
         let Some((_, base)) = &self.based else {
             return Ok(());
         };
@@ -2250,6 +2281,9 @@ impl<S: Store> Archiver<S> {
         // #8939: every bundle there now, which a window this remake does not write again leaves.
         self.shelf.find_bundles()?;
         self.shelf.made_again();
+        if let Some(edge) = edge {
+            self.starts(edge)?;
+        }
         let mut reached = None;
         // #7722: each bundle is written as it is made, under its content hash, and only its row is kept; no index names
         // it until every bundle is made. Held whole until the last (each with its decoded snapshot), a live fork's
@@ -2285,6 +2319,7 @@ impl<S: Store> Archiver<S> {
                     sim::recorder::read(raw)?;
                     continue;
                 }
+                self.following.take(&mut self.shelf)?;
                 let part = Part::read(raw)?;
                 reached = reached.max(part.effects.iter().map(|e| e.envelope.at).max());
                 past.feed(&part.effects);
@@ -2296,8 +2331,12 @@ impl<S: Store> Archiver<S> {
                 views.extend(indexer.feed(&part.effects, &unseen, bundler.world())?);
             }
         }
-        let made = bundler.finish()?.into_iter().collect();
-        keep(&mut self.shelf, &mut bundler, made, reached)?;
+        // While the history is made again, a minute half made here never takes the place of the whole one (#12168), the last
+        // run's or an edge's: the records after the closed objects' come next, and finish it.
+        if !self.shelf.catching {
+            let made = bundler.finish()?.into_iter().collect();
+            keep(&mut self.shelf, &mut bundler, made, reached)?;
+        }
         views.extend(indexer.clone().finish()?);
         // A removed event may leave an old mutable index with no surviving rows. Publish its canonical empty form.
         for key in self
@@ -2337,6 +2376,8 @@ impl<S: Store> Archiver<S> {
         // after it (the log's tail, past the last closed object, which a restart feeds again) have not been fed yet:
         // their windows stay, listed, until the feed passes them (`publish_open`, `flush`).
         self.reached = self.reached.max(reached);
+        // An edge's minutes from before it, taken after this, would count as not made again, and go (`live.rs`).
+        self.shelf.reached = self.reached;
         self.shelf.drop_stale(self.reached, self.bundler.left_out)
     }
     /// A start whose log is cut (#6761): the log feeds parts from `from`, the cut's note, and the public history (the
@@ -2401,21 +2442,23 @@ impl<S: Store> Archiver<S> {
         self.shelf.catching_up()
     }
     /// Every part that the world had saved before it started is fed; whether there was any to make again. The open minute
-    /// is named in the same write that says no more that it may be missing.
+    /// is named first, and only then no day says any more that one may be missing: it may be the first of a new day.
     pub fn caught_up(&mut self) -> R<bool> {
-        let was = std::mem::take(&mut self.shelf.catching);
+        let was = self.shelf.catching;
         if was {
-            self.publish_open()?;
+            self.publish(true)?;
         }
+        self.following = live::Following::default();
         self.shelf.caught_up()?;
         Ok(was)
     }
     /// Publish the existing open public window/index without inventing effects or forcing a private packing cut.
     pub fn publish_open(&mut self) -> R<()> {
         // #12168: half made, a minute of the last run would take the place of the whole one.
-        if !self.shelf.catching
-            && let Some(bundle) = self.bundler.open_bundle()?
-        {
+        self.publish(!self.shelf.catching)
+    }
+    fn publish(&mut self, open: bool) -> R<()> {
+        if open && let Some(bundle) = self.bundler.open_bundle()? {
             self.take_files(bundle.start)?;
             self.shelf.put_open(&bundle)?;
         }
@@ -2466,6 +2509,7 @@ impl<S: Store> Archiver<S> {
         Ok(())
     }
     fn feed_public(&mut self, n: u64, bytes: &[u8]) -> R<()> {
+        self.following.take(&mut self.shelf)?;
         // The bundler applies the part: its state is the world before it here, and as the part leaves it below.
         let part = Part::read(bytes)?;
         if self.reached.is_none() && n > 0 {

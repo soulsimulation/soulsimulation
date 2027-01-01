@@ -2,6 +2,7 @@ use super::*;
 use crate::effects::{FIXTURE_HEADER, TimerState, fixture_bytes};
 use crate::ids::Scope;
 use crate::pose::{Frame, Quat, Support, Vec3};
+use std::sync::Arc;
 
 fn id(n: u64) -> Id {
     Id::new(Scope([95; 16]), n).unwrap()
@@ -30,7 +31,7 @@ fn body(header: &Header, n: u64, parent: Id) -> NodeState {
         parent: Some(parent),
         slot: None,
         audience: Audience::Everyone,
-        fields: BTreeMap::from([(30, Value::Uint(n))]),
+        fields: BTreeMap::from([(30, Value::Uint(n))]).into(),
         place: Some(Value::Map(local)),
         motion: None,
     }
@@ -115,7 +116,8 @@ fn a_node_of_a_kind_the_state_defines_is_played_in_place() {
     definition.fields = BTreeMap::from([
         (NAME, Value::Text(pin.clone())),
         (ENTRY, Value::Bytes(Vec::new())),
-    ]);
+    ])
+    .into();
     before.nodes.insert(id(8), definition);
     let mut after = before.clone();
     after.next += 1;
@@ -209,12 +211,8 @@ fn a_node_gone_that_is_still_needed_is_left_to_the_whole_path() {
     let touched = |s: &State| {
         let mut after = s.clone();
         after.next += 1;
-        after
-            .nodes
-            .get_mut(&id(3))
-            .unwrap()
-            .fields
-            .insert(30, Value::Uint(99));
+        let three = after.nodes.get_mut(&id(3)).unwrap();
+        Arc::make_mut(&mut three.fields).insert(30, Value::Uint(99));
         delta_of(&header, s, &after)
     };
     let mut d = touched(&before);
@@ -292,12 +290,8 @@ fn nodes_gone_with_what_is_under_them_beside_nodes_made_play_in_place() {
     for n in [4, 15, 30] {
         after.nodes.insert(id(n), body(&header, n, header.zone));
     }
-    after
-        .nodes
-        .get_mut(&id(3))
-        .unwrap()
-        .fields
-        .insert(30, Value::Uint(99));
+    let three = after.nodes.get_mut(&id(3)).unwrap();
+    Arc::make_mut(&mut three.fields).insert(30, Value::Uint(99));
     let delta = delta_of(&header, &before, &after);
     let (old, new) = (
         project(&header, &before).unwrap(),

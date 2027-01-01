@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import {
-  parseArgs, parseEnvFile, cftDownload, chooseScreen, OUTPUT_GRACE_MS, RESTART_DELAYS_MS, RESTART_STABLE_MS, loadSecrets, redact, log, obsAuth, pickWindow, captureTransform, streamUrl, watchDecision,
+  parseArgs, parseEnvFile, cftDownload, chooseScreen, OUTPUT_GRACE_MS, RESTART_DELAYS_MS, RESTART_STABLE_MS, loadSecrets, redact, log, obsAuth, pickWindow, captureTransform, airUrl, reloadPage, chromeArgs, watchDecision,
   STALL_MS, RELOAD_EVERY_MS, PROFILE_PARAMS, CHROME_FLAGS, recordDirFor, recordingFields,
 } from './stream.mjs';
 import { sidecar, worldFromUrl } from '../recording-meta/meta.mjs';
@@ -24,9 +24,23 @@ test('parseArgs takes start <url> [--record | --keep], status, stop and watch', 
   assert.throws(() => parseArgs(['go']), /usage/);
 });
 
-test('streamUrl adds ?stream=1 and keeps the rest of the URL', () => {
-  assert.equal(streamUrl('https://soul.game/w/eden/'), 'https://soul.game/w/eden/?stream=1');
-  assert.equal(streamUrl('https://soul.game/w/eden/?a=b#watch'), 'https://soul.game/w/eden/?a=b&stream=1#watch');
+test('the stream opens the world at the address as given and says it is on air (?onair=1), with no ?stream= (metres) added', () => {
+  for (const [url, opened] of [['https://soul.game/w/eden/', 'https://soul.game/w/eden/?onair=1'], ['https://soul.game/w/eden/?camera=orbit#watch', 'https://soul.game/w/eden/?camera=orbit&onair=1#watch']]) {
+    assert.equal(airUrl(url), opened); assert.equal(airUrl(opened), opened);
+    const args = chromeArgs({ app: '/b/Chrome.app', dir: '/state', url, port: 9333 });
+    assert.deepEqual(args.filter((a) => a.startsWith('--app=')), [`--app=${opened}`]);
+    assert.ok(args.includes('--user-data-dir=/state/chrome') && args.includes('--remote-debugging-port=9333'));
+    for (const f of CHROME_FLAGS) assert.ok(args.includes(f));
+  }
+});
+
+test('a reload Chrome refuses opens the same address, on air, on a fresh connection', async () => {
+  const sent = [], page = (error) => ({ closed: false, close() { this.closed = true; }, send: async (...a) => { sent.push(a); return error ? { error: { message: error } } : {}; } });
+  const o = { url: 'https://soul.game/w/eden/?camera=orbit', say: () => {} }, good = page(), bad = page('gone'), fresh = page();
+  assert.equal(await reloadPage(good, { ...o, attach: () => assert.fail('no second connection') }), good); assert.deepEqual(sent.splice(0), [['Page.reload', { ignoreCache: false }]]);
+  assert.equal(await reloadPage(bad, { ...o, attach: async () => fresh }), fresh); assert.equal(bad.closed, true);
+  assert.deepEqual(sent.at(-1), ['Page.navigate', { url: 'https://soul.game/w/eden/?camera=orbit&onair=1' }]);
+  assert.equal(await reloadPage(page('gone'), { ...o, attach: async () => { throw Error('chrome is gone'); } }), null);
 });
 
 test('secrets: environment wins over the file; a file inside the repo is refused; values are redacted', () => {

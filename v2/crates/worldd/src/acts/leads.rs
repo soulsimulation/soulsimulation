@@ -89,12 +89,18 @@ impl Acts {
     ) -> Option<Told> {
         crate::courses::boat_speed(entry)?;
         let leads = Leads::of(tree, &self.kinds, vehicle, now)?;
-        let there = self.places_it_reaches(tree, body, (vehicle, entry), &leads, now);
-        let none = format!(
-            "no landing and no shore but where it lies is open to it over the water from here; next: name a thing on this \
-             water, or carrier:land on {} to go back",
-            show(vehicle)
-        );
+        let there = match leads.too_large() {
+            Some(_) => Vec::new(),
+            None => self.places_it_reaches(tree, body, (vehicle, entry), &leads, now),
+        };
+        let none = match leads.too_large() {
+            Some(why) => why.detail,
+            None => format!(
+                "no landing and no shore but where it lies is open to it over the water from here; next: name a thing on \
+                 this water, or carrier:land on {} to go back",
+                show(vehicle)
+            ),
+        };
         Some(told(vehicle, (form, key), &there, &none))
     }
 

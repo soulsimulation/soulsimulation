@@ -54,6 +54,7 @@ import {getStatus as godStatus} from '../god-ui/god-api.ts';
 import {worldTitle} from '../start/world-title.ts';
 import { GodButton } from '../god-ui/GodButton.tsx';
 import { lazyPart } from '../start/optional-part.tsx';
+import { retryImport } from '../start/retry-import.ts';
 import {SoulChip} from '../souls/SoulChip.tsx';
 import {doingText} from '../places/place-names.ts';
 import {pastDoingAt} from '../souls/past-doing.ts';
@@ -189,7 +190,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false }: ShellProp
   useEffect(()=>{if(!cardFollow)return;const t=setTimeout(()=>setCardFollow(null),FOLLOW_SOUL_WAIT_MS);return()=>clearTimeout(t);},[cardFollow]);
   useApprovalFollow(cardFollow,'card',true,viewerHandle,viewerState,()=>setCardFollow(null));
   // OWNER-DAY: a "Today" entry moves the camera to where it happened (your own camera, not follow/broadcast).
-  useEffect(()=>onLookAtRequest(({x,z})=>{if(viewerHandle?.setManualNavigation)viewerHandle.setManualNavigation('orbit');else viewerHandle?.setCameraMode('manual');void import('../god-ui/camera.ts').then(m=>m.flyTo(x,0,z,{distance:28}));}),[viewerHandle]);
+  useEffect(()=>onLookAtRequest(({x,z})=>{if(viewerHandle?.setManualNavigation)viewerHandle.setManualNavigation('orbit');else viewerHandle?.setCameraMode('manual');void retryImport('Flight to a place',()=>import('../god-ui/camera.ts')).then(m=>m.flyTo(x,0,z,{distance:28})).catch(()=>{});}),[viewerHandle]);
   // #8151: God Mode's flights take your camera through the viewer, which turns the gaze with the eye
   useEffect(()=>onFlyToRequest(({x,y,z,distance})=>viewerHandle?.flyToPoint?.([x,y,z],distance)??false),[viewerHandle]);
   const placePreview=useCallback((place:EdenTourPlace)=>viewerHandle?.locationPreview?.(place)??Promise.resolve(null),[viewerHandle]);
