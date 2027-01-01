@@ -11,7 +11,14 @@
       "min": 0,
       "max": 3,
       "audience": { "rule": "everyone" }
-    }
+    },
+    "since_throw": { "n": 29, "type": "timed", "unit": "us", "default": { "value": 300000, "per_s": 0, "set_us": 0 }, "min": 0, "max": 300000, "audience": { "rule": "everyone" } },
+    "dart_1": { "n": 30, "type": "enum", "values": ["bull", "twenty", "six", "three", "eleven", "wood"], "default": "bull", "audience": { "rule": "everyone" } },
+    "dart_2": { "n": 31, "type": "enum", "values": ["bull", "twenty", "six", "three", "eleven", "wood"], "default": "bull", "audience": { "rule": "everyone" } },
+    "dart_3": { "n": 32, "type": "enum", "values": ["bull", "twenty", "six", "three", "eleven", "wood"], "default": "bull", "audience": { "rule": "everyone" } },
+    "next_1": { "n": 33, "type": "int", "unit": "count", "default": 1, "min": 0, "max": 1, "audience": { "rule": "everyone" } },
+    "next_2": { "n": 34, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 1, "audience": { "rule": "everyone" } },
+    "next_3": { "n": 35, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 1, "audience": { "rule": "everyone" } }
   },
   "points": {
     "oche": { "role": "stand", "at_mm": [0, 0, 2250], "yaw_mdeg": 180000 },
@@ -24,26 +31,61 @@
       "who": "anyone",
       "starts": "act",
       "needs": [{ "need": "state", "field": "darts_in", "at_most": 2 }, { "need": "hand", "free": true }],
-      "steps": [{ "step": "walk_to", "point": "oche" }, { "step": "move", "move": "point" }],
-      "effects": [{ "change": "set", "field": "darts_in", "by": 1, "event": "dart_thrown" }]
+      "steps": [{ "step": "walk_to", "point": "oche" }, { "step": "move", "move": "throw_overarm" }],
+      "effects": [
+        { "change": "draw", "outcomes": [
+            {"name": "dart_1_bull", "weight": {"field": "next_1"}, "event": "hit_bull", "set": [{"field": "dart_1", "to": "bull"}, {"field": "next_1", "to": 0}, {"field": "next_2", "to": 1}]},
+            {"name": "dart_1_twenty", "weight": {"field": "next_1"}, "event": "hit_twenty", "set": [{"field": "dart_1", "to": "twenty"}, {"field": "next_1", "to": 0}, {"field": "next_2", "to": 1}]},
+            {"name": "dart_1_six", "weight": {"field": "next_1"}, "event": "hit_six", "set": [{"field": "dart_1", "to": "six"}, {"field": "next_1", "to": 0}, {"field": "next_2", "to": 1}]},
+            {"name": "dart_1_three", "weight": {"field": "next_1"}, "event": "hit_three", "set": [{"field": "dart_1", "to": "three"}, {"field": "next_1", "to": 0}, {"field": "next_2", "to": 1}]},
+            {"name": "dart_1_eleven", "weight": {"field": "next_1"}, "event": "hit_eleven", "set": [{"field": "dart_1", "to": "eleven"}, {"field": "next_1", "to": 0}, {"field": "next_2", "to": 1}]},
+            {"name": "dart_1_wood", "weight": {"field": "next_1"}, "event": "hit_the_wood", "set": [{"field": "dart_1", "to": "wood"}, {"field": "next_1", "to": 0}, {"field": "next_2", "to": 1}]},
+            {"name": "dart_2_bull", "weight": {"field": "next_2"}, "event": "hit_bull", "set": [{"field": "dart_2", "to": "bull"}, {"field": "next_2", "to": 0}, {"field": "next_3", "to": 1}]},
+            {"name": "dart_2_twenty", "weight": {"field": "next_2"}, "event": "hit_twenty", "set": [{"field": "dart_2", "to": "twenty"}, {"field": "next_2", "to": 0}, {"field": "next_3", "to": 1}]},
+            {"name": "dart_2_six", "weight": {"field": "next_2"}, "event": "hit_six", "set": [{"field": "dart_2", "to": "six"}, {"field": "next_2", "to": 0}, {"field": "next_3", "to": 1}]},
+            {"name": "dart_2_three", "weight": {"field": "next_2"}, "event": "hit_three", "set": [{"field": "dart_2", "to": "three"}, {"field": "next_2", "to": 0}, {"field": "next_3", "to": 1}]},
+            {"name": "dart_2_eleven", "weight": {"field": "next_2"}, "event": "hit_eleven", "set": [{"field": "dart_2", "to": "eleven"}, {"field": "next_2", "to": 0}, {"field": "next_3", "to": 1}]},
+            {"name": "dart_2_wood", "weight": {"field": "next_2"}, "event": "hit_the_wood", "set": [{"field": "dart_2", "to": "wood"}, {"field": "next_2", "to": 0}, {"field": "next_3", "to": 1}]},
+            {"name": "dart_3_bull", "weight": {"field": "next_3"}, "event": "hit_bull", "set": [{"field": "dart_3", "to": "bull"}, {"field": "next_3", "to": 0}]},
+            {"name": "dart_3_twenty", "weight": {"field": "next_3"}, "event": "hit_twenty", "set": [{"field": "dart_3", "to": "twenty"}, {"field": "next_3", "to": 0}]},
+            {"name": "dart_3_six", "weight": {"field": "next_3"}, "event": "hit_six", "set": [{"field": "dart_3", "to": "six"}, {"field": "next_3", "to": 0}]},
+            {"name": "dart_3_three", "weight": {"field": "next_3"}, "event": "hit_three", "set": [{"field": "dart_3", "to": "three"}, {"field": "next_3", "to": 0}]},
+            {"name": "dart_3_eleven", "weight": {"field": "next_3"}, "event": "hit_eleven", "set": [{"field": "dart_3", "to": "eleven"}, {"field": "next_3", "to": 0}]},
+            {"name": "dart_3_wood", "weight": {"field": "next_3"}, "event": "hit_the_wood", "set": [{"field": "dart_3", "to": "wood"}, {"field": "next_3", "to": 0}]}
+        ] },
+        { "change": "set", "field": "darts_in", "by": 1, "event": "dart_thrown" },
+        { "change": "set", "field": "since_throw", "to": 0, "rate": 1000000, "event": "dart_thrown" }
+      ]
     },
     "collect": {
       "who": "anyone",
       "starts": "act",
       "needs": [{ "need": "state", "field": "darts_in", "at_least": 1 }],
       "steps": [{ "step": "walk_to", "point": "front" }, { "step": "move", "move": "press", "at": "board" }],
-      "effects": [{ "change": "set", "field": "darts_in", "to": 0, "event": "darts_collected" }]
+      "effects": [
+        { "change": "set", "field": "darts_in", "to": 0, "event": "darts_collected" },
+        { "change": "set", "field": "next_1", "to": 1, "event": "darts_collected" },
+        { "change": "set", "field": "next_2", "to": 0, "event": "darts_collected" },
+        { "change": "set", "field": "next_3", "to": 0, "event": "darts_collected" }
+      ]
     }
   },
   "motion": { "how": "two_hands" },
   "loose": { "ever": true },
   "looks": {
     "model": "look:dartboard",
-    "shape": {"shapes":[{"kind":"box","at":[0,1730,30],"size":[620,620,60],"round":0,"tint":"wood"},{"kind":"cyl","at":[0,1730,80],"r":230,"h":40,"segments":12,"tint":"board","pitch":90000},{"kind":"cyl","at":[0,1730,100],"r":170,"h":5,"segments":12,"tint":"ring","pitch":90000},{"kind":"cyl","at":[0,1730,105],"r":130,"h":5,"segments":12,"tint":"board","pitch":90000},{"kind":"cyl","at":[0,1730,110],"r":40,"h":6,"segments":8,"tint":"ring","pitch":90000},{"kind":"cyl","at":[0,1730,115],"r":15,"h":6,"segments":6,"tint":"bull","pitch":90000},{"kind":"cyl","at":[50,1760,160],"r":8,"h":120,"segments":4,"tint":"dart","pitch":90012,"role":"fill"},{"kind":"cyl","at":[-80,1670,160],"r":8,"h":120,"segments":4,"tint":"dart","pitch":90012,"role":"fill"},{"kind":"cyl","at":[100,1850,160],"r":8,"h":120,"segments":4,"tint":"dart","pitch":90012,"role":"fill"},{"kind":"box","at":[0,750,-30],"size":[80,1500,60],"round":0,"tint":"wood"},{"kind":"box","at":[0,30,-30],"size":[600,60,80],"round":0,"tint":"wood"},{"kind":"box","at":[0,30,-30],"size":[80,60,500],"round":0,"tint":"wood"}],"palette":{"wood":"#5e3d27","board":"#1e1e1e","ring":"#c23a2b","bull":"#3f8a4a","dart":"#b8913f"},"tags":["furniture","game"]},
-    "table": [{ "part": "fill", "field": "darts_in", "do": "show", "range": [0, 1], "to": [0, 1] }]
+    "shape": {"shapes":[{"kind":"box","at":[0,1730,30],"size":[620,620,60],"round":0,"tint":"wood"},{"kind":"cyl","at":[0,1730,80],"r":230,"h":40,"segments":12,"tint":"board","pitch":90000},{"kind":"cyl","at":[0,1730,100],"r":170,"h":5,"segments":12,"tint":"ring","pitch":90000},{"kind":"cyl","at":[0,1730,105],"r":130,"h":5,"segments":12,"tint":"board","pitch":90000},{"kind":"cyl","at":[0,1730,110],"r":40,"h":6,"segments":8,"tint":"ring","pitch":90000},{"kind":"cyl","at":[0,1730,115],"r":15,"h":6,"segments":6,"tint":"bull","pitch":90000},{"kind":"cyl","at":[0,0,0],"pivot":[0,0,0],"r":8,"h":120,"segments":4,"tint":"dart","pitch":90012,"role":"needle"},{"kind":"cyl","at":[0,0,0],"pivot":[0,0,0],"r":8,"h":120,"segments":4,"tint":"dart","pitch":90012,"role":"slide"},{"kind":"cyl","at":[0,0,0],"pivot":[0,0,0],"r":8,"h":120,"segments":4,"tint":"dart","pitch":90012,"role":"fill"},{"kind":"box","at":[0,750,-30],"size":[80,1500,60],"round":0,"tint":"wood"},{"kind":"box","at":[0,30,-30],"size":[600,60,80],"round":0,"tint":"wood"},{"kind":"box","at":[0,30,-30],"size":[80,60,500],"round":0,"tint":"wood"}],"palette":{"wood":"#5e3d27","board":"#1e1e1e","ring":"#c23a2b","bull":"#3f8a4a","dart":"#b8913f"},"tags":["furniture","game"]},
+    "table": [
+      { "part": "needle", "field": "darts_in", "do": "show", "range": [0, 1], "to": [0, 1] },
+      {"part": "needle", "do": "throw", "field": "since_throw", "range": [0, 300000], "from_mm": [190, 1600, 1760], "held_by": "dart_1", "counts": "darts_in", "nth": 1, "lies_mm": {"bull": [0, 1730, 160], "twenty": [0, 1880, 160], "six": [150, 1730, 160], "three": [0, 1580, 160], "eleven": [-150, 1730, 160], "wood": [235, 1955, 110]}, "arc_mm": 90},
+      { "part": "slide", "field": "darts_in", "do": "show", "range": [1, 2], "to": [0, 1] },
+      {"part": "slide", "do": "throw", "field": "since_throw", "range": [0, 300000], "from_mm": [190, 1600, 1760], "held_by": "dart_2", "counts": "darts_in", "nth": 2, "lies_mm": {"bull": [26, 1744, 160], "twenty": [26, 1894, 160], "six": [176, 1744, 160], "three": [26, 1594, 160], "eleven": [-124, 1744, 160], "wood": [261, 1969, 110]}, "arc_mm": 90},
+      { "part": "fill", "field": "darts_in", "do": "show", "range": [2, 3], "to": [0, 1] },
+      {"part": "fill", "do": "throw", "field": "since_throw", "range": [0, 300000], "from_mm": [190, 1600, 1760], "held_by": "dart_3", "counts": "darts_in", "nth": 3, "lies_mm": {"bull": [-22, 1706, 160], "twenty": [-22, 1856, 160], "six": [128, 1706, 160], "three": [-22, 1556, 160], "eleven": [-172, 1706, 160], "wood": [213, 1931, 110]}, "arc_mm": 90}
+    ]
   },
   "text": {
-    "card": "A pub dartboard on a post: throw three darts from the oche, then collect them.",
+    "card": "A pub dartboard on a post: throw three darts from the oche, then collect them. Each lands where chance has it: the bull, twenty, six, three, eleven or the wood.",
     "game": "game",
     "darts": "darts",
     "dart_board": "dart board",

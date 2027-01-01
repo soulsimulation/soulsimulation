@@ -134,3 +134,17 @@ test('somebody who only walks past, a picture that is not in the scene and a tab
     for (let i = 0; i < 400; i++) placeThrown(looksNow); assert.equal(thrownThings.size, 0, 'and it is let go of');
   } finally { clean(); }
 });
+
+test('#12300: thrown at a place, the last one goes from where the hand lets go to where the world says it landed; the others stay, and none jumps', () => {
+  try {
+    const places = { middle: [0, 1730, 160], edge: [-150, 1730, 160] }, row = (i: number) => ({ part: 'd' + i, do: 'throw', field: 'since', range: [0, 300_000], from_mm: [190, 1600, 1760], held_by: 'in' + i, counts: 'n', nth: i, lies_mm: places, arc_mm: 90 });
+    const spot = { type: 'enum', values: ['middle', 'edge'], default: 'middle' }, def = { params: {}, tags: [], components: {}, state: { since: { type: 'number', default: 300_000 }, n: { type: 'int', default: 0 }, in1: spot, in2: spot } };
+    const scene = new THREE.Scene(), board = (state: Record<string, unknown>) => {
+      const root = new THREE.Group(), darts = ['d1', 'd2'].map((role) => { const d = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()); d.userData.role = role; root.add(d); return d; });
+      scene.add(root); built.push(root); applyLook(root, { def, params: {}, entity: { id: 'board', state }, args: { looks_table: [row(1), row(2)] }, baked: { box: [1, 1, 1] } } as unknown as MeshCtx); return darts; };
+    const [one, two] = board({ n: 2, in1: 'edge', in2: 'middle', since: { value: 0, per_s: S, set_us: T } }), at = (us: number) => { setLooksClock(() => us); placeThrown(looksNow); return two.position.toArray(); };
+    assert.ok(far(at(T), [.19, 1.6, 1.76]) < 1e-9, 'it leaves the hand'); let was = at(T);
+    for (let us = T; us <= T + S; us += S / 60) { const p = at(us); assert.ok(far(p, was) < .12, 'no jump'); was = p; assert.ok(far(one.position.toArray(), [-.15, 1.73, .16]) < 1e-9, 'the first stays in the board'); }
+    assert.ok(far(was, [0, 1.73, .16]) < 1e-9, 'it is where the world says'); const mid = at(T + 150_000); assert.ok(mid[2] > .8 && mid[2] < 1.1, 'looked back at, it is on its way again');
+  } finally { clean(); }
+});

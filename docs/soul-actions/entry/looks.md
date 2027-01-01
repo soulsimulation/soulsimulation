@@ -75,6 +75,13 @@ place, in the air between, or on the ground, and moves the arms of those two; it
 moment later. The part is built about `[0, 0, 0]`, its shapes' `pivot` too: the page puts it where it is.
 `content/kinds/play/frisbee.json` is one.
 
+A `throw` row with `from_mm` in place of `thrown_by` is thrown at a place, not to somebody (#12300): a dart at its board. `from_mm`
+is where it leaves the hand, `[x, y, z]` of the thing, by where its thrower stands; `held_by` the enum field that says where it
+landed, `lies_mm` where that is. `counts` names the `int` field that counts those thrown and `nth` which of them this part is: while
+the count is `nth` it is the last one and flies by `field` and `range`; after that it stays where it landed. A `show` row hides it
+before it is thrown. The act that throws draws the place, adds one to the count and sets the time `to` 0 with its `rate`.
+`content/kinds/play/dartboard.json` is one.
+
 A `sound` row says what is heard (SA-D7). `sound` is one of the page's own synthesised set (`sound-plan.ts`: water, bell, hum,
 chime, kettle and the rest) or `tune`; there are no audio files. `mode` is `loop` (default) or `once`. `reach_mm`, how far it
 carries, is required on every sound row. It is driven by a `field` (`at` or `range` + `to` give the loudness in permille, 0 is

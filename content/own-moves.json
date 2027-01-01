@@ -25,7 +25,7 @@
     "bow", "cheer", "clap", "consume", "craft", "dance", "dance_hand_in_hand", "dine", "fill", "fist_bump", "handshake", "high_five", "hold_hand", "hug",
     "juggle", "jump", "jumping_jacks", "knock", "listen", "lock", "look", "look_around", "nod", "pass", "play_card", "play_music",
     "point", "pour", "press", "pump", "push_along", "push_ups", "raise_glass", "serve", "shake_head", "shrug", "sing", "sit_ups", "slide", "slump",
-    "stargaze", "steer", "stretch", "strike", "stroke", "swing", "swing_round", "tell_story", "touch", "tug", "turn", "wave", "yoga"
+    "stargaze", "steer", "stretch", "strike", "stroke", "swing", "swing_round", "tell_story", "throw_overarm", "touch", "tug", "turn", "wave", "yoga"
   ],
   "common_us": {
     "bow": 1100000, "cheer": 1200000, "clap": 900000, "consume": 2600000, "craft": 4800000, "dance": 800000, "dance_hand_in_hand": 1000000,
@@ -35,7 +35,7 @@
     "play_music": 800000, "point": 800000, "pour": 3700000, "press": 550000, "pump": 2100000, "push_along": 3400000,
     "push_ups": 4800000, "raise_glass": 2000000, "serve": 2000000, "shake_head": 1500000, "shrug": 600000, "sing": 4000000,
     "sit_ups": 4800000, "slide": 950000, "slump": 1300000, "stargaze": 5400000, "steer": 2000000, "stretch": 1500000,
-    "strike": 1500000, "stroke": 1450000, "swing": 1350000, "swing_round": 4400000, "tell_story": 4000000, "touch": 650000,
+    "strike": 1500000, "stroke": 1450000, "swing": 1350000, "swing_round": 4400000, "tell_story": 4000000, "throw_overarm": 1300000, "touch": 650000,
     "tug": 1000000, "turn": 1200000, "wave": 1200000, "yoga": 5000000
   },
   "holds": ["dance_hand_in_hand", "hold_hand", "swing_round"],

@@ -1462,7 +1462,8 @@
               "right": null
             }
           }
-        }
+        },
+        "now_us": 5000000
       },
       "do": [
         {
@@ -1477,22 +1478,74 @@
               {
                 "change": "set",
                 "node": "t1",
+                "field": "dart_1",
+                "n": 30,
+                "to": "bull"
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "next_1",
+                "n": 33,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "next_2",
+                "n": 34,
+                "to": 1
+              },
+              {
+                "change": "set",
+                "node": "t1",
                 "field": "darts_in",
                 "n": 28,
                 "to": 1
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "since_throw",
+                "n": 29,
+                "to": {
+                  "value": 0,
+                  "per_s": 1000000,
+                  "set_us": 5000000
+                }
               }
             ],
             "events": [
               {
+                "event": "eden:hit_bull",
+                "node": "t1",
+                "changes": [
+                  0,
+                  1,
+                  2
+                ],
+                "outcome": "dart_1_bull"
+              },
+              {
                 "event": "eden:dart_thrown",
                 "node": "t1",
                 "changes": [
-                  0
+                  3
+                ]
+              },
+              {
+                "event": "eden:dart_thrown",
+                "node": "t1",
+                "changes": [
+                  4
                 ]
               }
             ],
             "timers": []
-          }
+          },
+          "draw": [
+            0
+          ]
         },
         {
           "act": {
@@ -1506,22 +1559,74 @@
               {
                 "change": "set",
                 "node": "t1",
+                "field": "dart_2",
+                "n": 31,
+                "to": "six"
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "next_2",
+                "n": 34,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "next_3",
+                "n": 35,
+                "to": 1
+              },
+              {
+                "change": "set",
+                "node": "t1",
                 "field": "darts_in",
                 "n": 28,
                 "to": 2
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "since_throw",
+                "n": 29,
+                "to": {
+                  "value": 0,
+                  "per_s": 1000000,
+                  "set_us": 5000000
+                }
               }
             ],
             "events": [
               {
+                "event": "eden:hit_six",
+                "node": "t1",
+                "changes": [
+                  0,
+                  1,
+                  2
+                ],
+                "outcome": "dart_2_six"
+              },
+              {
                 "event": "eden:dart_thrown",
                 "node": "t1",
                 "changes": [
-                  0
+                  3
+                ]
+              },
+              {
+                "event": "eden:dart_thrown",
+                "node": "t1",
+                "changes": [
+                  4
                 ]
               }
             ],
             "timers": []
-          }
+          },
+          "draw": [
+            2
+          ]
         },
         {
           "act": {
@@ -1535,22 +1640,66 @@
               {
                 "change": "set",
                 "node": "t1",
+                "field": "dart_3",
+                "n": 32,
+                "to": "wood"
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "next_3",
+                "n": 35,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
                 "field": "darts_in",
                 "n": 28,
                 "to": 3
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "since_throw",
+                "n": 29,
+                "to": {
+                  "value": 0,
+                  "per_s": 1000000,
+                  "set_us": 5000000
+                }
               }
             ],
             "events": [
               {
+                "event": "eden:hit_the_wood",
+                "node": "t1",
+                "changes": [
+                  0,
+                  1
+                ],
+                "outcome": "dart_3_wood"
+              },
+              {
                 "event": "eden:dart_thrown",
                 "node": "t1",
                 "changes": [
-                  0
+                  2
+                ]
+              },
+              {
+                "event": "eden:dart_thrown",
+                "node": "t1",
+                "changes": [
+                  3
                 ]
               }
             ],
             "timers": []
-          }
+          },
+          "draw": [
+            5
+          ]
         },
         {
           "act": {
@@ -1579,6 +1728,27 @@
                 "field": "darts_in",
                 "n": 28,
                 "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "next_1",
+                "n": 33,
+                "to": 1
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "next_2",
+                "n": 34,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "next_3",
+                "n": 35,
+                "to": 0
               }
             ],
             "events": [
@@ -1587,6 +1757,27 @@
                 "node": "t1",
                 "changes": [
                   0
+                ]
+              },
+              {
+                "event": "eden:darts_collected",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:darts_collected",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:darts_collected",
+                "node": "t1",
+                "changes": [
+                  3
                 ]
               }
             ],
@@ -1598,7 +1789,18 @@
         "t1": {
           "kind": "eden:dartboard",
           "fields": {
-            "darts_in": 0
+            "darts_in": 0,
+            "since_throw": {
+              "value": 0,
+              "per_s": 1000000,
+              "set_us": 5000000
+            },
+            "dart_1": "bull",
+            "dart_2": "six",
+            "dart_3": "wood",
+            "next_1": 1,
+            "next_2": 0,
+            "next_3": 0
           }
         }
       }

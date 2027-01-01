@@ -79,6 +79,10 @@ export type LookRow = {
   held_by?: string;
   lies_mm?: Record<string, [number, number, number]>;
   arc_mm?: number;
+  /** #12300: thrown at a place: from where (mm, the thing's frame), the field that counts those thrown, and the how-manieth this one is. */
+  from_mm?: [number, number, number];
+  counts?: string;
+  nth?: number;
   /** #6484: a tune row's piece is the value of this state field (an enum: a tune's id, or a piece by its place in the list). */
   tune_from?: string;
 };
@@ -125,11 +129,11 @@ export function checkTable(table: unknown, fields?: Record<string, { type?: stri
   table.forEach((r, i) => {
     const p = `looks.table.${i}`;
     if (!isObj(r)) return void errs.push(`${p}: a row is an object`);
-    for (const k of Object.keys(r)) if (!['part', 'field', 'do', 'axis', 'at', 'range', 'to', 'over_us', 'sound', 'mode', 'reach_mm', 'event', 'level', 'tune', 'mood', 'link', 'tune_from', 'thrown_by', 'held_by', 'lies_mm', 'arc_mm'].includes(k)) errs.push(`${p}.${k}: not a looks field`);
+    for (const k of Object.keys(r)) if (!['part', 'field', 'do', 'axis', 'at', 'range', 'to', 'over_us', 'sound', 'mode', 'reach_mm', 'event', 'level', 'tune', 'mood', 'link', 'tune_from', 'thrown_by', 'held_by', 'lies_mm', 'arc_mm', 'from_mm', 'counts', 'nth'].includes(k)) errs.push(`${p}.${k}: not a looks field`);
     if (!DOS.includes(r.do as string)) errs.push(`${p}.do: one of ${DOS.join(', ')}`);
     if (r.do === 'sound') return void checkSound(r, p, fields, errs);
     if (r.do === 'throw') return void checkThrow(r, p, fields, errs);
-    for (const k of ['thrown_by', 'held_by', 'lies_mm', 'arc_mm']) if (r[k] !== undefined) errs.push(`${p}.${k}: only a throw has a ${k}`);
+    for (const k of ['thrown_by', 'held_by', 'lies_mm', 'arc_mm', 'from_mm', 'counts', 'nth']) if (r[k] !== undefined) errs.push(`${p}.${k}: only a throw has a ${k}`);
     if (r.field === TIME_OF_DAY) { if (!byDay(r) || r.range === undefined || r.over_us !== undefined) errs.push(`${p}.field: the time of day turns or slides a part, by range and to, with no over_us`); }
     else if (typeof r.field !== 'string' || (fields && !(r.field in fields))) errs.push(`${p}.field: names a state field of the kind, or ${TIME_OF_DAY}`);
     if (r.do === 'pick') { if (r.part !== undefined) errs.push(`${p}.part: a pick names its parts in at`); }
@@ -167,7 +171,7 @@ export function checkTable(table: unknown, fields?: Record<string, { type?: stri
 
 function checkThrow(r: Record<string, unknown>, p: string, fields: Parameters<typeof checkTable>[1], errs: string[]) {
   if (typeof r.part !== 'string' || !NAME.test(r.part)) errs.push(`${p}.part: a name of letters, digits and _ - . : / @`);
-  for (const k of Object.keys(r)) if (!['part', 'field', 'do', 'range', 'thrown_by', 'held_by', 'lies_mm', 'arc_mm'].includes(k)) errs.push(`${p}.${k}: a throw has no ${k}`);
+  for (const k of Object.keys(r)) if (!['part', 'field', 'do', 'range', 'thrown_by', 'held_by', 'lies_mm', 'arc_mm', 'from_mm', 'counts', 'nth'].includes(k)) errs.push(`${p}.${k}: a throw has no ${k}`);
   const f = typeof r.field === 'string' ? fields?.[r.field] : undefined;
   if (typeof r.field !== 'string' || (fields && f?.type !== 'timed')) errs.push(`${p}.field: names a timed state field of the kind, the time since the throw`);
   const rg = r.range as unknown;
@@ -175,7 +179,15 @@ function checkThrow(r: Record<string, unknown>, p: string, fields: Parameters<ty
   const lies = isObj(r.lies_mm) ? r.lies_mm : null;
   if (!lies || Object.keys(lies).length < 2) errs.push(`${p}.lies_mm: a table of place to where it lies there, [x, y, z], two places or more`);
   else for (const [k, v] of Object.entries(lies)) if (!NAME.test(k) || !Array.isArray(v) || v.length !== 3 || !v.every(isInt)) errs.push(`${p}.lies_mm.${k}: [x, y, z], whole millimetres`);
-  for (const k of ['thrown_by', 'held_by']) {
+  // #12300: thrown at a place, not to somebody: from a point of the thing, and the how-manieth of those a count tells
+  const at = r.from_mm !== undefined, count = typeof r.counts === 'string' ? fields?.[r.counts] : undefined;
+  if (at) {
+    if (r.thrown_by !== undefined) errs.push(`${p}: thrown_by, or from_mm, not both`);
+    if (!Array.isArray(r.from_mm) || r.from_mm.length !== 3 || !r.from_mm.every(isInt)) errs.push(`${p}.from_mm: [x, y, z], whole millimetres`);
+    if (typeof r.counts !== 'string' || (fields && count?.type !== 'int')) errs.push(`${p}.counts: names an int state field of the kind, how many are thrown`);
+    if (!isInt(r.nth) || r.nth < 1) errs.push(`${p}.nth: the how-manieth this one is, a whole number from 1`);
+  } else for (const k of ['counts', 'nth']) if (r[k] !== undefined) errs.push(`${p}.${k}: only a throw with a from_mm has a ${k}`);
+  for (const k of at ? ['held_by'] : ['thrown_by', 'held_by']) {
     const e = typeof r[k] === 'string' ? fields?.[r[k] as string] : undefined;
     if (typeof r[k] !== 'string' || (fields && e?.type !== 'enum')) errs.push(`${p}.${k}: names an enum state field of the kind, its values places`);
     else if (e && lies) for (const v of e.values ?? []) if (!(v in lies)) errs.push(`${p}.lies_mm: ${v}, a value of ${r[k] as string}, has a place too`);

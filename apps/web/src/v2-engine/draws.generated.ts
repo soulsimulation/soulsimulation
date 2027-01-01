@@ -50,6 +50,7 @@ export const DRAWS: Readonly<Record<string, Drawing>> = {
   "swing": {"activity":"operate","pose":"operate","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "swing_round": {"activity":"point","pose":"point","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "tell_story": {"activity":"tell-story","pose":"tell-story","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
+  "throw_overarm": {"activity":"keys:throw_overarm","keys":[{"at_permille":0,"hands":[null,[60,20,-600]]},{"at_permille":230,"hands":[null,[300,-40,200]]},{"at_permille":420,"hands":[null,[130,0,190]],"lean_mrad":-20},{"at_permille":538,"hands":[null,[470,-20,250]],"lean_mrad":60},{"at_permille":690,"hands":[null,[570,-40,20]],"lean_mrad":80},{"at_permille":1000,"hands":[null,[60,20,-600]]}],"us":1300000,"whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "touch": {"activity":"touch","pose":"touch","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "tug": {"activity":"operate","pose":"operate","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "turn": {"activity":"operate","pose":"operate","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},

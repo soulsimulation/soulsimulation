@@ -1,0 +1,10 @@
+{
+  "format": "souls-move/1",
+  "move": "throw_overarm",
+  "claims": ["manipulator"],
+  "blocks": ["manipulator"],
+  "cancels_on": ["claim_taken"],
+  "effector": "hand",
+  "reach_mm": 700,
+  "phases": { "start_up_us": 700000, "recovery_us": 600000 }
+}
