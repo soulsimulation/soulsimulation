@@ -78,6 +78,7 @@ import { waitingThings } from '../rendering/look/first-names.ts';
 import { browserNearBuild, progressiveNearM, type NearBuild } from '../drawing/quality-tier.ts';
 import type { HeldBudget } from '../drawing/held-budget.ts';
 import type { AheadLayer } from '../drawing/near-part.ts';
+import { fills, hangs, HANGS, type RoomHere } from './hangs-near.ts';
 import { contextStamp } from '../places/context-stamp.ts';
 import { arrivalMark, arrivalOver, liveOver } from '../start/arrival-marks.ts';
 import { computeVertexNormals } from '../gen-mesh/fast-geometry.ts';
@@ -2008,7 +2009,34 @@ export class WorldEntityLayer {
     const past = this.past.get(id); if (past?.pose === null) return false;   // #9849: looking back, in a hand then
     // entry 42: a thing kept in a shut drawer or locker is not seen, unless a hand is opening or closing it right now
     const box = this.keptIn.get(id); if (box && !past && !(this.movingBoxes.has(box) && this.now - this.movingAt < 200) && this.model.entities.get(box)?.state?.open !== true) return false;
-    return this.storeySeen(id, d);
+    return !this.gaveWay.has(id) && this.storeySeen(id, d);
+  }
+  /** What hangs from a ceiling right beside the page's own camera at `eye` gives way, as the roof over it does (hangs-near.ts); null: the viewer's camera, for which
+   *  all of it is there. Before each draw: what a cut brings near is not in the cut's first picture. */
+  giveWay(eye: THREE.Vector3 | null, nowMs: number) {
+    if (eye && this.hungFrom && --this.hungFor > 0 && this.hungFrom.distanceToSquared(eye) < 1e-4) return;
+    if (!eye && !this.hungFrom) return;
+    this.hungFrom = eye && (this.hungFrom ?? new THREE.Vector3()).copy(eye); this.hungFor = 30;
+    const near = new Map<string, THREE.Box3>();
+    if (eye) for (const host of this.interiors) {
+      const room = (host.obj.userData.interior as { roomAt?(p: THREE.Vector3): RoomHere | null }).roomAt?.(eye); if (!room) continue;
+      // (by where a thing is, not by what holds it: on a world of the new engine everything stands in the world itself)
+      for (const [id, d] of this.drawn) {
+        const was = this.gaveWay.get(id), p = d.obj.position; if (d === host || d.removing || Math.abs(p.x - eye.x) > HANGS.reach || Math.abs(p.z - eye.z) > HANGS.reach) continue;
+        const box = was ?? this.boxOfThing(id, d); if (box && hangs(box, room, this.hungAt) && fills(box, eye, !!was)) near.set(id, box);
+      }
+      break;
+    }
+    const was = this.gaveWay; this.gaveWay = near;
+    for (const id of new Set([...was.keys(), ...near.keys()])) { const d = this.drawn.get(id); if (d && was.has(id) !== near.has(id)) this.refreshVisibility(id, d, nowMs); }
+  }
+  private gaveWay: ReadonlyMap<string, THREE.Box3> = new Map(); private hungFrom: THREE.Vector3 | null = null; private hungFor = 0; private readonly hungAt = new THREE.Vector3();
+  /** The box round what is drawn solid of a thing (no glow round a lamp), or null. */
+  private boxOfThing(id: string, d: Drawn): THREE.Box3 | null {
+    if (d.inst) return d.shown === false ? null : this.instancer.boxOf(id);
+    const box = new THREE.Box3(), part = new THREE.Box3(); if (!d.obj.visible) return null;
+    d.obj.traverseVisible((o) => { const m = o as THREE.Mesh; if (!m.isMesh || m.userData.cameraTransparent) return; if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); box.union(part.copy(m.geometry.boundingBox!).applyMatrix4(m.matrixWorld)); });
+    return box.isEmpty() ? null : box;
   }
   /** Whether the storey a thing is on is drawn now. */
   private storeySeen(id: string, d: Drawn): boolean {

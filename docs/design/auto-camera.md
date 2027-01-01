@@ -153,6 +153,8 @@ Broadcast is on and somebody first has a floor; until it is there the table film
 | That look costs rays, so it runs only while the page keeps time (95 % of its pictures within 33 ms) | `PACE` in `broadcast-empty.ts` |
 | A view's next move glides only where it begins under 40 m away and under 65 % of the way to its target; else a cut | `NEAR`, `NEAR_SHARE` in `WorldTour.ts` |
 | Nobody on screen is cut away from in the middle of a spoken line, but for something worth twice as much; a line begun after the cut was first wanted does not hold it | `camera/whole-line.ts` |
+| Nor in the 1.2 s after somebody on screen has left off what they did (they let go, come down, get up); a cut waits 1.5 s at most, and a picture with nobody to be seen does not wait | `camera/just-ended.ts` |
+| What hangs from a ceiling right beside the camera gives way, as the roof does; also in Follow, never to the viewer's own camera | `world/hangs-near.ts` |
 | One cut clock for every path | `cutClock` in `WorldBroadcast.ts` |
 
 ## Channels, subtitles and the viewer's own camera

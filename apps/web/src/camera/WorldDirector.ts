@@ -31,6 +31,7 @@ import { rng } from './WorldTour.ts';
 import { freshness, live, FRESH_DEVELOP, type Story } from './broadcast-interest.ts';
 import { overWide } from './broadcast-wides.ts';
 import { WholeLine } from './whole-line.ts';
+import { JustEnded } from './just-ended.ts';
 
 /** `riding`: standing in a ride carrier's basket this frame (WorldBroadcast knows the carriers), or sitting in one, from boarding on; `ride` (#12194): which one; `basket`: near its middle.
  *  `inWater`: in water too deep to wade (WorldBroadcast asks the world's ground and waters); absent where that is not known.
@@ -605,8 +606,9 @@ export class WorldDirector {
     return out;
   }
 
-  private readonly line = new WholeLine();
+  private readonly line = new WholeLine(); private readonly ending = new JustEnded();
   choose(input: DirectorInput): DirectorChoice | null {
+    for (const b of input.bodies) this.ending.see(b.id, b.activity, input.now);
     if (!this.stories && input.stories) input = { ...input, stories: undefined };
     input = { ...input, bodies: this.stillAt(input) };
     const now = input.now;
@@ -680,6 +682,8 @@ export class WorldDirector {
     this.letGo(input, all);
     const floor = this.floor(input, all);
     this.act(input, all);
+    // While somebody on screen has just left off what they did (they let go, come down, get up) nothing else is looked for: no rule below begins a change that would have to wait.
+    { const on = this.current; if (on?.kind === 'subjects' && ids.has(on.focus) && this.refusedUntil(on) <= now && this.ending.waits(on.members, now)) { this.mark(on, input); this.rememberTalk(); return on; } }
     // (#11098: several of the rules keep the choice on screen; a Soul or scene the page has refused is none. A view's refusal only means: leave it now)
     const found = this.carrying(input, all) ?? this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), settled = found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always({ ...input, landmarks: views }, raw);
     this.otherSide = false; if (this.cast) this.sceneNow(input);
