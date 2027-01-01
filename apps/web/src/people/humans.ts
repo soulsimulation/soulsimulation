@@ -327,7 +327,8 @@ const FAR_OUT_EVERY = 64;
  *  much further its shadow may fall on falling ground than on flat. */
 const SHADE_H = 2.4, SHADE_SLOPE = 2;
 type Out = { out: number; shade: number };
-const contacts = (v: View) => !!(v.cur.hands.left || v.cur.hands.right);
+/** (#12300: a rider's hold goes with the body, whatever draws that is posed on: like anybody seated, seldom when far or unseen) */
+const contacts = (v: View) => !v.rider && !!(v.cur.hands.left || v.cur.hands.right);
 const _bodyAt = new THREE.Vector3(), _shadeAt = new THREE.Vector3(), _from = new THREE.Vector3(), _along = new THREE.Matrix4();
 /** Where the world has this body, and its heading, `alpha` of the way between its two samples. */
 const placeOf = ({ prev: a, cur: b }: View, alpha: number): [number, number, number, number] => [lerp(a.p[0], b.p[0], alpha), lerp(a.p[1], b.p[1], alpha), lerp(a.p[2], b.p[2], alpha), lerpAngle(a.yaw, b.yaw, alpha)];
@@ -629,7 +630,7 @@ export class HumanViews {
       v.shoreTime = f.shoreTime;
       v.waterTransition = f.waterTransition;
       v.base = base;
-      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals; v.rounds = f.rounds; v.under = f.under; if (v.stroke = f.stroke) void strokeReady();
+      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals; v.rounds = f.rounds; v.rider = f.rider; v.under = f.under; if (v.stroke = f.stroke) void strokeReady();
       v.on = f.on;
       v.frame = frameCtx(f.on, act, (id) => parts[id], this.climbs);
       v.holdLine = f.holdLine; v.holdTime = f.holdTime;

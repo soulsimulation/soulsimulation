@@ -133,3 +133,16 @@ for (const [what, e, goes, slots] of [['a merry-go-round over a whole turn', car
       assert.ok(Math.max(...far.now) < .075, `${name}, ${height}: ${cm(far.now)}`);
     } } finally { setHumanGround(null); }
   });
+
+test('a rider far off or out of the view is posed as seldom as anybody seated there, near as often as the page draws', async () => {
+  setHumanGround(() => 0); try {
+    const T = await template('casual', 1.75), at = (x: number, left: number): P3 => [x + .3, 1, left], view = new THREE.PerspectiveCamera(50, 1, .1, 500); view.position.set(0, 1.5, 0); view.lookAt(1, 1.5, 0); view.updateMatrixWorld(true);
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse));
+    const posed = (x: number, rider?: true) => { const views = new HumanViews(); views.setTemplates([T]); views.viewer = { eye: view.position, frustum, nearM: 40, farM: 90 }; let n = 0;
+      for (let f = 0; f < 72; f++) { views.setFrame([{ id: 'a', p: [x, 0, 0], yaw: 0, walk: 0, walkDist: 0, activity: 'sit', baseActivity: 'sit', seatHeight: .5, activityAge: 9 + f / 60, ...(rider === undefined ? {} : { hands: { left: at(x, -.02), right: at(x, .02) }, rounds: { left: { at: at(x, 0), along: [0, 1, 0], r: .02 }, right: { at: at(x, 0), along: [0, 1, 0], r: .02 } }, carryWeight: 1, rider }) } as unknown as SampledHuman], 9 + f / 60); views.render(1); if (f >= 8 && views.posedOnLastDraw('a')) n++; }
+      views.clear(); return n; };
+    assert.equal(posed(20, true), 64, 'near: in every picture');
+    for (const x of [60, 150, -8, -60]) assert.equal(posed(x, true), posed(x), `${x} m: as without a hold`);
+    assert.ok(posed(150, true) <= 16 && posed(-60, true) <= 1);
+  } finally { setHumanGround(null); }
+});

@@ -11,7 +11,7 @@ type Shape = { kind?: unknown; role?: unknown; at?: unknown; r?: unknown; r2?: u
 export const STEERING_HANDS = 0.4;
 /** The thickest thing a hand closes round, and how far from the hand's point it may be, both mm (radius; to the middle line). */
 const THICKEST = 40, NEAR = 80;
-const three = (v: unknown): v is P3 => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+export const three = (v: unknown): v is P3 => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 /** The round piece of an entry's shape at `at` (mm, the thing's frame): the nearest bar (`cyl`) or rim (`torus`, `ring`) that a
@@ -49,7 +49,7 @@ export function roundAt(shapes: unknown, at: readonly number[]): Round | null {
 // an arm of it, each on something round that its shape draws and a hand closes round. No kind is named. What is rowed has its
 // hands' points on its levers (people/levers.ts) and is left to them.
 type Hold = { role?: unknown; at_mm?: unknown; plays?: unknown };
-type Holds = { /** the middle between the two, mm in the thing's own frame */ holds: number[]; /** the left hand's and the right's */ rounds: [Round, Round] };
+type Holds = { /** the middle between the two, mm in the thing's own frame */ holds: number[]; /** the left hand's and the right's */ rounds: [Round, Round]; rider: true };
 /** How far before the seat's middle and to its side a hold may be, mm; and how near a lever's middle a point is that lever's. */
 const AHEAD = 750, ASIDE = 500, HIGH = 1000, ON_LEVER = 60;
 
@@ -68,5 +68,5 @@ export function seatHolds(entry: unknown, slot: { posture?: unknown; most?: unkn
   }
   if (left.length !== 1 || right.length !== 1) return null;
   const on = [roundAt(shapes, left[0]), roundAt(shapes, right[0])];
-  return on[0] && on[1] ? { holds: left[0].map((v, i) => (v + right[0][i]) / 2), rounds: [on[0], on[1]] } : null;
+  return on[0] && on[1] ? { holds: left[0].map((v, i) => (v + right[0][i]) / 2), rounds: [on[0], on[1]], rider: true } : null;
 }

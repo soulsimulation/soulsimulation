@@ -1193,7 +1193,7 @@ export class V2Bridge {
         const along = (x: number, z: number): [number, number] => [x * ts + z * tc, z * ts - x * tc], ts = Math.sin(half * 2), tc = Math.cos(half * 2);
         const from = (at: readonly number[]): [number, number, number] => { const [f, r] = along(at[0] - row![1], at[2] - row![3]); return [f / 1000, (at[1] - row![2] + high) / 1000, r / 1000]; };
         if (declared?.holds && row) {
-          seat.holds = from(declared.holds);
+          seat.holds = from(declared.holds); if (declared.rider) seat.rider = true;
           // #11076: and what is round there: its hands lie across it (hand-round.ts)
           if (declared.rounds) { const round = (x: Round | null): Round | null => x && { at: from(x.at), along: [along(x.along[0], x.along[2])[0], x.along[1], along(x.along[0], x.along[2])[1]], r: x.r / 1000 }; seat.rounds = [round(declared.rounds[0]), round(declared.rounds[1])]; }
         }
