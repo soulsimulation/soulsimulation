@@ -16,7 +16,8 @@ import { popupMs, speakingNow, speaksNow } from '../speech/dialogue-speaking.ts'
 import { BALLOON } from '../things/WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { sequencesOn, storiesFirst } from './stream-tap.ts';
-import type { BroadcastStage, StageRound } from './broadcast-page.ts';
+import type { BroadcastStage, StageRound, StageShot } from './broadcast-page.ts';
+import { bodiesBefore, signPlaces, signPoints, type SignPose } from './floor-sign.ts';
 import { Tracker } from './broadcast-tracking.ts';
 import type { Sequences } from './broadcast-sequences.ts';
 import { FIGURE_WAIT, FIRST, firstPose, OVERVIEW_LATE, OVERVIEW_STANDS, Waiting, wantedOf, type FirstPicture, type FirstTour, type Overview } from './broadcast-opening.ts';
@@ -781,9 +782,11 @@ export class WorldBroadcast {
       // (#10946: the channels too are of those who can be filmed; of all of them, whomever the first move can go to)
       const film = wait.size ? bodies.filter(b => !wait.has(b.id)) : bodies;
       const stay = scenes?.wanted ? scenes.scenes({ bodies: film, speaking, now: wallSeconds, landmarks: [], stories: told }, frame, records, tick, dt, !!hints?.past) : null;
+      // #10938: what has a floor, by the world's facts (not behind an overview, nor with a viewer's own channel)
+      const floors = to || stay ? null : this.stage?.floors?.(withSouls(frame, records, this.souls), speaking, wallSeconds, !!hints?.past).filter(x => !x.members.some(id => wait.has(id)));
       const go = wallSeconds < this.owed && here.some(id => awake(frame[id]));
       for (const [id, until] of this.shut) if (until <= wallSeconds) this.shut.delete(id);
-      const pick = (landmarks: readonly TourView[]) => this.picker.choose({ mine: this.mine, shut: new Set(this.shut.keys()), waited: this.waiting.waited, asleep, awakeUnseen: [...wait].some(id => !asleep?.has(id)), bodies: to ? film.filter(b => to.has(b.id)) : film, speaking, saying: this.speaking, now: wallSeconds, landmarks, ...(to ? { behind: true } : {}), daylight: hints?.daylight ?? null, stories, ...(stay ? { stay } : {}),
+      const pick = (landmarks: readonly TourView[]) => this.picker.choose({ ...(floors?.length ? { floors } : {}), mine: this.mine, shut: new Set(this.shut.keys()), waited: this.waiting.waited, asleep, awakeUnseen: [...wait].some(id => !asleep?.has(id)), bodies: to ? film.filter(b => to.has(b.id)) : film, speaking, saying: this.speaking, now: wallSeconds, landmarks, ...(to ? { behind: true } : {}), daylight: hints?.daylight ?? null, stories, ...(stay ? { stay } : {}),
         ...(this.stage && this.choice?.kind === 'subjects' && this.stage.closedOn?.(this.choice.key) ? { closed: true } : {}) });
       if (to) for (const id of speaking.keys()) if (!to.has(id)) speaking.delete(id);
       // (it is chosen once more when the overview has stood a second and the world is known better, and then kept)
@@ -878,6 +881,11 @@ export class WorldBroadcast {
         this.stage.refuse(); this.round = null; this.tracker.reset();
         out = film();
       }
+      if (out && out !== 'reject' && 'sign' in out && out.sign) {
+        const read = this.signShot(choice, { ...out, sign: out.sign }, frame, tick, wallSeconds, aspect, renderRoots);
+        if (read) return read;
+        this.stage.unread(); out = film();
+      }
       // (#10945: a cut to a picture with something right before the lens isn't shown: from another place at once, twice at most)
       const rides = choice.key.startsWith('ride:');
       for (let n = 0, was: Vec3 | null = null; n < 2 && out && out !== 'reject' && 'pose' in out && out.pose.cut; n++) {
@@ -958,6 +966,23 @@ export class WorldBroadcast {
     this.framing = { path: 'track', id: `${choice.key}|round`, cut: moving.cut, key: choice.key, why: choice.why ?? r.round.why, tier: choice.tier ?? null, souls: r.souls, move: moving.type, ask: 'W', beat: r.round.why,
       scale: first && moving.pose.position[1] - first[1] >= AERIAL_ABOVE ? 'A' : 'W' };
     return { pose: moving.pose, shot: `${choice.label}:round-${moving.type}`, round: true as const };
+  }
+  /** #10938: a face that shows something new, from the first place it can be read from: nothing of the drawn scene and no body before it. One place for the whole shot. */
+  private signOn: { beat: unknown; pose: SignPose } | null = null;
+  private signShot(choice: DirectorChoice & { kind: 'subjects' }, s: StageShot & { sign: NonNullable<StageShot['sign']> }, frame: Record<string, SampledEntity>, tick: number, now: number, aspect: number, roots: readonly THREE.Object3D[]) {
+    const cut = this.signOn?.beat !== s.beat;
+    if (cut) {
+      const points = signPoints(s.sign), feet = Object.values(frame).map(e => e.p); this.rendered.prepare(roots);
+      const pose = this.rendered.evaluate(() => signPlaces(s.sign, aspect).find(q => !bodiesBefore(q.eye, points, feet) && this.rendered.clear(q.eye, .4)
+        && points.every(p => this.rendered.reach(q.eye, p) >= Math.hypot(p[0] - q.eye[0], p[1] - q.eye[1], p[2] - q.eye[2]) - .05)));
+      broadcastLog(pose ? 'sign' : 'sign-unread', choice.key);
+      if (!pose) return null;
+      this.signOn = { beat: s.beat, pose };
+    }
+    const { eye, look, fov } = this.signOn!.pose;
+    this.round = null; this.lastTick = tick; this.opening = null; this.blank = null; this.staged = s.lead; this.lastBeat = null;
+    this.framing = { path: 'planner', id: `${choice.key}|sign|${s.beat.why}`, cut, key: choice.key, why: choice.why ?? s.beat.why, tier: choice.tier ?? null, ask: 'M', beat: s.beat.why, souls: [], move: 'still' };
+    return { pose: { position: [...eye], target: [...look], fov } as CameraPose, shot: `${choice.label}:sign`, planned: { shot: 'sign', reason: 'sign', high: false, cut } };
   }
   /** #6505: a held view is the framing already open (no record of its own). */
   rundownHeld(): Framing | null { return this.rundown.current; }

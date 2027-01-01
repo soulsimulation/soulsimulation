@@ -125,7 +125,7 @@ function inCar(entities: Record<string, Entity | undefined>, me: Entity): boolea
  *  a default look (take-bodies.ts entityWithLook). */
 export const nodeFor = (w: Shared, entity: string) => w.nodeOf.get(entity) ?? w.nodeOf.get(entity.replace(/_[abc]$/, '')) ?? null;
 /** The entity the page draws for a body's node, among those drawn this frame. */
-function entityFor(entities: Record<string, Entity | undefined>, node: string): string | null {
+export function entityFor(entities: Record<string, Entity | undefined>, node: string): string | null {
   const base = entityOf(node);
   for (const id of [base, `${base}_a`, `${base}_b`, `${base}_c`]) if (entities[id]) return id;
   return null;

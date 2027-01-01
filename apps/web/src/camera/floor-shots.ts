@@ -14,8 +14,8 @@ export const FLOOR = {
   cut: 6, open: 7, close: 8,
   /** Somebody has it for so long before the camera goes to them (s): a word thrown in moves nothing. */
   settled: .5,
-  /** A new page is looked at from so long after it came, for so long, and is no longer news after `stale` (s). */
-  sign: { after: .8, lasts: 7, stale: 15, patience: 3 },
+  /** A new page is looked at from so long after it came (the page hears of it up to 1.1 s before it is drawn), for so long, and is no longer news after `stale` (s). */
+  sign: { after: 1.6, lasts: 7, stale: 15, patience: 3 },
   /** A gesture counts as a reaction while it is so fresh (s); one is shown for `lasts`, and the next no sooner than `every`. */
   react: { fresh: 3, lasts: 6, every: 25 },
   /** One face stands so long (s), then the whole for `whole` where it was not seen for `due`, else the same one from another side. */
@@ -51,6 +51,9 @@ export class FloorShots {
   private readonly performed = new Map<string, number>(); private run = 0;
 
   get shot(): FloorShot | null { return this.cur; }
+
+  /** The picture just taken cannot be filmed: the one who speaks, or the whole, is chosen again. */
+  back(): void { if (this.cur) this.cur = { ...this.cur, why: 'whole', on: 'group', lead: null, sign: -1, scale: 'W', at: -Infinity }; }
 
   /** The picture for now; null once it is over and its last whole has been seen. `lastCutAt`: the last cut on screen, whatever made it. */
   next(t: number, f: FloorFacts, talk: FloorTalk, lastCutAt = -Infinity): FloorShot | null {

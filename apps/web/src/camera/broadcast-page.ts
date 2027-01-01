@@ -9,8 +9,10 @@
 // It is in the lazy camera chunk: nothing of it loads without the flag.
 import type { Pose } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
+import { FloorPage, gestures, type FloorActivity, type FloorOn } from './floor-page.ts';
+import type { ActivityFloor } from './world-facts.ts';
 import { GroupFinder, type Group } from './planner/subject-group.ts';
-import { NewFollow, groupsIn, nodeFor, type Entity, type PlanFrame } from './follow-page.ts';
+import { NewFollow, entityFor, groupsIn, nodeFor, type Entity, type PlanFrame } from './follow-page.ts';
 import { freshOpening, inView, Programme, Trajectories, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
 import type { Beat as Step, Lens, Scale, Sequences } from './broadcast-sequences.ts';
 import { bustInView, Moves, onScreen, want, type MoveIn, type MoveKind, SHARES } from './broadcast-moves.ts';
@@ -23,12 +25,15 @@ import { errorText } from '../start/retry-import.ts';
 /** `souls` (#6883): the Souls the shot films. `scale` (#6509, the sequences only): the scale its beat asked. `move`:
  *  the stage's own move on the planner's pose, else (#6512) the planner's arc or push round a still subject, asked by the
  *  stage and taken this beat. */
-export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: MoveKind | 'arc' | 'push' | null; souls: string[]; scale?: Scale; /** a wide whose people fill more than a wide's share: it still counts as one */ wide?: true };
+export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: MoveKind | 'arc' | 'push' | null; souls: string[]; scale?: Scale; /** a wide whose people fill more than a wide's share: it still counts as one */ wide?: true;
+  /** #10938: a face that shows something new (a hall's screen): the caller finds the place it is read from in the drawn scene (`pose` is none), or refuses it (`unread`). */ sign?: ActivityFloor['signs'][number] };
 /** #6577: a beat that is a move round the story (`move: 'round'`): reported, not planned; the caller films it with the
  *  group tracker (broadcast-tracking.ts), or refuses it (`refuse`). `souls`: the scene's Souls drawn, its focus first. */
 export type StageRound = { round: Step; lead: string; souls: string[] };
 /** What a body is drawn doing that is no beat (follow-page.ts `PLAIN`): a change to anything else is a Soul acting. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
+/** #10938: the planner finds no place for a floor's picture for so long (s): the choice is given up. */
+const STUCK = 4;
 /** The activity of one asleep on the ground (people/asleep-pose.ts), and how much lower than one who stands it is measured (m). */
 const ASLEEP = 'sleep', HUDDLED = .6;
 /** #11216: acts of the whole body: a picture wider than a close shows the feet too. */
@@ -105,10 +110,28 @@ export class BroadcastStage {
   /** Every story of the last call, of each tier. */
   private tellAll: Story[] | null = null;
 
+  /** #10938: the activities somebody has the floor of, for the director (none in the past: the world's facts are the present's). */
+  floors(entities: Record<string, Entity | undefined>, speaking: ReadonlyMap<string, { at: number }>, now: number, past = false): FloorOn[] {
+    if (past) return [];
+    const w = this.follow.world, acts = new Map<string, FloorActivity>(), drawn = (node: string) => entityFor(entities, node) ?? [];
+    for (const id in entities) {
+      const node = entities[id] ? nodeFor(w, id) : null;
+      for (const a of (node && w.facts.of(node)?.activities) || []) if (!acts.has(a.id)) {
+        const f = w.facts.floor(a.id);
+        acts.set(a.id, { id: a.id, started: !!a.started, members: a.members.flatMap((m) => drawn(m.body)), floor: f && { ...f, holders: f.holders.flatMap(drawn), all: f.all.flatMap(drawn) } });
+      }
+    }
+    return this.floor.on([...acts.values()], (id) => !!entities[id], speaking, now);
+  }
+  private readonly floor = new FloorPage();
+  /** The last picture was a sign's: the next one of the planner is a cut. */
+  private signed = false;
+  unread(): void { this.floor.unread(); }
+
   /** Broadcast shows something else: the planner lets go, and the next choice starts with no beat to finish. */
   leave(): void {
     if (this.away) return;
-    this.away = true; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
+    this.away = true; this.floor.leave(); this.signed = false; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
     this.moves.reset(); this.planned = this.moved = this.near = this.nearBy = this.nearOff = null; this.cueLead = null; this.shownKey = null; this.with = null; this.rounded = false; this.stays = -Infinity; this.traj.reset();
   }
 
@@ -186,7 +209,15 @@ export class BroadcastStage {
     const talk = seq?.facts(f.entities, group, group ? this.groups.find((x) => x.id === group.id)?.scene.at ?? null : null, choice.focus, now, speaking, prior, mine,
       !!story && this.tellAll !== null && !this.tellAll.some((s) => s.key === story));
     if (seq) { seq.hold = this.arriving; seq.stays = this.stays; }
-    const b = this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn, big, talk);
+    // #10938: an activity whose facts say who has the floor is covered by them (floor-shots.ts), not by the timetable
+    const held = choice.key.startsWith('floor:') ? this.floor.beat(choice, group, { speaking, acting: talk?.acting ?? new Map(), gesture: (id) => gestures(f.entities[id]?.activity) }, now, lastCutAt) : undefined;
+    if (held?.sign) {
+      if (this.beat !== held.beat) { this.follow.release(); this.moves.reset(); this.planned = this.moved = this.near = this.nearBy = this.nearOff = null; this.rounded = false; }
+      this.signed = true; this.beat = held.beat; this.shownKey = choice.key;
+      return { sign: held.sign, pose: { eye, look, fov: f.fov, cut: false, shot: 'sign', reason: 'wait', high: false }, beat: held.beat, lead: held.beat.lead, move: null, souls: [held.beat.lead] };
+    }
+    const stuck = this.stuckSince !== null && now - this.stuckSince >= STUCK;
+    const b = held !== undefined ? held === null || stuck ? { why: 'stuck' as const } : held.beat : this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn, big, talk);
     if (!('kind' in b)) { this.leave(); return 'reject'; }
     if (!route(b.kind === 'soul' ? 'soul' : 'scene')) { this.leave(); return null; }
     const scene = b.scene ? this.groups.find((x) => x.id === b.scene) ?? null : null;
@@ -232,7 +263,7 @@ export class BroadcastStage {
     // its beat runs, and chosen afresh on its first frame
     const close = asked?.scale === 'C' && b.kind !== 'scene';
     if (close) input.close = true;
-    if ((b.fresh || opens || close) && b !== this.beat) input.fresh = true;
+    if ((b.fresh || opens || close || this.signed) && b !== this.beat) input.fresh = true;
     else if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p))) input.same = true;
     // #6512: the trajectory asked of the planner (a walker's travelling shot, an arc round a still subject), and its answer
     const lead = input.members[0], doing = lead ? f.entities[lead.id]?.activity : null;
@@ -240,6 +271,7 @@ export class BroadcastStage {
     if (ask) input.prefer = ask;
     let out = this.follow.plan({ ...f, id: b.lead }, input, eye, look);
     if (this.arriving && out.cut) out = { ...out, cut: false };
+    if (this.signed) { this.signed = false; out = { ...out, cut: true }; }
     this.traj.answer(this.follow.planner.preferred);
     this.beat = b; this.shownKey = choice.key;
     // (#6510: a close of the sequences, or their closing wide; on the programme, a member filmed closer)
