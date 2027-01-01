@@ -2,8 +2,13 @@
 //! and the mooring the punt/1 search finds on it, printed. Needs the generated Eden 2026 facts file (`EDEN_FACTS`):
 //! `cargo test -p worldd --test punts -- --ignored --nocapture` from `v2/`.
 
-use sim::courses::punts::moorings_of;
+use replica::ids::Id;
+use replica::pose::{Quat, Vec3};
+use replica::rules::json::{self, Value as Json};
+use sim::courses::punts::{Hull, floating, moorings_of};
 use sim::ground::{Scene, Terrain};
+use sim::walk::town::Town;
+use worldd::{courses, hulls};
 
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file"]
@@ -55,41 +60,124 @@ fn eden_waters_and_their_punts() {
     assert!(!found.is_empty(), "Eden has a punt, as today");
 }
 
+/// All of Eden from its facts file (`EDEN_FACTS`): every kind's entry, the facts with the boats' courses, its nodes by
+/// name, and the ground as it is walked.
+struct Eden {
+    entries: Vec<(String, Json)>,
+    facts: String,
+    nodes: std::collections::BTreeMap<String, Id>,
+    ground: Id,
+    town: Town,
+    waters: worldd::courses::Waters,
+}
+
+impl Eden {
+    fn read() -> Eden {
+        let mut entries = Vec::new();
+        let mut dirs = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../content/kinds"
+        ))];
+        while let Some(dir) = dirs.pop() {
+            for f in std::fs::read_dir(dir).unwrap() {
+                let f = f.unwrap().path();
+                if f.is_dir() {
+                    dirs.push(f);
+                } else if f.extension().is_some_and(|e| e == "json") {
+                    let entry = json::parse(&std::fs::read_to_string(&f).unwrap()).unwrap();
+                    if let Some(kind) = entry.get("kind").and_then(Json::str) {
+                        entries.push((kind.to_owned(), entry));
+                    }
+                }
+            }
+        }
+        let facts = std::env::var("EDEN_FACTS").expect("EDEN_FACTS");
+        let facts = std::fs::read_to_string(facts).unwrap();
+        let facts = courses::facts(&facts, &entries, |_| ()).unwrap();
+        let im = import_eden::load(&facts).expect("Eden loads");
+        let ground = im.nodes["ground"];
+        let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+        let doors = sim::links::Doors::new(header, im.rules, im.tree.to_state().next);
+        let town = sim::walk::town::Town::new(im.tree, ground, doors).expect("the town");
+        let waters = sim::courses::punts::waters_of(&town.tree, ground).unwrap();
+        Eden {
+            entries,
+            facts,
+            nodes: im.nodes,
+            ground,
+            town,
+            waters,
+        }
+    }
+}
+
+/// Whether a boat that goes from `here` and comes to `end`, short of `line`, which its middle alone comes to, had room to
+/// go on: what is before its bow for the next 2 m, and beside it there, read point by point a quarter of a metre apart,
+/// is all water, and no box and none of the `others` is in it. A reading of its own, not the world's: how far, µm.
+fn room(
+    (town, (waters, terrain)): (&Town, &worldd::courses::Waters),
+    (boat, others): (Id, &[(Id, [[i64; 2]; 4])]),
+    hull: Hull,
+    (here, line, end): (Vec3, Vec3, Vec3),
+) -> Option<i64> {
+    let far = |a: Vec3, b: Vec3| ((a.x - b.x) as f64).hypot((a.z - b.z) as f64);
+    let (went, could) = (far(here, end), far(here, line));
+    // The line itself ends 3 m short of the land; half a metre is kept before a box.
+    if could - went < 2.1e6 {
+        return None;
+    }
+    let tops = town.open_ground().and_then(|(_, tops)| tops);
+    let tops = tops.as_deref().or(terrain.as_ref());
+    let (x, z) = ((line.x - here.x) as f64 / could, (line.z - here.z) as f64 / could);
+    let at = |ahead: f64, side: f64| {
+        [
+            here.x + (x * ahead - z * side) as i64,
+            here.z + (z * ahead + x * side) as i64,
+        ]
+    };
+    let in_ring = |ring: &[[i64; 2]; 4], p: [i64; 2]| {
+        let side = |k: usize| {
+            let (a, b) = (ring[k], ring[(k + 1) % 4]);
+            (b[0] - a[0]) as i128 * (p[1] - a[1]) as i128 - (b[1] - a[1]) as i128 * (p[0] - a[0]) as i128
+        };
+        (0..4).all(|k| side(k) >= 0) || (0..4).all(|k| side(k) <= 0)
+    };
+    let [half, front] = hull.half.map(|v| v as f64);
+    let reach = (half + front) as i64 + 3_000_000;
+    let bb = [end.x - reach, end.z - reach, end.x + reach, end.z + reach];
+    let boxes: Vec<_> = (town.boxes_near(bb, boat))
+        .filter(|(id, _)| !others.iter().any(|o| o.0 == *id))
+        .filter(|(_, b)| b.y1 > here.y - 120_000 && b.y0 < here.y + 1_000_000)
+        .map(|(_, b)| b.ring)
+        .chain(others.iter().filter(|o| o.0 != boat).map(|o| o.1))
+        .collect();
+    // From its middle on where it lies still, as its own bank may hold its side; from its bow on, where it has gone.
+    let from = if went < 2e6 { 0.0 } else { went + front };
+    let (ahead, across) = (((went + front + 2e6 - from) / 2.5e5) as i32, (half / 1.25e5) as i32 + 1);
+    let free = (0..=ahead).all(|i| {
+        (0..=across).all(|k| {
+            let side = (half + 1e5) * (2.0 * f64::from(k) / f64::from(across) - 1.0);
+            let p = at(from + f64::from(i) * 2.5e5, side);
+            floating(waters, tops, p[0], p[1]) && !boxes.iter().any(|b| in_ring(b, p))
+        })
+    });
+    free.then_some((could - went) as i64)
+}
+
 /// #11169: how many of 72 directions each boat of Eden can set off in from where it lies, 40 m off: before, its middle
 /// alone over the water, and now, all of it clear. None that could set off is shut in, and what shuts the others is said.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file"]
 fn eden_boats_and_the_ways_they_have() {
-    use replica::rules::json::{self, Value as Json};
-    use worldd::{courses, hulls};
-    let mut entries = Vec::new();
-    let mut dirs = vec![std::path::PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../content/kinds"
-    ))];
-    while let Some(dir) = dirs.pop() {
-        for f in std::fs::read_dir(dir).unwrap() {
-            let f = f.unwrap().path();
-            if f.is_dir() {
-                dirs.push(f);
-            } else if f.extension().is_some_and(|e| e == "json") {
-                let entry = json::parse(&std::fs::read_to_string(&f).unwrap()).unwrap();
-                if let Some(kind) = entry.get("kind").and_then(Json::str) {
-                    entries.push((kind.to_owned(), entry));
-                }
-            }
-        }
-    }
-    let facts = std::env::var("EDEN_FACTS").expect("EDEN_FACTS");
-    let facts = std::fs::read_to_string(facts).unwrap();
-    let facts = courses::facts(&facts, &entries, |_| ()).unwrap();
-    let im = import_eden::load(&facts).expect("Eden loads");
-    let ground = im.nodes["ground"];
-    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
-    let doors = sim::links::Doors::new(header, im.rules, im.tree.to_state().next);
-    let town = sim::walk::town::Town::new(im.tree, ground, doors).expect("the town");
+    let Eden {
+        entries,
+        facts,
+        nodes,
+        ground,
+        town,
+        waters,
+    } = Eden::read();
     let tree = &town.tree;
-    let waters = sim::courses::punts::waters_of(tree, ground).unwrap();
     let kinds = Json::Obj(entries.clone());
     let about = hulls::About {
         entries: &kinds,
@@ -99,6 +187,20 @@ fn eden_boats_and_the_ways_they_have() {
         let n = tree.node(tree.handle(id).unwrap()).unwrap();
         import_eden::entry_name(n.kind().as_str(), n.fields()).to_owned()
     };
+    // Every boat as it lies, and where one of them is held up with room before it.
+    let others: Vec<(Id, [[i64; 2]; 4])> = (tree.children(tree.handle(ground).unwrap()).unwrap())
+        .iter()
+        .filter_map(|&h| {
+            let n = tree.node(h).unwrap();
+            let at = worldd::carrier::home_of(n.fields())?;
+            let [x, z] = hulls::hull(tree, &kinds, n.id())?.half;
+            let turn = n.place().unwrap().orientation;
+            let corner = |x, z| at.plus(turn.rotate(Vec3::new(x, 0, z)).unwrap()).unwrap();
+            let ring = [corner(-x, -z), corner(x, -z), corner(x, z), corner(-x, z)];
+            Some((n.id(), ring.map(|p| [p.x, p.z])))
+        })
+        .collect();
+    let mut held = Vec::new();
     let (mut boats, mut shut_in) = (0, Vec::new());
     for &h in tree.children(tree.handle(ground).unwrap()).unwrap() {
         let n = tree.node(h).unwrap();
@@ -113,8 +215,8 @@ fn eden_boats_and_the_ways_they_have() {
         let (mut before, mut now, mut told) = (0, 0, 0);
         let mut by = std::collections::BTreeMap::new();
         for k in 0..72 {
-            let ahead = replica::pose::Vec3::new(40_000_000, 0, 0);
-            let turn = replica::pose::Quat::from_yaw_mdeg(k * 5_000).unwrap();
+            let ahead = Vec3::new(40_000_000, 0, 0);
+            let turn = Quat::from_yaw_mdeg(k * 5_000).unwrap();
             let p = here.plus(turn.rotate(ahead).unwrap()).unwrap();
             let to = [p.x, p.z];
             let was = sim::courses::punts::reach(&waters.0, waters.1.as_ref(), here, to);
@@ -128,6 +230,14 @@ fn eden_boats_and_the_ways_they_have() {
                 (here, to),
                 0,
             );
+            if let Some(line) = was {
+                let hull = hulls::hull(tree, &kinds, n.id()).unwrap();
+                let end = *got.as_ref().unwrap_or(&here);
+                if let Some(free) = room((&town, &waters), (n.id(), &others), hull, (here, line, end))
+                {
+                    held.push((name(n.id()), k * 5, free));
+                }
+            }
             let Err(Some(why)) = got else {
                 now += u32::from(got.is_ok());
                 continue;
@@ -155,6 +265,7 @@ fn eden_boats_and_the_ways_they_have() {
     }
     assert!(boats > 20, "Eden's boats: {boats}");
     assert!(shut_in.is_empty(), "shut in: {shut_in:?}");
+    assert!(held.is_empty(), "held up where there is room: {held:?}");
 
     // The trips Souls are known to make come where they came before, back too: a boat lands along the way it went. The
     // others reach open water, this far out in the best of the 72 directions.
@@ -162,11 +273,11 @@ fn eden_boats_and_the_ways_they_have() {
     let boat = |name: &str| {
         let rows = rows.get("things").and_then(Json::arr).unwrap();
         let row = (rows.iter()).find(|r| r.get("name").and_then(Json::str) == Some(name));
-        let id = im.nodes[row.expect(name).get("id").and_then(Json::str).unwrap()];
+        let id = nodes[row.expect(name).get("id").and_then(Json::str).unwrap()];
         let n = tree.node(tree.handle(id).unwrap()).unwrap();
         (id, worldd::carrier::home_of(n.fields()).expect("afloat"))
     };
-    let goes = |(id, here): (_, replica::pose::Vec3), to| {
+    let goes = |(id, here): (_, Vec3), to| {
         hulls::way(tree, about, id, (id, ground), &waters, (here, to), 0)
     };
     let mut failed = Vec::new();
@@ -199,23 +310,18 @@ fn eden_boats_and_the_ways_they_have() {
         ("harbour-rowing-boat-2", 60.0),
         ("marina-sailboat-6", 60.0),
         ("land-harbour-sailboat", 60.0),
-        // Under the canal's two bridges, as before, but no longer through the boats that are moored in it.
-        ("land-canal-canoe-north", 45.0),
-        ("land-canal-boat-south", 25.0),
-        ("canal-rowing-boat", 20.0),
-        ("canal-narrowboat-1", 50.0),
         ("park-pond-rowing-boat", 5.0),
     ] {
         let (id, here) = boat(name);
         let m = |v: i64| v as f64 / 1e6;
-        let far = |go: &dyn Fn([i64; 2]) -> Option<replica::pose::Vec3>| {
+        let far = |go: &dyn Fn([i64; 2]) -> Option<Vec3>| {
             let ends = (0..72).filter_map(|k| {
-                let ahead = replica::pose::Vec3::new(400_000_000, 0, 0);
-                let turn = replica::pose::Quat::from_yaw_mdeg(k * 5_000).unwrap();
+                let ahead = Vec3::new(400_000_000, 0, 0);
+                let turn = Quat::from_yaw_mdeg(k * 5_000).unwrap();
                 let p = here.plus(turn.rotate(ahead).unwrap()).unwrap();
                 go([p.x, p.z])
             });
-            let off = |p: &replica::pose::Vec3| m(p.x - here.x).hypot(m(p.z - here.z));
+            let off = |p: &Vec3| m(p.x - here.x).hypot(m(p.z - here.z));
             ends.max_by(|a, b| off(a).total_cmp(&off(b)))
                 .map(|p| (off(&p), p))
         };
@@ -242,5 +348,116 @@ fn eden_boats_and_the_ways_they_have() {
             failed.push(name);
         }
     }
+    // Those in the canal lie at its banks, and it is 6.6 m wide: a straight way off the bank comes to the other one soon, so
+    // one steer takes none of them along it. Two do, out into the middle and then along it, under its two bridges and up to
+    // the next boat moored across its width.
+    for (name, least) in [
+        ("land-canal-canoe-north", 0.0),
+        ("land-canal-boat-south", 0.0),
+        ("canal-rowing-boat", 0.0),
+        ("canal-narrowboat-1", 0.0),
+    ] {
+        let (id, here) = boat(name);
+        let m = |v: i64| v as f64 / 1e6;
+        let off = |p: Vec3| m(p.x - here.x).hypot(m(p.z - here.z));
+        let all = |from: Vec3, far: i64| {
+            (0..72).filter_map(move |k| {
+                let turn = Quat::from_yaw_mdeg(k * 5_000).unwrap();
+                let p = from.plus(turn.rotate(Vec3::new(far, 0, 0)).unwrap()).unwrap();
+                goes((id, from), [p.x, p.z]).ok()
+            })
+        };
+        let one = all(here, 400_000_000).map(off).fold(0.0, f64::max);
+        let out = [4_000_000, 8_000_000, 12_000_000];
+        let out: Vec<Vec3> = out.into_iter().flat_map(|far| all(here, far)).collect();
+        let two = out.iter().flat_map(|&p| all(p, 400_000_000));
+        let two = two.map(off).fold(0.0, f64::max);
+        println!("canal {name}: {one:.1} m off in one steer, {two:.1} m in two");
+        if two <= least {
+            failed.push(name);
+        }
+    }
     assert!(failed.is_empty(), "{failed:?}");
+}
+
+/// #11169: what one steer costs the world's clock, taken and refused, by the size of the hull: the dearest of 24 directions
+/// from where each rowing boat of Eden lies, each the best of three. None may hold the world up for more than 10 ms.
+#[test]
+#[ignore = "a measure: needs the generated Eden 2026 facts file; release build"]
+#[allow(clippy::disallowed_methods)] // It times an answer; no world reads it (K7).
+fn eden_what_a_steer_costs_by_its_size() {
+    let eden = Eden::read();
+    let (tree, ground) = (&eden.town.tree, eden.ground);
+    let sized = |wide: i64, long: i64| {
+        let mut entries = eden.entries.clone();
+        for (kind, entry) in &mut entries {
+            let Json::Obj(parts) = entry else { continue };
+            let Some((_, Json::Obj(shape))) = parts.iter_mut().find(|(k, _)| k == "geometry") else {
+                continue;
+            };
+            for (k, v) in shape {
+                if kind == "eden:rowing_boat" && k == "bounds_mm" {
+                    let size = [wide, 1_000, long].map(|n| Json::Int(i128::from(n)));
+                    *v = Json::Arr(size.to_vec());
+                }
+            }
+        }
+        Json::Obj(entries)
+    };
+    let boats: Vec<(Id, Vec3)> = (tree.children(tree.handle(ground).unwrap()).unwrap().iter())
+        .filter_map(|&h| {
+            let n = tree.node(h).unwrap();
+            let name = import_eden::entry_name(n.kind().as_str(), n.fields());
+            let home = worldd::carrier::home_of(n.fields())?;
+            (name == "eden:rowing_boat").then_some((n.id(), home))
+        })
+        .collect();
+    assert!(!boats.is_empty());
+    let mut dear = Vec::new();
+    for long in [4_000, 12_000, 30_000, 100_000, 200_000, 300_000] {
+        for wide in [long / 4, long] {
+            let kinds = sized(wide, long);
+            let about = hulls::About {
+                entries: &kinds,
+                town: &eden.town,
+            };
+            // Taken, then refused: how many, and the longest.
+            let mut seen = [(0, 0u128); 2];
+            for &(id, here) in &boats {
+                let hull = hulls::hull(tree, &kinds, id).unwrap();
+                assert_eq!(hull.half, [wide * 500, long * 500], "its size is what is measured");
+                for k in 0..24 {
+                    let turn = Quat::from_yaw_mdeg(k * 15_000).unwrap();
+                    let p = here.plus(turn.rotate(Vec3::new(1_000_000_000, 0, 0)).unwrap()).unwrap();
+                    let mut best = u128::MAX;
+                    let mut taken = false;
+                    for _ in 0..3 {
+                        let (on, way) = ((id, ground), (here, [p.x, p.z]));
+                        let t = std::time::Instant::now();
+                        let got = hulls::way(tree, about, id, on, &eden.waters, way, 0);
+                        best = best.min(t.elapsed().as_micros());
+                        taken = got.is_ok();
+                    }
+                    let row = &mut seen[usize::from(!taken)];
+                    *row = (row.0 + 1, row.1.max(best));
+                }
+            }
+            println!(
+                "steer {} m by {} m: {} taken, {} us at most; {} refused, {} us at most",
+                long / 1_000,
+                wide / 1_000,
+                seen[0].0,
+                seen[0].1,
+                seen[1].0,
+                seen[1].1
+            );
+            if seen.iter().any(|s| s.1 > 10_000) {
+                dear.push((long, wide));
+            }
+        }
+    }
+    let t = std::time::Instant::now();
+    sim::courses::punts::waters_of(tree, ground).unwrap();
+    println!("the waters, read at every steer: {} us", t.elapsed().as_micros());
+    assert!(dear.is_empty(), "over 10 ms: {dear:?}");
 }

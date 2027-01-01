@@ -16,6 +16,9 @@ pub const KEYS: [&str; 5] = ["drive", "steer", "speed_mm_s", "turn_mm", "ground"
 pub const GROUNDS: [&str; 2] = ["level", "deep_water"];
 /// The fastest anything is driven, mm a second: 30 m/s.
 pub const FASTEST_MM_S: i128 = 30_000;
+/// The longest and the widest a boat is, mm: 200 m. All of it is kept clear of the shore wherever it goes, and that is
+/// looked at while the world waits (`sim::courses::punts::LOOKS`): a larger one is steered nowhere.
+pub const LONGEST_AFLOAT_MM: i128 = 200_000;
 /// The widest a tightest bend is, mm.
 pub const WIDEST_TURN_MM: i128 = 1_000_000;
 
@@ -80,6 +83,19 @@ pub fn check(entry: &Json) -> Result<(), String> {
             "level, for one driven over the open ground, or deep_water, for a boat".into(),
         );
     };
+    let over = |v: &Json| matches!(v, Json::Int(n) if *n > LONGEST_AFLOAT_MM);
+    let sides = bounds.and_then(Json::arr).unwrap_or(&[]);
+    if ground == "deep_water" && sides.iter().step_by(2).any(over) {
+        return at(
+            "geometry.bounds_mm",
+            format!(
+                "a boat is steered only up to {} m long and {} m wide, as all of it is kept clear of the shore on its way: \
+                 make it smaller, or leave its vehicle section out",
+                LONGEST_AFLOAT_MM / 1_000,
+                LONGEST_AFLOAT_MM / 1_000
+            ),
+        );
+    }
     if v.get("turn_mm").is_some() && ground != "level" {
         return at(
             "vehicle.turn_mm",
@@ -212,6 +228,9 @@ mod tests {
             let r = taken(cart("thing", size, good, "sit", steers));
             assert!(r.is_ok(), "{good}: {r:?}");
         }
+        let largest = r#""bounds_mm":[200000,1000,200000]"#;
+        let r = taken(cart("thing", largest, &says("deep_water", ""), "sit", steers));
+        assert!(r.is_ok(), "{r:?}");
         let anyones = steers.replace("holder", "anyone");
         let still = steers.replace(
             r#""step":"move","move":"steer""#,
@@ -247,6 +266,17 @@ mod tests {
                     steers,
                 ),
                 "vehicle",
+            ),
+            // Longer than a boat is steered; over land it says nothing of that.
+            (
+                cart(
+                    "thing",
+                    r#""bounds_mm":[900,1000,200001]"#,
+                    &says("deep_water", ""),
+                    "sit",
+                    steers,
+                ),
+                "geometry.bounds_mm",
             ),
             (
                 cart("thing", size, &v("3000", "0"), "sit", steers),
