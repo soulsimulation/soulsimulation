@@ -181,6 +181,34 @@ if ( plantThin > 0.02 ) {
 	reflectedLight.indirectDiffuse += RECIPROCAL_PI * plantThin * plantGlow * plantFrom * 0.5;
 }
 #endif`;
+const LIGHT_PLAIN = (k: string) => /* glsl */`#define LOOK_LIT_THROUGH /* sun-shade.ts */
+#ifdef RE_Direct
+void RE_Direct_Leaf( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+	float side = dot( geometryNormal, directLight.direction ), behind = saturate( - side ), towards = pow( saturate( - dot( geometryViewDir, directLight.direction ) ), 5.0 );
+	${k.includes('d') ? 'reflectedLight.directDiffuse += saturate( side ) * 0.95 * directLight.color * BRDF_Lambert( material.diffuseContribution );' : 'RE_Direct_Physical( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );'}
+	reflectedLight.directDiffuse += RECIPROCAL_PI * plantThin * plantGlow * directLight.color * ( behind + 0.6 * towards * step( 0.0001, behind ) );
+}
+#undef RE_Direct
+#define RE_Direct RE_Direct_Leaf
+#endif
+${k.includes('p') ? `#ifdef RE_IndirectDiffuse
+void RE_IndirectDiffuse_Leaf( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+	reflectedLight.indirectDiffuse += irradiance * 0.95 * BRDF_Lambert( material.diffuseContribution );
+}
+#undef RE_IndirectDiffuse
+#define RE_IndirectDiffuse RE_IndirectDiffuse_Leaf
+#endif
+#ifdef RE_IndirectSpecular
+void RE_IndirectSpecular_Leaf( const in vec3 radiance, const in vec3 irradiance, const in vec3 clearcoatRadiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+	reflectedLight.indirectDiffuse += irradiance * 0.95 * BRDF_Lambert( material.diffuseContribution );
+	reflectedLight.indirectSpecular += 0.05 * RECIPROCAL_PI * irradiance;
+}
+#undef RE_IndirectSpecular
+#define RE_IndirectSpecular RE_IndirectSpecular_Leaf
+#endif` : ''}`;
+const AROUND_PLAIN = /* glsl */`#if defined( RE_IndirectDiffuse )
+reflectedLight.indirectDiffuse += RECIPROCAL_PI * plantThin * plantGlow * ( irradiance + iblIrradiance ) * 0.4;
+#endif`;
 const VOLUME = /* glsl */`if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) {
 		vec3 plantN = transformNormalByInverseViewMatrix( plantBack, viewMatrix ), plantAt = ( vEdenNightWorld + plantN * uVolumePush - uVolumeMin ) / uVolumeSize;
 		if ( all( equal( plantAt, clamp( plantAt, 0.0, 1.0 ) ) ) ) { vec4 cell = textureLod( uVolume, plantAt, 0.0 ); plantFrom += max( 0.0, 0.25 * cell.w + 0.5 * dot( cell.xyz, plantN ) ) * uVolumeLight; }
@@ -192,16 +220,17 @@ reflectedLight.directDiffuse *= mix( 0.35, 1.0, plantOpen ); reflectedLight.dire
 const surface = (plain: boolean): LookPatch => ({
   id: plain ? 'plant-surface-plain' : 'plant-surface', order: 160, uniforms: surfaceUniforms,
   applies: (material) => material.userData[GROWN] === true && (material.userData[GROWN_PLAIN] === true) === plain,
-  patch: (shader) => insertShaderText(shader, 'vertexShader', '#include <common>', VERTEX)
+  variant: ({ plants: k }) => plain ? k.cheap : '',
+  patch: (shader, { record: { plants: { cheap } } }) => insertShaderText(shader, 'vertexShader', '#include <common>', VERTEX)
     && insertShaderText(shader, 'vertexShader', '#include <color_vertex>', 'vColor.rgb *= vColor.rgb;')   // kept as square roots (sheet.ts)
     && insertShaderText(shader, 'vertexShader', '#include <shadowmap_vertex>', SHADOW, 'before')
     && insertShaderText(shader, 'vertexShader', '#include <shadowmap_vertex>', 'transformedNormal = plantNormal;')
-    && insertShaderText(shader, 'fragmentShader', '#include <common>', plain ? FRAGMENT_PLAIN : FRAGMENT)
-    && insertShaderText(shader, 'fragmentShader', '#include <lights_physical_pars_fragment>', THROUGH)
+    && insertShaderText(shader, 'fragmentShader', '#include <common>', plain ? (cheap.includes('s') ? '#define SUN_READS 4\n' : '') + FRAGMENT_PLAIN : FRAGMENT)
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_physical_pars_fragment>', plain && cheap ? LIGHT_PLAIN(cheap) : THROUGH)
     && insertShaderText(shader, 'fragmentShader', '#include <color_fragment>', plain ? SURFACE_PLAIN : SURFACE)
     && insertShaderText(shader, 'fragmentShader', '#include <roughnessmap_fragment>', 'roughnessFactor = clamp( plantRough, 0.08, 1.0 );')
     && (plain || insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_begin>', RELIEF))
-    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', AROUND.replace('VOLUME', shader.fragmentShader.includes('uniform sampler3D uVolume;') ? VOLUME : ''))
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', plain && cheap ? AROUND_PLAIN : AROUND.replace('VOLUME', shader.fragmentShader.includes('uniform sampler3D uVolume;') ? VOLUME : ''))
     && insertShaderText(shader, 'fragmentShader', '#include <aomap_fragment>', CLOSED),
 });
 export const plantSurface = surface(false), plantSurfacePlain = surface(true);

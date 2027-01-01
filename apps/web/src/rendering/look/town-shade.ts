@@ -37,12 +37,15 @@ const PUT = /* glsl */`${WHEN}
  *  wherever this is, so its five reads for small ones are left out, and a turn by the golden angle from read to read takes the place of sixteen sines. */
 const GLSL = /* glsl */`${WHEN}
 #define LOOK_SUN_SHADE townSunShade()
+#ifndef SUN_READS
+#define SUN_READS 16
+#endif
 uniform highp sampler2DShadow tTown; uniform vec4 uTownMap, uTown; varying vec3 vTown;
 float townRead( sampler2DShadow map, DirectionalLightShadow s, vec4 at, vec2 d ) {
 	float lit = 0.0, wide = s.shadowRadius / s.shadowMapSize.x; at.z += s.shadowBias;
 	if ( max( abs( at.x - 0.5 ), abs( at.y - 0.5 ) ) > 0.5 || at.z > 1.0 ) return 1.0;
-	for ( int k = 0; k < 16; k ++ ) { lit += texture( map, vec3( at.xy + d * sqrt( ( float( k ) + 0.5 ) * 0.0625 ) * wide, at.z ) ); d = vec2( - 0.73736888 * d.x - 0.67549029 * d.y, 0.67549029 * d.x - 0.73736888 * d.y ); }
-	return mix( 1.0, lit * 0.0625, s.shadowIntensity );
+	for ( int k = 0; k < SUN_READS; k ++ ) { lit += texture( map, vec3( at.xy + d * sqrt( ( float( k ) + 0.5 ) / float( SUN_READS ) ) * wide, at.z ) ); d = vec2( - 0.73736888 * d.x - 0.67549029 * d.y, 0.67549029 * d.x - 0.73736888 * d.y ); }
+	return mix( 1.0, lit / float( SUN_READS ), s.shadowIntensity );
 }
 float townSunShade() {
 	float away = 2.0 * length( vDirectionalShadowCoord[ 0 ].xy - 0.5 ), fine = 1.0 - uTown.x * ( 1.0 - uTown.y * ( 1.0 - smoothstep( uTown.z - uTown.w, uTown.z, away ) ) );
