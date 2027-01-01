@@ -22,7 +22,7 @@ import type { RoomPlans, Vantage } from './interior.ts';
 
 /** #10946: how often the scenes are worked out (s) while the page shows their line, and while the viewer stays on one; how
  *  long the picture may hold before the scene stayed on is shown plainly, and how long it is shown so. */
-const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, TURN = 10, SETTLED = 4, OPENING = 8, ELSEWHERE = 20, FAST = 3.5, SLOWER = 2.5, WAY_WAIT = 2.5, SLOW = 2;
+const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, TURN = 10, SETTLED = 4, OPENING = 8, ELSEWHERE = 20, LEVEL = 1.8, FAST = 3.5, SLOWER = 2.5, WAY_WAIT = 2.5, SLOW = 2;
 /** In a room: how often the picture is judged (s; `SLOW` on a page that does not keep time), how long it may be worse before
  *  another place is looked for, and the lens (degrees tall), from the closest to the widest. */
 const JUDGED = 1, WORSE = 3, LENS = [30, 62] as const;
@@ -208,7 +208,9 @@ export class SceneStay {
     // (by itself Broadcast goes to who speaks or does something, not to one after another)
     else if (auto && !this.one.leaving) { const to = this.leader(here, on.focus, now); if (to !== on.focus && this.b.lastBeat?.kind !== 'scene' && this.b.lastBeat?.kind !== 'member' && now - on.since >= TURN && now - this.b.cutClock >= SETTLED) { on.focus = to; on.since = now; } }
     else if (!on.room && here.length > 1 && this.b.lastBeat?.kind === 'soul' && now - on.since >= this.of.maxHold) { on.focus = here[(here.indexOf(on.focus) + 1) % here.length]; on.since = now; }
-    const c = scene.choice, members = [on.focus, ...here.filter(m => m !== on.focus).sort((a, b) => auto ? this.last(b) - this.last(a) : 0)].slice(0, 6);
+    const c = scene.choice, at = frame[on.focus]!.p, level = (m: string) => !auto || Math.abs(frame[m]!.p[1] - at[1]) < LEVEL,
+      // (who is on another floor is in no picture with them: a middle between two floors shows nobody)
+      members = [on.focus, ...here.filter(m => m !== on.focus && level(m)).sort((a, b) => auto ? this.last(b) - this.last(a) : 0)].slice(0, 6);
     return { kind: 'subjects', key: on.id, label: c.label, score: c.score, focus: on.focus, members, phase: c.phase, twoShot: c.twoShot && members.length === 2, tier: 1, why: 'stay', ...(auto ? { followed: true as const, ...(now < on.opens ? { opens: true as const } : {}), ...(this.one.leaving ? { leaving: true as const } : {}) } : {}) };
   }
   /** When each Soul last did something, and last began a line: what makes a scene eventful (one-scene.ts). Asked four times a second. */
@@ -437,8 +439,10 @@ export class SceneStay {
           const out: [number, number, number] = [aim[0] + Math.cos(a) * far, aim[1] + far * .22, aim[2] + Math.sin(a) * far]; const k = Math.min(1, (this.b.rendered.reach(aim, out) - .5) / off(out, aim)), p = at3(aim, out, k);
           return k * far < 1.4 ? [] : [{ p, fov: this.of.fov, room: k >= 1 && !this.b.rendered.clear(p, .4) ? .5 : k }];
         });
+        const seen = (v: { p: V3 }) => ids.some((id, i) => this.open(v.p, heads[i]!) && !this.coveredFrom(v.p, id)), first = (v: { p: V3 }) => on.auto && ids[0] === choice.focus && this.open(v.p, heads[0]!) ? 4 : 0;
         const worth = (v: { p: V3; fov: number; room: number }) => v.room * .3 + ids.reduce((sum, id, i) => sum + (i > 5 || !this.open(v.p, heads[i]) || this.coveredFrom(v.p, id) ? 0 : (turned(frame[id], v.p) > 0 ? 2 : 1) * (id === speaker ? 2 : 1)), 0);
-        return all.map((v, i) => ({ ...v, i, worth: worth(v) })).sort((x, y) => y.worth - x.worth || x.i - y.i)[0] ?? null;
+        // (Broadcast's own scene: whom it is about first, and no view that shows none of them)
+        return all.filter(v => !on.auto || seen(v)).map((v, i) => ({ ...v, i, worth: worth(v) + first(v) })).sort((x, y) => y.worth - x.worth || x.i - y.i)[0] ?? null;
       });
       if (!best && !on.view) return null;
       if (best) { cut = true; on.view = { position: best.p, target: aim, fov: best.fov }; }
