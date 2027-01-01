@@ -1,8 +1,9 @@
-// W2: old Eden's animated fire (apps/web/src/things/fire.ts), ported for entity worlds without its point light
-// (the night map's flickering pool lights it instead; a per-fire PointLight recompiles every material). A glowing coal
+// The animated fire, of entity worlds (fx/flames.ts) and of an old recording's campfire (things/fixtures.ts). A glowing coal
 // bed, crossed flame tongues shaded by scrolling value noise (one draw), rising embers and thin smoke (GPU-animated
 // points, one draw each). Size classes: 'candle' is one tongue; 'torch' adds embers; 'full' adds the coal bed and smoke.
-// `setDetail` drops parts with distance (fx/flames.ts). Everything is a pure function of (seed, t):
+// `setDetail` drops parts with distance (fx/flames.ts). `light` gives it a warm point light that flickers with it: only the
+// old recordings ask for one. In an entity world the night map's flickering pool lights it instead, for a point light per
+// fire recompiles every material. Everything is a pure function of (seed, t):
 // the seed comes from the entity id (`seedOf`), t is sim/take seconds — no Math.random / Date.now,
 // so a replayed take draws the identical fire at the same tick. Stones and logs stay with the callers.
 import * as THREE from 'three';
@@ -23,7 +24,7 @@ const vn1 = (x: number) => {
   return h1(i) * (1 - u) + h1(i + 1) * u;
 };
 /** Light flicker in [0, 1] (irregular, a few Hz), deterministic in (t, seed). */
-export function flicker(t: number, seed: number): number {
+function flicker(t: number, seed: number): number {
   const s = (seed % 9973) * 0.137;
   return 0.55 * vn1(t * 5.1 + s) + 0.3 * vn1(t * 11.7 + s * 2.1) + 0.15 * vn1(t * 23.3 + s * 3.7);
 }
@@ -98,19 +99,28 @@ void main(){ float r = length(gl_PointCoord - 0.5) * 2.0; float a = (1.0 - smoot
   gl_FragColor = vec4(mix(vec3(0.16, 0.14, 0.13), vec3(0.34, 0.32, 0.3), vAge), a); }`;
 
 export type FireKind = 'candle' | 'torch' | 'full';
+export type FireLight = { intensity: number; distance: number; decay: number; y: number };
+export type FireOptions = {
+  kind?: FireKind;
+  /** The flames' height, m (2.6 radii when not given). */
+  height?: number;
+  /** A torch's thin dark smoke rising from the flame tip (only with embers, at full detail). */
+  wisp?: boolean;
+  /** Its own point light, `y` m above its foot. */
+  light?: FireLight;
+};
 export type Fire = {
   readonly group: THREE.Group;
   readonly kind: FireKind;
-  /** t: sim/take seconds; strength 0..1 scales flames, embers, smoke. */
-  update(t: number, strength: number): void;
+  /** t: sim/take seconds; strength 0..1 scales flames, embers, smoke; lit 0..1 scales the light, when it has one. */
+  update(t: number, strength: number, lit?: number): void;
   /** 2 = everything, 1 = flames (and coal bed) only, 0 = nothing (the caller shows its static stand-in). */
   setDetail(level: 0 | 1 | 2): void;
   dispose(): void;
 };
 
-/** A fire of flame radius `radius` m (flame height ≈ 2.6 radius), seeded by `seed` (see `seedOf`). `wisp`: a torch's
- *  thin dark smoke rising from the flame tip (only with embers, at full detail). */
-export function createFire(seed: number, radius: number, kind: FireKind = 'full', height = radius * 2.6, wisp = false): Fire {
+/** A fire of flame radius `radius` m, seeded by `seed` (see `seedOf`). */
+export function createFire(seed: number, radius: number, { kind = 'full', height = radius * 2.6, wisp = false, light }: FireOptions = {}): Fire {
   let s = seed >>> 0;
   const rnd = () => { // mulberry32
     s = (s + 0x6d2b79f5) >>> 0;
@@ -204,15 +214,21 @@ export function createFire(seed: number, radius: number, kind: FireKind = 'full'
   if (kind !== 'candle') group.add(embers);
   if (kind === 'full') group.add(bed, smoke);
   for (const o of group.children) { o.castShadow = false; o.receiveShadow = false; }
+  const lamp = light && new THREE.PointLight('#ff9a4a', 0, light.distance, light.decay);
+  if (lamp) group.add(lamp);
   let detail: 0 | 1 | 2 = 2;
 
   return {
     group,
     kind,
-    update(t, strength) {
+    update(t, strength, lit = 0) {
       group.visible = strength > 0 && detail > 0;
       u.uTime.value = t % 600; // keeps shader noise inputs in float precision; one pattern jump per 10 min
       u.uStrength.value = strength;
+      if (!light || !lamp) return;
+      const f = flicker(t, seed);
+      lamp.intensity = light.intensity * lit * (0.72 + 0.5 * f);
+      lamp.position.set(0.06 * radius * (vn1(t * 2.7 + 11) - 0.5), light.y * (0.9 + 0.2 * f), 0.06 * radius * (vn1(t * 3.1 + 29) - 0.5));
     },
     setDetail(level) {
       if (level === detail) return;

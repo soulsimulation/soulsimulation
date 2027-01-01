@@ -1,14 +1,14 @@
 // World fixtures (kind 'fixture': benches, camp chairs, campfires; things/catalog/catalog.ts
 // SOCIAL_FIXTURES) → simple meshes inside each catalog box, local origin at the base centre,
 // seats facing local +z (rotation.y = −yaw, as for components). Renderers only read the world.
-// A campfire gets the animated fire of fire.ts (seeded by the entity id, driven by sim time); after
+// A campfire gets the animated fire of fx/fire.ts (seeded by the entity id, driven by sim time); after
 // dusk (`setDusk(true)`) the flames brighten and its flickering warm point light comes on. Fixtures
 // with an authored transport capability interpolate with their carriers between ticks.
 import * as THREE from 'three';
 import type { Entity, WorldState } from './catalog/types.ts';
 import { CATALOG } from './catalog/catalog.ts';
 import { BUNDLES } from './catalog/catalog-stock.ts';
-import { createFire, seedOf, type Fire } from './fire.ts';
+import { createFire, seedOf, type Fire } from '../fx/fire.ts';
 import { tableObject } from './items.ts';
 import { chessBoardObject } from './chess.ts';
 import { workstationObject, type WorkstationVisual, type WorkstationAppearanceOptions } from './workstation.ts';
@@ -136,7 +136,7 @@ export class FixtureViews {
       m.castShadow = true;
       g.add(m);
     }
-    const fire = createFire(seedOf(id), r * 0.85, { intensity: 9, distance: 11, decay: 1.6, y: 0.7 });
+    const fire = createFire(seedOf(id), r * 0.85, { light: { intensity: 9, distance: 11, decay: 1.6, y: 0.7 } });
     g.add(fire.group);
     v.fire = fire;
     return g;
