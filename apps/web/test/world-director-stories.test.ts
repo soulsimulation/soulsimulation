@@ -92,10 +92,11 @@ test('#6506 A3: one story live for 4 minutes among other candidates: tier-1 shot
 
 test('#6506 A4: no stories and nobody talking, or the switch off, gives exactly main\'s choices for a fixed seed', () => {
   // (#10945: none of the views has near it one of those who read, wave, clap and dance, so after the opening none is a scene while they do)
-  const main=["landmark:commons@|0","soul:g1@g1|7","soul:r@r|31","soul:s2@s2|50","soul:g1@g1|66.25","soul:r@r|90.25","soul:d@d|114.25","group:w2@w2|138.25","soul:g1@g1|144.25","soul:s1@s1|168.25","soul:g2@g2|176.25","soul:r@r|200.25","soul:g1@g1|224.25","soul:s2@s2|248.25","soul:g2@g2|256.25","soul:r@r|280.25"];
+  // (#12300: the one who reads is left 1.2 s after they have put it down, at 50 s, not in the same moment; all that follows comes that much later)
+  const main=["landmark:commons@|0","soul:g1@g1|7","soul:r@r|31","soul:s2@s2|51.25","soul:g1@g1|67.5","soul:r@r|91.5","soul:d@d|115.5","group:w2@w2|139.5","soul:g1@g1|145.5","soul:s1@s1|169.5","soul:g2@g2|177.5","soul:r@r|201.5","soul:s1@s1|225.5","soul:g1@g1|233.5","soul:s2@s2|257.5","soul:g2@g2|265.5","soul:r@r|289.5"];
   // (#10945: in Broadcast's own mode the two who sit in silence, on from 50 s, are left after twelve seconds for the one who claps, and not gone back to within half a minute)
   // (and from the two who wave and clap side by side, on since 150 s, a short look at the one who reads, and back)
-  const broadcast=["landmark:commons@|0","soul:g1@g1|7","soul:r@r|31","soul:s2@s2|50","soul:g2@g2|62","group:g3@g3|86","soul:r@r|94","soul:d@d|118","soul:s1@s1|142","soul:g2@g2|150","soul:g1@g1|174","soul:r@r|190.25","soul:g2@g2|196.25","soul:s2@s2|220.25","soul:r@r|228.25","soul:g1@g1|234.25","group:w2@w2|258.25","soul:g2@g2|264.25","soul:r@r|288.25"];
+  const broadcast=["landmark:commons@|0","soul:g1@g1|7","soul:r@r|31","soul:s2@s2|51.25","soul:g2@g2|63.25","group:g3@g3|87.25","soul:r@r|95.25","soul:d@d|119.25","soul:s1@s1|143.25","soul:g2@g2|151.25","soul:g1@g1|175.25","soul:r@r|191.5","soul:g2@g2|197.5","soul:s2@s2|221.5","soul:r@r|229.5","soul:g1@g1|235.5","group:w2@w2|259.5","soul:g2@g2|265.5","soul:r@r|289.5"];
   const L3=L;
   const scene=(t:number):DirectorInput=>({bodies:[
     body('w1',10+Math.sin(t/20)*15,t%40,'walk'),body('w2',-20+t%30,5,'walk'),body('r',70,-5,t%90<50?'read':'idle'),

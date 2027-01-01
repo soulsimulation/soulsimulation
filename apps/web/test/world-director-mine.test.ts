@@ -85,7 +85,8 @@ const trace=(cast:boolean,landmarks:Landmark[],mine?:ReadonlySet<string>)=>{
 };
 test('#6508 A5: no set, an empty set and a set with no body here give exactly main\'s choices for the same seed', () => {
   // (#10945: in Broadcast's own mode a short look elsewhere after forty seconds with the same Souls)
-  const main:[boolean,Landmark[],string][]=[[false,L,'fff4363cae4f'],[false,[],'a9be19e2a59a'],[true,L,'70a9b25b50a2'],[true,[],'5fb9cb7fae43']];
+  // (#12300: the first two: one of the two who talked gets up at 160 s, and is left 1.2 s later, not in that moment; the same scenes follow, in the same order)
+  const main:[boolean,Landmark[],string][]=[[false,L,'7f52b20c2fa1'],[false,[],'27bb19f19cf3'],[true,L,'70a9b25b50a2'],[true,[],'5fb9cb7fae43']];
   for(const [cast,l,want] of main)for(const mine of [undefined,new Set<string>(),new Set(['elsewhere'])])
     assert.equal(trace(cast,l,mine),want,`cast ${cast}, ${l.length} views, mine ${mine?`{${[...mine]}}`:'absent'}`);
   assert.notEqual(trace(true,L,new Set(['c'])),'70a9b25b50a2','a Soul of mine here changes them');
