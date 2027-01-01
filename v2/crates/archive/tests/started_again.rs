@@ -352,8 +352,8 @@ fn checkpoint(w: &World, parts: usize) -> Tree {
 fn edge(w: &World, from: usize, to: usize) -> (Edge, Said) {
     let tree = checkpoint(w, from);
     let mut edge = Edge::new(&tree, &w.header, ClosedKinds::default(), None);
-    for p in &w.parts[from..to] {
-        edge.feed(p).unwrap();
+    for (n, p) in w.parts[..to].iter().enumerate().skip(from) {
+        edge.feed(n as u64, p).unwrap();
     }
     let said = Said::Minutes(edge.take(true).unwrap());
     (edge, said)
@@ -379,7 +379,7 @@ fn i12168_the_latest_minutes_are_there_while_the_rest_is_made_again() {
     let mut a = w.open(&store);
     a.catching_up().unwrap();
     assert!(says(&index(&store), &truth) > 300);
-    assert!(a.newest_found().is_some());
+    assert!(a.found().is_some());
     let (tx, rx) = std::sync::mpsc::channel();
     a.follow(rx);
     let last = w.parts.len() - 6;
@@ -396,8 +396,8 @@ fn i12168_the_latest_minutes_are_there_while_the_rest_is_made_again() {
     assert_eq!(latest.bundles[..finished], truth.bundles[..finished]);
 
     // The world goes on, and so does the edge.
-    for p in &w.parts[last..] {
-        edge.feed(p).unwrap();
+    for (n, p) in w.parts.iter().enumerate().skip(last) {
+        edge.feed(n as u64, p).unwrap();
         tx.send(Said::Minutes(edge.take(true).unwrap())).unwrap();
     }
     for (n, p) in w.parts.iter().enumerate().skip(1) {

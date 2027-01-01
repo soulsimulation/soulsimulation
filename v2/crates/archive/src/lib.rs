@@ -1682,7 +1682,7 @@ impl<S: Store> Shelf<S> {
         if self.newest_found.is_none() {
             return Ok(());
         }
-        (self.catching, self.live) = (true, None);
+        self.catching = true;
         let days = self.stale.values().map(|f| f.start);
         let days: BTreeSet<i64> = days.chain(self.newest_found).map(day_of).collect();
         for day in days {
@@ -2135,10 +2135,10 @@ impl<S: Store + Clone> Archiver<S> {
         redactions: Redactions,
         closed: ClosedKinds,
     ) -> R<Self> {
-        Self::open_based_keeping(store, prefix, candidate, redactions, closed, None)
+        Self::open_based_keeping(store, prefix, candidate, redactions, closed, None, None)
     }
     /// [`Archiver::open_based_with_redactions`], its bundles to say nothing either of the fields `kept` names
-    /// ([`Bundler::keeping_fields`]).
+    /// ([`Bundler::keeping_fields`]); the latest minutes are there while it opens where `edge` starts one (`live.rs`).
     pub fn open_based_keeping(
         store: S,
         prefix: &str,
@@ -2146,6 +2146,7 @@ impl<S: Store + Clone> Archiver<S> {
         redactions: Redactions,
         closed: ClosedKinds,
         kept: Option<KeptFields>,
+        edge: Option<live::Starts<'_, S>>,
     ) -> R<Self> {
         let checked = Base::read(&candidate.header, &candidate.checkpoint)?;
         if checked.record != candidate.record {
@@ -2188,7 +2189,7 @@ impl<S: Store + Clone> Archiver<S> {
         };
         out.shelf.read_mark()?;
         let segments = fetched.map(|f| f.segments).unwrap_or_default();
-        out.rederive(redactions, &segments)?;
+        out.rederive(redactions, &segments, edge)?;
         Ok(out)
     }
 }
@@ -2246,12 +2247,19 @@ impl<S: Store> Archiver<S> {
         } else {
             Vec::new()
         };
-        self.rederive(redactions, &segments)?;
+        // What an edge made goes by the redactions as they were.
+        self.unfollow()?;
+        self.rederive(redactions, &segments, None)?;
         Ok(true)
     }
     /// Derives the public views again from the base, the closed `segments` and the packer's open object, and
     /// publishes them.
-    fn rederive(&mut self, redactions: Redactions, segments: &[Segment]) -> R<()> {
+    fn rederive(
+        &mut self,
+        redactions: Redactions,
+        segments: &[Segment],
+        edge: Option<live::Starts<'_, S>>,
+    ) -> R<()> {
         let Some((_, base)) = &self.based else {
             return Ok(());
         };
@@ -2262,6 +2270,9 @@ impl<S: Store> Archiver<S> {
         // #8939: every bundle there now, which a window this remake does not write again leaves.
         self.shelf.find_bundles()?;
         self.shelf.made_again();
+        if let Some(edge) = edge {
+            self.starts(edge)?;
+        }
         let mut reached = None;
         // #7722: each bundle is written as it is made, under its content hash, and only its row is kept; no index names
         // it until every bundle is made. Held whole until the last (each with its decoded snapshot), a live fork's
@@ -2297,6 +2308,7 @@ impl<S: Store> Archiver<S> {
                     sim::recorder::read(raw)?;
                     continue;
                 }
+                self.following.take(&mut self.shelf)?;
                 let part = Part::read(raw)?;
                 reached = reached.max(part.effects.iter().map(|e| e.envelope.at).max());
                 past.feed(&part.effects);

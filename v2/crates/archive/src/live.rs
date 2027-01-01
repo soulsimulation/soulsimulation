@@ -37,6 +37,19 @@ pub enum Said {
     Ended(Refusal),
 }
 
+/// What an archiver that starts says to whoever makes its [`Edge`].
+#[derive(Clone, Copy, Debug)]
+pub struct Found {
+    /// Where the newest minute starts that the store had.
+    pub newest: i64,
+    /// The hash of a based archive's base.
+    pub base: Option<[u8; 32]>,
+}
+
+/// Starts an edge for a based archive that opens, which makes its history again before it is open: the days' indexes in
+/// its store say now what they may not tell of.
+pub type Starts<'a, S> = &'a dyn Fn(&S, Found) -> R<Option<Receiver<Said>>>;
+
 /// What an archiver follows, and the minutes of it that the days' indexes name.
 #[derive(Default)]
 pub(super) struct Following {
@@ -55,6 +68,8 @@ pub struct Edge {
     bundler: Bundler,
     header: Header,
     from: Option<i64>,
+    /// A based archive's: where a minute of it starts, and so each of them.
+    anchor: Option<i64>,
     made: Vec<Minute>,
     files: Vec<File>,
     /// A record came since the open minute was last given.
@@ -72,23 +87,50 @@ impl Edge {
             bundler: bundler.keeping_fields(closed, kept),
             header: header.clone(),
             from: None,
+            anchor: None,
             made: Vec::new(),
             files: Vec::new(),
             fresh: false,
         }
     }
 
-    /// Where its first whole minute starts, when the first part after the checkpoint is one of time `at`.
-    pub fn first_whole(at: i64) -> i64 {
-        (at.div_euclid(WINDOW) + 1) * WINDOW
+    /// [`Edge::new`] in a based archive, which goes by `redactions`: what its open says of it is `of`.
+    pub fn based(
+        tree: &Tree,
+        header: &Header,
+        (closed, kept): (ClosedKinds, Option<KeptFields>),
+        redactions: Redactions,
+        of: &Found,
+    ) -> Edge {
+        let mut edge = Edge::new(tree, header, closed, kept);
+        edge.bundler.header = Some(header.clone());
+        edge.bundler.redactions = redactions;
+        edge.bundler.based = Some(BasedHistory {
+            anchor: Some(of.newest),
+            open: None,
+            base_hash: of.base.unwrap_or_default(),
+        });
+        edge.anchor = Some(of.newest);
+        edge
     }
 
-    /// Feeds the next part of the log.
-    pub fn feed(&mut self, bytes: &[u8]) -> R<()> {
+    /// Where its first whole minute starts, when the first part after the checkpoint is one of time `at` and one of the
+    /// archive's minutes starts at `anchor`.
+    pub fn first_whole(at: i64, anchor: Option<i64>) -> i64 {
+        let anchor = anchor.unwrap_or(0);
+        ((at - anchor).div_euclid(WINDOW) + 1) * WINDOW + anchor
+    }
+
+    /// Feeds the next part of the log, its record `n`.
+    pub fn feed(&mut self, n: u64, bytes: &[u8]) -> R<()> {
         if self.from.is_none() {
-            self.from = record_at(bytes)?.map(Edge::first_whole);
+            let at = record_at(bytes)?;
+            self.from = at.map(|at| Edge::first_whole(at, self.anchor));
         }
-        let done = self.bundler.feed(&self.header, bytes)?;
+        let done = match self.bundler.based {
+            Some(_) => self.bundler.feed_based(&self.header, n, bytes)?,
+            None => self.bundler.feed(&self.header, bytes)?,
+        };
         self.takes(done, false);
         self.fresh = true;
         Ok(())
@@ -146,10 +188,31 @@ impl Following {
 }
 
 impl<S: Store> Archiver<S> {
-    /// Where the newest minute starts that the store had as this run opened, while the run makes it again; none when
-    /// there is nothing to make again ([`Archiver::catching_up`]).
-    pub fn newest_found(&self) -> Option<i64> {
-        self.shelf.newest_found.filter(|_| self.shelf.catching)
+    /// What the store had as this run opened, while the run makes it again; none when there is nothing to make again
+    /// ([`Archiver::catching_up`]), or when an edge is followed already.
+    pub fn found(&self) -> Option<Found> {
+        let newest = self.shelf.newest_found;
+        let newest = newest.filter(|_| self.shelf.catching && self.following.said.is_none())?;
+        Some(Found { newest, base: None })
+    }
+
+    /// An open that makes its history again follows an edge from there on ([`Starts`]).
+    pub(super) fn starts(&mut self, starts: Starts<'_, S>) -> R<()> {
+        self.shelf.catching_up()?;
+        let base = self.based.as_ref().map(|(_, base)| base.bytes());
+        let base = base.transpose()?.map(|b| sha256(&b));
+        if let Some(Found { newest, .. }) = self.found()
+            && let Some(said) = starts(&self.shelf.store, Found { newest, base })?
+        {
+            self.follow(said);
+        }
+        Ok(())
+    }
+
+    /// Follows no edge any more, and lets go of what it made.
+    pub(super) fn unfollow(&mut self) -> R<()> {
+        self.following = Following::default();
+        self.shelf.drop_live()
     }
 
     /// From here until it has caught up the archiver names what an edge `said` to have made, too.
@@ -186,7 +249,7 @@ impl<S: Store> Shelf<S> {
             let md5 = directoryd::directory::store::md5(&b.stored);
             let tag = Tag(Some((b.stored.len() as u64, md5)));
             let start = b.start;
-            self.stale.insert(key.clone(), Found { start, tag });
+            self.stale.insert(key.clone(), super::Found { start, tag });
             days.entry(day_of(start)).or_default().push(Shelved {
                 start,
                 key,

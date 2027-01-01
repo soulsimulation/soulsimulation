@@ -2984,6 +2984,7 @@ fn a_forks_bundles_tell_nothing_of_a_kept_field() {
             Redactions::default(),
             closed.clone(),
             kept.clone(),
+            None,
         )
         .unwrap();
         for (n, raw) in raws.iter().enumerate() {

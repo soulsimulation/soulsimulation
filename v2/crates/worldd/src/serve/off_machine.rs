@@ -377,8 +377,8 @@ fn archive_parts(
     a.shelf.store.known()?;
     let mut catching = true;
     // The latest minutes come from a checkpoint meanwhile (`latest.rs`).
-    if let (Some(latest), Some(found)) = (&feed.latest, a.newest_found())
-        && let Some(said) = latest.starts(&feed.log.path, &feed.handover, found)
+    if let (Some(latest), Some(found)) = (&feed.latest, a.found())
+        && let Some(said) = latest.starts(found)
     {
         a.follow(said);
     }
@@ -1048,6 +1048,20 @@ pub(super) fn off_machine(
         place: Place::default(),
         latest: None,
     };
+    // What makes the latest minutes while an archiver makes the rest again (`latest.rs`).
+    let latest = {
+        let (closed, kept) = (closed_kinds.clone(), kept.clone());
+        |text| Latest {
+            log: dir.join("log"),
+            handover: Arc::clone(&handover),
+            checkpoints: dir.join("checkpoints"),
+            end,
+            header: built.header.clone(),
+            closed,
+            kept,
+            text,
+        }
+    };
     let archive = if let Some(base) = fork_base {
         // The opened archive's base is this one: `fork_archive_base` read the stored head's base, as the open does.
         based = true;
@@ -1058,7 +1072,13 @@ pub(super) fn off_machine(
         // one stays (#10936).
         let from = sim::checkpoint::First::default();
         origin = Some(from.clone());
+        let latest = latest(Some(Arc::clone(&text)));
         let mut opens = asking(again.clone(), move || {
+            // Its open makes the history again: the lists say first what they may not tell of, in the folder too.
+            let edge = |store: &Again, found| {
+                store.known()?;
+                Ok(latest.starts(found))
+            };
             let mut a = Archiver::open_based_keeping(
                 again.clone(),
                 "",
@@ -1066,6 +1086,7 @@ pub(super) fn off_machine(
                 words.redactions(),
                 closed_kinds.clone(),
                 kept.clone(),
+                Some(&edge),
             )?;
             from.let_go();
             archive_bridge(&store, &mut a, &header, first)?;
@@ -1113,13 +1134,7 @@ pub(super) fn off_machine(
         // ends the process by name, as before R17; what may pass is tried again ([`begins_anew`]), and once the archive
         // has been open no refusal of it ends the world (#9833).
         let (header, claimed) = (built.header.clone(), Arc::clone(&claimed));
-        let latest = Latest {
-            checkpoints: dir.join("checkpoints"),
-            end,
-            header: header.clone(),
-            closed: closed_kinds.clone(),
-            kept: kept.clone(),
-        };
+        let latest = latest(None);
         let mut opens = asking(again.clone(), move || {
             again.put("header", header.stored(), When::Absent)?;
             let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?

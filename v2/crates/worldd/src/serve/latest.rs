@@ -7,13 +7,16 @@
 //! the world, when the archiver has caught up. A fault of it costs only the time it would have saved.
 
 use super::*;
-use archive::live::{Edge, Said};
+use archive::live::{Edge, Found, Said};
 use replica::history::events::{ClosedKinds, KeptFields};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
 
 /// What an edge starts from.
+#[derive(Clone)]
 pub(super) struct Latest {
+    pub(super) log: PathBuf,
+    pub(super) handover: Arc<Handover>,
     /// The world's checkpoints.
     pub(super) checkpoints: PathBuf,
     /// The log's end when the world started: what is before it is on the disk.
@@ -22,6 +25,8 @@ pub(super) struct Latest {
     /// As the archiver's open has them ([`Archiver::keeping_fields`]).
     pub(super) closed: ClosedKinds,
     pub(super) kept: Option<KeptFields>,
+    /// The world's texts, whose redactions a fork's archive goes by.
+    pub(super) text: Option<Arc<sim::text::Store>>,
 }
 
 /// How often it looks for more records once it has come to the log's end.
@@ -45,29 +50,17 @@ impl From<Refusal> for Ended {
 }
 
 impl Latest {
-    /// Starts an edge for an archiver that makes again what the store had, its newest minute the one that starts at
-    /// `found`. None where no checkpoint spares the edge anything.
-    pub(super) fn starts(
-        &self,
-        log: &Path,
-        handover: &Arc<Handover>,
-        found: i64,
-    ) -> Option<Receiver<Said>> {
+    /// Starts an edge for an archiver that makes again what it `found` in the store. None where there is no checkpoint.
+    pub(super) fn starts(&self, found: Found) -> Option<Receiver<Said>> {
         if checkpoints(&self.checkpoints).is_empty() {
             return None;
         }
         let (tx, rx) = sync_channel(WAIT);
-        let latest = Latest {
-            checkpoints: self.checkpoints.clone(),
-            header: self.header.clone(),
-            closed: self.closed.clone(),
-            kept: self.kept.clone(),
-            ..*self
-        };
-        let (log, handover) = (log.to_path_buf(), Arc::clone(handover));
-        let run = move || match latest.run(&log, &handover, found, &tx) {
-            Ended::Unasked => {}
-            Ended::Fault(e) => {
+        let latest = self.clone();
+        let run = move || match latest.follows(found, &tx) {
+            Ok(never) => match never {},
+            Err(Ended::Unasked) => {}
+            Err(Ended::Fault(e)) => {
                 let _ = writeln!(
                     std::io::stderr(),
                     "worldd: the history's latest minutes wait for the rest of it: {}",
@@ -80,42 +73,40 @@ impl Latest {
         thread.spawn(run).ok().map(|_| rx)
     }
 
-    fn run(
-        &self,
-        log: &Path,
-        handover: &Handover,
-        found: i64,
-        tx: &SyncSender<Said>,
-    ) -> Ended {
-        match self.follows(log, handover, found, tx) {
-            Ok(never) => match never {},
-            Err(ended) => ended,
-        }
+    fn redactions(&self) -> Redactions {
+        let text = self.text.as_ref();
+        text.map(|t| t.redactions()).unwrap_or_default()
     }
 
     fn follows(
         &self,
-        log: &Path,
-        handover: &Handover,
-        found: i64,
+        found: Found,
         tx: &SyncSender<Said>,
     ) -> Result<std::convert::Infallible, Ended> {
         let began = Instant::now();
         // Durable records only, as the archiver's: those there at the start, and those handed on since.
-        let end = || handover.end().max(self.end);
-        let (mut edge, mut reader, mut at) = self.begins(log, found, end())?;
+        let end = || self.handover.end().max(self.end);
+        let redactions = self.redactions();
+        let (mut edge, mut reader, mut at) = self.begins(&found, &redactions, end())?;
         let (mut told, mut open) = (false, Instant::now());
         loop {
             let to = end();
             let mut read = false;
+            // What may no longer be told goes at once; the archiver makes its history again without it.
+            if self.redactions().hash() != redactions.hash() {
+                return Err(Ended::Fault(Refusal {
+                    name: "history-redacted",
+                    detail: "the texts that may be told have changed".into(),
+                }));
+            }
             while at < to {
                 let was = reader.at;
                 let (records, reached) = reader.batch(at, to)?;
                 if records.is_empty() && reader.at == was {
                     break;
                 }
-                for (_, bytes) in records.iter().filter(|(_, b)| !recorder::is_input(b)) {
-                    edge.feed(bytes)?;
+                for (n, bytes) in records.iter().filter(|(_, b)| !recorder::is_input(b)) {
+                    edge.feed(*n, bytes)?;
                 }
                 (at, read) = (at.max(reached), true);
                 if told && edge.waiting() > ANSWER {
@@ -145,10 +136,16 @@ impl Latest {
         }
     }
 
-    /// An edge from the newest checkpoint that has a whole minute no later than the one at `found`, so that nothing lies
+    /// An edge from the newest checkpoint that has a whole minute no later than the newest one `found`, so that nothing lies
     /// between what the store has and what the edge makes; else from the newest. With the reader of the log after it, and the
     /// record it goes on from.
-    fn begins(&self, log: &Path, found: i64, end: u64) -> Result<(Edge, LogReader, u64), Ended> {
+    fn begins(
+        &self,
+        found: &Found,
+        redactions: &Redactions,
+        end: u64,
+    ) -> Result<(Edge, LogReader, u64), Ended> {
+        let anchor = found.base.map(|_| found.newest);
         let mut newest = None;
         for path in checkpoints(&self.checkpoints) {
             // The writer of the next one may have removed it.
@@ -159,7 +156,7 @@ impl Latest {
                 continue;
             };
             let mut reader = LogReader {
-                path: log.to_path_buf(),
+                path: self.log.clone(),
                 at: r.root.log,
             };
             let from = match first_part(&mut reader, r.root.record, end) {
@@ -168,12 +165,20 @@ impl Latest {
                 from => from?,
             };
             let reader = LogReader {
-                path: log.to_path_buf(),
+                path: self.log.clone(),
                 at: r.root.log,
             };
-            let kept = (self.closed.clone(), self.kept.clone());
-            let edge = || Edge::new(&r.tree, &self.header, kept.0, kept.1);
-            if from.is_some_and(|at| Edge::first_whole(at) <= found) {
+            let edge = || {
+                let (closed, kept) = (self.closed.clone(), self.kept.clone());
+                match found.base {
+                    Some(_) => {
+                        let words = redactions.clone();
+                        Edge::based(&r.tree, &self.header, (closed, kept), words, found)
+                    }
+                    None => Edge::new(&r.tree, &self.header, closed, kept),
+                }
+            };
+            if from.is_some_and(|at| Edge::first_whole(at, anchor) <= found.newest) {
                 return Ok((edge(), reader, r.root.record));
             }
             if newest.is_none() {
