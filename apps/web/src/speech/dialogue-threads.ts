@@ -1,7 +1,7 @@
 import type {TalkLine} from '@souls/protocol';
 import {EDEN_PLACE_NAMES} from '../places/eden-place-names.ts';
 import {conversationColour} from './WorldSpectatorSpeech.ts';
-import {SoulChatLog} from './soul-chat.ts';
+import {saidAloud,SoulChatLog} from './soul-chat.ts';
 /** DLG2 dialogue threads: the spectator's edge feed (doc 26 §10: spectators see every channel) folded into
  * one thread per conversation. A private `converse` conversation is one thread; aloud `say` lines group into
  * one thread per local scene (same place, or the same people still talking). Presentation only: draws only
@@ -111,7 +111,7 @@ export function ingestDialogue(store:DialogueStore,messages:readonly DialogueEdg
    const t=aloudThread(store,kind,group,placeId,from.soulId,heardBy,at,tick);
    for(const h of heardBy)if(h!==from.soulId)t.hearers.set(h,Math.max(t.hearers.get(h)??0,at));
    addLine(t,{key,tick,at,soulId:from.soulId,name:from.name,text:said,replay});changed=true;
-   if(kind!=='inside')store.chat.add({key,kind:'said',tick,at,soulId:from.soulId,name:from.name,text:said,replay}); // (behind walls only those inside hear it)
+   if(saidAloud(m))store.chat.add({key,kind:'said',tick,at,soulId:from.soulId,name:from.name,text:said,replay});
   }else{
    const conversation=String(m.conversation);
    if(m.kind==='conversation.turn'){

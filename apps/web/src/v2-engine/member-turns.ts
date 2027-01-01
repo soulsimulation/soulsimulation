@@ -13,6 +13,7 @@
 // go to the bridge, which shows them in the dock as the old page showed a member its conversation.
 import { decode, encode } from 'cborg';
 import { session, watchSession } from '../account/auth-session.ts';
+import { onAir } from '../start/on-air.ts';
 import { Backoff, NothingOwned, v2MailboxPlace, viewToken, whenVisible, type MailboxPlace } from './owner-mailbox.ts';
 
 /** A private turn as a member's page reads it: its conversation, the body that spoke, when (µs) and its words. */
@@ -127,10 +128,10 @@ export class HeardSocket {
 }
 
 /** Hands `onHeard` the private turns the signed-in person's Souls hear on this v2 world, while it is signed in; again
- *  after each sign-in. Nothing on an old-engine world or a page that names no gateway. */
-export function memberTurns(onHeard: (h: Heard) => void, bodiesOf: (grants: string[]) => string[]): { stop(): void } {
-  const place = v2MailboxPlace();
-  if (!place) return { stop() {} };
+ *  after each sign-in. Nothing on an old-engine world or a page that names no gateway, and nothing on a page that goes out as a
+ *  live stream (`?onair=1`): whoever watches it is no member, so a signed-in owner's page never asks for the words there. */
+export function memberTurns(onHeard: (h: Heard) => void, bodiesOf: (grants: string[]) => string[], place = v2MailboxPlace()): { stop(): void } {
+  if (!place || onAir(location.search)) return { stop() {} };
   let sock: HeardSocket | null = null;
   let who: string | null = null;
   const restart = () => {

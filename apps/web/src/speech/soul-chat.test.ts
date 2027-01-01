@@ -29,6 +29,13 @@ test('a private or sealed conversation never comes in: no turn, no words, no sig
   assert.deepEqual(chatOf(said('Ada', 'behind this door', 1, { channel: { kind: 'enclosure', placeId: 'room' } })).rows, [], 'behind walls only those inside hear');
 });
 
+test('only channels known as public come in: one the page does not know, or a message marked private, stays out', () => {
+  const near = { kind: 'earshot', radius: 12 }, of = (more: object) => chatOf(said('Ada', 'hm', 1, more)).rows.length;
+  for (const channel of [{ kind: 'whisper' }, { kind: 'private' }, { kind: 'conversation', private: true }, { kind: 'conversation' }, { ...near, private: true }, { kind: 'audience' }, { kind: 'audience', base: { kind: 'enclosure', placeId: 'hall' } }, {}, null, undefined]) assert.equal(of({ channel }), 0, JSON.stringify(channel));
+  assert.equal(of({ private: true }), 0); assert.equal(of({ sealed: true }), 0);
+  assert.equal(of({}), 1); assert.equal(of({ channel: { kind: 'audience', base: near } }), 1);
+});
+
 test('what the live engine sends as public speech is what comes in', () => {
   const m = speechOf(talkOf({ speaker: 'n', at: 50_000, length: 1, ref: 'r', words: '<b>Hi</b>' }, 1, 's_Ada', 'Ada', 50_000, T0), 0);
   assert.deepEqual(chatOf(m as unknown as DialogueEdgeMessage).rows.map((r) => [r.name, r.text]), [['Ada', '<b>Hi</b>']], 'text stays text');
@@ -58,7 +65,7 @@ test('however long it runs the chat keeps a fixed number of lines, and one Soul 
 test('who comes later came to the world, once; who was there, or is back after the page slept, is no news', () => {
   const log = new SoulChatLog(), at = (names: string[], s: number) => log.present(names.map((n) => [n, n] as const), s * 20, T0 + s * 1000), news = () => log.rows.map((r) => r.name);
   at([], 0); at(['Ada'], 1); at(['Ada', 'Bo'], 5); assert.deepEqual(news(), []);
-  at(['Ada', 'Bo', 'Cy'], 30); at(['Ada', 'Bo'], 31); at(['Ada', 'Bo', 'Cy'], 40); assert.deepEqual(news(), [], 'not before it stays');
+  at(['Ada', 'Bo', 'Cy'], 30); at(['Ada', 'Bo', 'Cy'], 31); at(['Ada', 'Bo'], 32); at(['Ada', 'Bo', 'Cy'], 40); assert.deepEqual(news(), [], 'not before it stays');
   at(['Ada', 'Bo', 'Cy'], 44); assert.deepEqual(news(), ['Cy']);
   at(['Ada'], 60); at(['Ada', 'Bo', 'Cy'], 70); at(['Ada', 'Bo', 'Cy'], 80); assert.deepEqual(news(), ['Cy'], 'one the page lost and has again did not come twice');
   log.settle(T0 + 100_000); at(['Ada', 'Di'], 101); at(['Ada', 'Di'], 130); assert.deepEqual(news(), ['Cy']);

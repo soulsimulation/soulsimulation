@@ -108,7 +108,7 @@ const Group=memo(function Group({g,colour,lit,full,press}:{g:ChatGroup;colour:st
 /** The calm view: the page's own things are gone (SoulChat.css), the pointer too while it rests. Whoever drags, scrolls or presses a key has the
  *  camera at once; when nobody has touched it for a while, Broadcast goes on. */
 function Calm({cameraMode,handle}:{cameraMode:string|undefined;handle:WorldViewerHandle|null}){
- const {air}=useChatView(),touched=useRef(0),now=useRef({cameraMode,handle});now.current={cameraMode,handle};
+ const {air}=useChatView(),touched=useRef(performance.now()),now=useRef({cameraMode,handle});now.current={cameraMode,handle};
  const [awake,setAwake]=useState(false);
  useEffect(()=>{const c=document.documentElement.classList;c.add('calm-view');return()=>c.remove('calm-view','calm-rests');},[]);
  useEffect(()=>{

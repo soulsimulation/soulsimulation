@@ -11,7 +11,7 @@ export function WorldSpeechOverlay({root,sim,state,active,handle,worldName}:{roo
  const welcome=sim.conn.welcome,replica=sim.conn.replica;
  const nameOf=useCallback((id:string)=>replica.souls.get(id)?.name??'someone',[replica]);
  const poseOf=(id:string)=>{const s=replica.souls.get(id),p=s&&replica.entities[s.entityId]?.pose?.p;return p?[p[0],p[1],p[2]] as const:null;};
- const here=()=>[...replica.souls.values()].map(s=>{const state=s.body?.state,awake=!state||state==='awake';return {id:s.id,name:s.name,awake,doing:doingText(s.doing,(replica.entities[s.entityId] as {activity?:string}|undefined)?.activity,s.id)??''};});
+ const here=()=>state?.presentation==='history'?[]:[...replica.souls.values()].map(s=>{const state=s.body?.state,awake=!state||state==='awake';return {id:s.id,name:s.name,awake,doing:doingText(s.doing,(replica.entities[s.entityId] as {activity?:string}|undefined)?.activity,s.id)??''};});
  return <DialogueDock root={root} scope={welcome?JSON.stringify([welcome.worldId,welcome.epoch]):''} edge={sim.edge as unknown as readonly DialogueEdgeMessage[]|undefined} talk={sim.talk}
   state={state} active={active&&!!welcome} handle={handle??null} nameOf={nameOf} worldName={worldName} souls={replica.souls} here={here} poseOf={poseOf}/>;
 }

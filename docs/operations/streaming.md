@@ -177,4 +177,5 @@ adds to the page itself and logs that warning once.
 - `?onair=1&chat=1` shows the picture and Soul chat (what every Soul says aloud, anywhere in the world) and nothing else: no bar,
   no panels, no pointer at rest. A drag, the wheel or a key takes the camera; after 20 s without one Broadcast goes on.
   Subtitles or bubbles show as that browser was last set (the camera menu's "Conversation", on the page without `onair`).
+- On air the page never asks for the words of private conversations, so a browser signed in as an owner shows none either.
 - macOS only; one stream per machine.

@@ -7,6 +7,13 @@ export type ChatRow={key:string;kind:'said'|'came';tick:number;at:number;soulId:
  p?:readonly[number,number,number]|null;place?:string|null};
 /** What is kept, however long the page runs. */
 export const CHAT_ROWS=300;
+type Channel={kind?:unknown;private?:unknown;base?:unknown}|null|undefined;
+/** Whether a line may come into the chat: only what is known to be public (said to whoever is near, or to an audience in the open). Anything else,
+ *  a channel nobody has heard of too, stays out. */
+export function saidAloud(m:{readonly[k:string]:unknown}):boolean{
+ const ch=m.channel as Channel,open=(c:Channel)=>c?.kind==='earshot'&&!c.private;
+ return !m.private&&!m.sealed&&(open(ch)||ch?.kind==='audience'&&!ch.private&&open(ch.base as Channel));
+}
 /** Lines of one Soul shown in a row; more of them are folded. */
 export const CHAT_RUN=5;
 const GROUP_GAP_MS=5*60_000,SETTLE_MS=15_000,STAYS_MS=3_000;

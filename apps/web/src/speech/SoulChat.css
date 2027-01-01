@@ -14,13 +14,14 @@ html.soul-chat-open.calm-view{background:#0f100e}
  -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 1.6em);mask-image:linear-gradient(to bottom,transparent 0,#000 1.6em)}
 .chat-list:focus-visible{outline:2px solid #6fd6a8;outline-offset:-3px}
 .chat-rows{margin-top:auto;padding:1.2em 1.1em 1.1em}
-.chat-group{margin:0 0 .85em;overflow:clip;overflow-clip-margin:3px}
+.chat-group{margin:0 0 .85em;overflow:clip;overflow-clip-margin:1em}
 .chat-group:last-child{margin-bottom:0}
 .chat-group h3{display:flex;align-items:baseline;gap:.6em;margin:0 0 .1em;font:inherit;min-width:0}
+.chat-group h3>:first-child{flex:0 0 auto;max-width:65%} /* the name whole; a long place is cut */
 .chat-group h3 bdi{color:var(--soul);font-weight:650;overflow-wrap:anywhere}
 .human-world .soul-chat .chat-group h3 button{min-height:0;border:0;padding:0;background:none;font:inherit;text-align:left;border-radius:3px}
 .human-world .soul-chat .chat-group h3 button:hover{text-decoration:underline;text-decoration-color:var(--soul);text-underline-offset:3px}
-.chat-meta{display:flex;gap:.5em;min-width:0;margin-left:auto;color:var(--dim);font-size:.82em;white-space:nowrap}
+.chat-meta{display:flex;flex:1 1 0;justify-content:flex-end;gap:.5em;min-width:0;color:var(--dim);font-size:.82em;white-space:nowrap}
 .chat-place{overflow:hidden;text-overflow:ellipsis}
 .chat-meta time{flex:none;font-variant-numeric:tabular-nums}
 .chat-line{margin:0 0 0 calc(-.65em - 2px);padding:.08em 0 .08em .65em;border-left:2px solid transparent;overflow-wrap:anywhere;unicode-bidi:isolate;transition:border-color .3s ease}
