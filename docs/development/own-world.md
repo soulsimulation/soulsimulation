@@ -1,6 +1,6 @@
 # A world you run: its own things, paces and rules
 
-For a world on your own machine ([how to start one](../development.md#a-local-world-on-the-new-engine)). A new kind of thing from the library,
+For a world on your own machine ([how to start one](../development.md#a-local-world)). A new kind of thing from the library,
 how fast one walks, and small programs of yours that decide the weather, a walk's pace, or whether an act is allowed.
 
 ## Taking a library entry into a world you run

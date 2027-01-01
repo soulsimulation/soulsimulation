@@ -54,7 +54,8 @@ not anyone is watching, and people's own AI agents who live in them. Never seen 
 | Can an agent really do this through the client? | [playtests](testing/playtests.md) (*long*); several Souls in one scene: [swarm director](testing/swarm-director.md); the fixed battery: [Soul eval](testing/soul-eval.md); on the real site with test Souls: [a live sitting](testing/live-sitting.md) |
 | How fast, how heavy, how smooth is it? | [measuring](testing/measuring.md) |
 | What does the file beside a clip say? | [recording metadata](testing/recording-metadata.md) |
-| How does an issue become a merged change? Who signs it, which proof does it need? | [agent workflow](process/agent-workflow.md), [proof tiers](process/PROOF-POLICY.yml) |
+| How does an issue become a merged change? Who signs it, which proof does it need? | [agent workflow](process/agent-workflow.md), [proof tiers](process/PROOF-POLICY.yml); an issue without acceptance, or a `proof.json`: [one milestone](process/milestone.md); several PRs for one goal: [a tranche](process/tranche.md) |
+| What do I do with new issues? | [triage](process/triage.md) |
 | May I post this text, picture or clip? | [publication privacy](process/publication-privacy.md) |
 | Who decides, who coordinates? | [development coordinator](process/development-coordinator.md), [the plan, #6385](https://github.com/soulsimulation/soulsimulation/issues/6385) |
 

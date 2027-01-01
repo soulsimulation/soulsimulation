@@ -1,6 +1,6 @@
 ---
 name: finish
-description: Take a change that already works and turn it into a finished pull request — find and fix real bugs, strip scaffolding and dead code, simplify the structure, loop the verification gate until it is green, prove the change at its proof tier (tests, clip, playtest), sweep the docs, add a changelog fragment, then commit, push and open or update the PR via gh api with the tier stated. Use when a feature, fix or refactor works and should be "finished", "cleaned up and shipped", "made PR-ready", or given a final review before the PR. Not for reviewing someone else's PR and not for mid-build spot checks.
+description: Use when a feature, fix or refactor works and should be "finished", "cleaned up and shipped", "made PR-ready", or given a final review before the PR. Finds and fixes real bugs, strips scaffolding and dead code, simplifies, loops the checks until green, proves the change at its tier (tests, clip, playtest), sweeps the docs, adds a changelog fragment, then commits, pushes and opens or updates the PR via gh api with the tier stated. Not for reviewing someone else's PR and not for mid-build spot checks.
 ---
 
 # finish — turn a working change into a finished PR

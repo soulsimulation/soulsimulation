@@ -1,6 +1,6 @@
 ---
 name: proof
-description: Record the proof clip a T2+ change needs — one uncut, real-speed Playwright video of the changed user journey on a local fake-mind world, with a scrub bar and timecode burned in, desktop and (when layout changed) phone — then attach it to the pull request without committing video into the repo. Use when a change is tier T2 or higher, when a PR or issue asks for a clip, when the finish skill reaches its proof step, or when reproducing a bug on camera for triage.
+description: Use when a change is tier T2 or higher, when a PR or issue asks for a clip, when the finish skill reaches its proof step, or when reproducing a bug on camera. Records one uncut, real-speed Playwright video of the changed user journey on a local fake-mind world, with a scrub bar and timecode burned in, desktop and (when layout changed) phone, then attaches it to the pull request without committing video into the repo.
 ---
 
 # proof — an uncut clip of the changed journey
@@ -184,7 +184,7 @@ node tools/proof/upload.mjs --pr $N --proof .e2e/journal/$ISSUE/proof.json .e2e/
   (+ `SIM_PROOF_UPLOAD_TOKEN`) switches to another endpoint.
 - With `--proof`, clip and image links are written into proof.json `media[]`, other files (logs, JSON) into
   `files[]`, and proof.json is uploaded last. Paste its link
-  and the clip links into the PR's Proof section. The `journal` skill covers proof.json.
+  and the clip links into the PR's Proof section. [One milestone](../../../docs/process/milestone.md#5-proofjson-and-upload) covers proof.json.
 - With `--proof`, a clip's `uncut`, `realSpeed`, `seconds`, `viewport` and caption come from its recorder sidecar where
   proof.json leaves them unset; what you stated is never overwritten, so write `uncut: false` and it stays. A clip whose
   `uncut` or `realSpeed` would stay unset is refused before anything is uploaded (`proof.media-incomplete`): keep the

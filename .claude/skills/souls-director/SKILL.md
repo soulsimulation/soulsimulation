@@ -1,6 +1,6 @@
 ---
 name: souls-director
-description: Direct several Souls live in a Souls world from a chat session. Use when asked to "direct a scene/cast", "have Alice, Bob and Carol meet at the bandstand", "run three Souls", "look after five Souls", "tell <Soul> to …" mid-run, or to end such a run. Plain direction is the client's own `help director` pages; the measured playtest mode (dev world, harness, verdicts, T3 scenario playtests) is in MEASURED.md and is only for playtests someone explicitly asks to measure.
+description: Use when asked to "direct a scene/cast", "have Alice, Bob and Carol meet at the bandstand", "run three Souls", "look after five Souls", "tell <Soul> to …" mid-run, or to end such a run. Directs several Souls live in a Souls world from a chat session. Plain direction is the client's own `help director` pages; the measured playtest mode (dev world, harness, verdicts, T3 scenario playtests) is in MEASURED.md and is only for playtests someone explicitly asks to measure.
 ---
 
 # souls-director

@@ -452,7 +452,7 @@ export function renderComment(result, { required = [], files = [], raisedByLabel
   const advice = result.problems.filter(p => !req.problems.some(q => q === p || q.endsWith(`: ${p}`)));
   if (advice.length) out.push('', '**Advice** (warnings: fix what is worth fixing; none of these fails `proof-ok`)', ...advice.map(p => `- ${p}`));
   if (result.warnings.length) out.push('', '**Warnings**', ...result.warnings.map(w => `- ${w}`));
-  out.push('', '<sub>Updated on every edit, push, label and review. How to fill it: `.claude/skills/journal/SKILL.md`. T4, and the pages only the maintainer merges, also need the maintainer\'s sign-off (`tools/proof/gate.mjs`). A maintainer can waive with the `proof:waived` label.</sub>');
+  out.push('', '<sub>Updated on every edit, push, label and review. How to fill it: `docs/process/milestone.md`. T4, and the pages only the maintainer merges, also need the maintainer\'s sign-off (`tools/proof/gate.mjs`). A maintainer can waive with the `proof:waived` label.</sub>');
   const comment = out.join('\n');
   assertPublishable(comment);
   return comment;

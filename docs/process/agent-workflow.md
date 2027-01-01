@@ -30,7 +30,8 @@ authorization. Keep speculative alternatives and non-goals in the design doc.
 ## The issue
 
 Work starts from a GitHub issue: a bug, a feature or a playtest finding. Triage labels it with an area and a proof
-tier, tries a reproduction on a fake-mind world, and marks it ready for an agent or for the maintainer's decision.
+tier, tries a reproduction on a fake-mind world, and marks it ready for an agent or for the maintainer's decision
+([how to triage](triage.md)).
 
 - **Ready.** `agent:ready` means that the outcome and acceptance are clear, the required evidence is known, dependencies
   permit work and the necessary resources and authority exist. Imported or old issues need a current-main check before
@@ -150,8 +151,8 @@ advisory:
 
 `node tools/proof/acceptance.mjs check` gives advice on a body locally, and with `--strict` reports a full journal entry as
 pass or fail. No check on GitHub reads a body for device details: run the
-[publication check](publication-privacy.md) on it before you post. The `journal` skill walks an agent through one
-milestone; the `epic` skill runs a bounded tranche with review stops only when requested.
+[publication check](publication-privacy.md) on it before you post. When an issue has no acceptance yet, or you write a full entry with
+a `proof.json`: [one milestone](milestone.md). When a goal needs several PRs: [a tranche](tranche.md).
 
 **Who did what.** Record who executed a change, who reviewed it and who authorized its release separately. A GitHub account
 name, commit trailer or green check alone does not establish human review. The PR should concisely identify the agent

@@ -7,7 +7,7 @@ From nothing to one running test, a local world, and your change in it. The fold
 |---|---|
 | start a task: a worktree, and what it lacks | [A worktree for one task](#a-worktree-for-one-task) |
 | run one test, in JavaScript or Rust | [One test](#one-test); which checks a change needs: [testing](testing.md) |
-| have a world on your machine | [A local world](#a-local-world-on-the-new-engine); pairing, the page, the options: [local world](development/local-world.md) |
+| have a world on your machine | [A local world](#a-local-world); pairing, the page, the options: [local world](development/local-world.md) |
 | walk a Soul about in your change | [Try an engine change](#try-an-engine-change); downloads, its creator, pictures before and after, keeping it: [a copy in full](development/engine-change.md) |
 | give a world you run a new thing, its own weather, pace or refusals | [its own things, paces and rules](development/own-world.md) |
 | know why the engine is or is not built again | [engine builds](development/engine-change.md#engine-builds-on-your-machine) |
@@ -66,7 +66,7 @@ A Rust test compiles its crate and everything under it first, which takes minute
 needs only this checkout, `rustup` and a C compiler, so it may run on any machine: if the people you work with name one for
 builds, run it there. Without one, push the branch: `ci` runs the tests of the area you changed. A test marked `#[ignore = "…"]` says in its reason what it waits for, and `-- --ignored` runs it.
 
-## A local world on the new engine
+## A local world
 
 ```sh
 v2/tools/dev/run.sh --port 7400 --dir .local/dev
