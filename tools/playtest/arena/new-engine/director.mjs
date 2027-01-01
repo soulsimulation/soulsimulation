@@ -69,6 +69,15 @@ export async function offerOf(v2, id, verb = null) {
   return (verb && offers.find((o) => o.name === verb && o.act)?.act) ?? offers.find((o) => o.name !== 'walk' && o.act)?.act ?? id;
 }
 
+/** What a `resolve` step reads its words as: the act for the first thing the client's `find` gives for them (`offerOf`), or
+ *  the place itself for words that name a walk (`placeIn`). → {act, answer}; `act` null when nothing is found. */
+export async function actFor(v2, words) {
+  const to = /^(?:walk|go) (?:over )?to (.+)$/i.exec(words);
+  if (to) { const place = await placeIn(v2, to[1]); return { act: place?.id ?? null, answer: { found: place ? [place] : [] } }; }
+  const answer = await v2.cli('find', ...words.split(/\s+/)), first = answer?.found?.[0]?.id ?? null;
+  return { act: first && await offerOf(v2, first), answer };
+}
+
 /** A calendar entry's kind (`eden:calendar_entry@…`, content/kinds/calendar/entry.json). */
 export const calendarKind = (k) => /:calendar_entry(@|$)/.test(String(k ?? ''));
 
@@ -122,7 +131,8 @@ export function worldAt(nodes, id) {
   return p.map((v) => v / 1e6);
 }
 
-export function newEngineModules({ log = () => {} } = {}) {
+/** `pair`: what pairs a seat's Soul (a test hands in its own). */
+export function newEngineModules({ log = () => {}, pair = pairSeat } = {}) {
   let world = null, viewer = null;
   const sent = new Map(); // soul → [message ids], newest last
   const bodies = new Map(); // soul → its body's client id, as its own copy has it
@@ -171,10 +181,22 @@ export function newEngineModules({ log = () => {} } = {}) {
       let v2 = null, looping = false, stopped = false;
       const handled = new Set(), transcript = join(dir, 'turns.jsonl'), skipped = [];
       const note = (rec) => appendFileSync(transcript, JSON.stringify({ t: new Date().toISOString(), ...rec }) + '\n');
-      /** One script step in the new client's words, run: → {skipped} | {error} | {words, answer, refused}. */
-      async function runStep(step, prev = null, message = null) {
-        let words = newWords(stepArgs(step));
-        if (words.skip) { note({ message, step: stepArgs(step), skipped: words.skip }); skipped.push(words.skip); return { skipped: words.skip }; }
+      const open = [];   // the messages a rule with `close: "open"` left open, oldest first
+      /** One script step in the new client's words, run: → {skipped} | {error} | {words, answer, refused}; a `resolve` also
+       *  gives {resolved}, the act its words read as, which later steps of its rule name as `{resolved}`. */
+      async function runStep(step, prev = null, message = null, resolved = null) {
+        let args = stepArgs(step);
+        if (args[0] === 'resolve') {
+          const { act, answer } = await actFor(v2, args.slice(1).join(' '));
+          note({ message, step: args, answer, resolved: act });
+          return { words: args, answer, refused: !act, resolved: act };
+        }
+        if (args.some((a) => a.includes('{resolved}'))) {
+          if (!resolved) { const error = 'unresolved {resolved}: no resolve step before it found anything'; note({ message, step: args, error }); return { error }; }
+          args = args.map((a) => a.replaceAll('{resolved}', resolved));
+        }
+        let words = newWords(args);
+        if (words.skip) { note({ message, step: args, skipped: words.skip }); skipped.push(words.skip); return { skipped: words.skip }; }
         if (words.steps) {   // a plan: each act in turn, until one is refused
           let r = null;
           for (const st of words.steps) { r = await runStep(st, prev, message); if (r.error || r.refused) break; prev = r.answer; }
@@ -220,16 +242,19 @@ export function newEngineModules({ log = () => {} } = {}) {
         const rule = matchRule(s.script, m.text);
         note({ message: m.id, text: m.text, rule: rule?.match ?? null });
         if (!rule) { await v2.cli('ack', m.id, s.script.unmatched ?? 'no scripted response', '--close', 'failed'); return; }
+        // the owner changed the plan: what earlier rules left open ends here, failed, with this rule's words
+        if (rule.supersede) for (const id of open.splice(0)) note({ message: id, supersededBy: m.id, answer: await v2.cli('ack', id, rule.supersede, '--close', 'failed') });
         await v2.cli('ack', m.id, rule.ack ?? 'On it.');
-        let ok = true, prev = null;
+        let ok = true, prev = null, resolved = null;
         for (const step of rule.do ?? []) {
-          const r = await runStep(step, prev, m.id);
+          const r = await runStep(step, prev, m.id, resolved);
           if (r.skipped) continue;
           if (r.error) { ok = false; break; }
-          prev = r.answer;
+          prev = r.answer; if ('resolved' in r) resolved = r.resolved;
           if (r.refused && (stepOptions(step)?.onRefused ?? 'fail') !== 'continue') { ok = false; break; }
         }
-        if (rule.close !== 'open') await v2.cli('ack', m.id, (rule.result ?? (ok ? 'Done' : 'Could not')).slice(0, 140), '--close', ok ? 'done' : 'failed');
+        if (rule.close === 'open' && ok) { open.push(m.id); return; }   // a failed step leaves nothing going on to keep it open for
+        await v2.cli('ack', m.id, (rule.result ?? (ok ? 'Done' : 'Could not')).slice(0, 140), '--close', ok ? 'done' : 'failed');
       }
       const self = {
         info, dir, rails: null, budgetRefused: null, skipped, commands: () => join(dir, s.id, 'commands.jsonl'),
@@ -239,7 +264,7 @@ export function newEngineModules({ log = () => {} } = {}) {
          *  an item's other Soul's `steps` and `poke`. → {skipped} | {error} | {words, answer, refused} */
         step: (step) => runStep(step),
         async onboard() {
-          v2 = await pairSeat({ world, dir, label: s.id, owner: s.id, name: info.soulName });
+          v2 = await pair({ world, dir, label: s.id, owner: s.id, name: info.soulName });
           info.body = (await v2.join()).body; info.soulId = v2.soul; bodies.set(v2.soul, info.body); names.set(v2.soul, info.soulName);
           note({ onboard: true, soul: v2.soul, body: info.body });
           return { ok: !!info.body, soulId: v2.soul, soulName: info.soulName };

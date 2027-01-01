@@ -53,7 +53,7 @@ export function seatStats(turns, transcript, sinceMs, untilMs = Infinity) {
 
 // ---- the observer: what the public Soul view says, and the battery's checks
 
-/** One sample of /v1/edge/public/souls/<id>: where the body is, its posture and activity, its receipts. */
+/** One sample of a Soul's public view as `judge` reads it (battery.mjs makes its own from the stream): where the body is, its posture and activity, its receipts. */
 export function observe(pub) {
   const self = pub?.self ?? {};
   return { placeIds: (self.placePath ?? []).map((p) => p?.id).filter(Boolean), place: self.placePath?.[0]?.id ?? null, posture: self.bodyState?.posture ?? null,
