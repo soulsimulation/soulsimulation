@@ -53,26 +53,32 @@ function coloursOf(def: Def | null, key = ''): Record<string, unknown> {
   let given: Record<string, unknown> = {}; const from = key.indexOf('{'), to = key.indexOf('}'); if (from >= 0 && to > from) try { given = JSON.parse(key.slice(from, to + 1)) as Record<string, unknown>; } catch { /* its key says none */ }
   return { ...def?.palette, ...Object.fromEntries(Object.entries(given).filter(([, v]) => typeof v === 'string' && v.startsWith('#'))) };
 }
-/** What the scene scatters, by the thing it belongs to; looked through once each, and again when it has other parts. */
+/** What the scene scatters, by the thing it belongs to; looked through once each, and again when parts of it came or went, which each
+ *  thing says itself: asked in every picture, all things of a town cost more than all else here. */
 class Scattered {
-  private readonly known = new WeakMap<THREE.Object3D, { ids: number[]; meshes: THREE.InstancedMesh[] }>();
-  meshes(world: THREE.Object3D): THREE.InstancedMesh[] {
-    const out: THREE.InstancedMesh[] = [];
-    for (const thing of world.children) {
+  private readonly known = new Map<THREE.Object3D, THREE.InstancedMesh[]>();
+  /** Nothing came or went since it last looked. */
+  still = false;
+  readonly world: THREE.Object3D;
+  constructor(world: THREE.Object3D) { this.world = world; this.listen(world, true); }
+  private listen(o: THREE.Object3D, on: boolean) { for (const said of ['childadded', 'childremoved'] as const) if (on) o.addEventListener(said, this.told); else o.removeEventListener(said, this.told); }
+  private readonly told = ({ target, child }: { target: THREE.Object3D; child: THREE.Object3D }) => {
+    this.still = false; for (const o of [target, target.parent, child]) if (o && this.known.has(o)) this.forget(o);
+  };
+  private forget(thing: THREE.Object3D) { this.known.delete(thing); for (const o of [thing, ...thing.children]) this.listen(o, false); }
+  meshes(): THREE.InstancedMesh[] {
+    const out: THREE.InstancedMesh[] = []; this.still = true;
+    for (const thing of this.world.children) {
       let had = this.known.get(thing);
-      if (!had || !this.same(thing, had.ids)) { const parts = [...thing.children, ...thing.children.flatMap((c) => c.children)], meshes = [thing, ...parts].filter((o): o is THREE.InstancedMesh => (o as THREE.InstancedMesh).isInstancedMesh && o.userData.scatter === true); this.known.set(thing, had = { ids: parts.map((o) => o.id), meshes }); }
-      for (const m of had.meshes) out.push(m);
+      if (!had) {
+        had = [thing, ...thing.children, ...thing.children.flatMap((c) => c.children)].filter((o): o is THREE.InstancedMesh => (o as THREE.InstancedMesh).isInstancedMesh && o.userData.scatter === true);
+        this.known.set(thing, had); for (const o of [thing, ...thing.children]) this.listen(o, true);
+      }
+      for (const m of had) out.push(m);
     }
     return out;
   }
-  /** Are all parts still those it saw? Cheap: numbers are compared, nothing is made. */
-  still(world: THREE.Object3D): boolean { for (const thing of world.children) { const had = this.known.get(thing); if (!had || !this.same(thing, had.ids)) return false; } return true; }
-  /** The very same parts, not only as many: a thing that is drawn anew is taken down and put back in one go. */
-  private same(thing: THREE.Object3D, ids: readonly number[]) {
-    let n = 0; for (const c of thing.children) if (c.id !== ids[n++]) return false;
-    for (const c of thing.children) for (const o of c.children) if (o.id !== ids[n++]) return false;
-    return n === ids.length;
-  }
+  dispose() { this.listen(this.world, false); for (const thing of [...this.known.keys()]) this.forget(thing); }
 }
 
 /** Draws nothing of a mesh, and leaves it to rays, bounds and whoever else reads the scene: its count is 0 for the length
@@ -371,8 +377,8 @@ export function grownPlants(): LookFrame {
   let kinds = new Map<string, Kind>(), seen = -1, wanted: readonly GrownKind[] | null = null, surfaces: Surfaces | null = null, seer: THREE.Camera | null = null, away: GrowAway | null = null; const sight = new Sight(), nearest = new Nearest();
   /** What is scattered is asked for again now and then, and at once when parts came or went: a wood that comes to rest in the
    *  next picture is drawn from a shared mesh, which is covered already. */
-  let scattered: Scattered | null = null, due = 0, shared: THREE.Object3D | undefined, around: THREE.Object3D | undefined;
-  const clear = () => { away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); if (surfaces) for (const m of Object.values(surfaces)) m.dispose(); surfaces = null; seen = -1; wanted = null; foreseen = false; scattered = null; due = 0; shared = around = undefined; };
+  let scattered: Scattered | null = null, due = 0, shared: THREE.Object3D | undefined;
+  const clear = () => { away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); if (surfaces) for (const m of Object.values(surfaces)) m.dispose(); surfaces = null; seen = -1; wanted = null; foreseen = false; scattered?.dispose(); scattered = null; due = 0; shared = undefined; };
   /** Looked for through the whole scene once, not in every frame; again when it has left the scene. */
   let pools: THREE.Object3D | undefined;
   const instancerIn = (scene: THREE.Scene) => { let top: THREE.Object3D | null = pools ?? null; while (top && top !== scene) top = top.parent; if (!top) pools = scene.getObjectByName('entity-instances'); return pools?.userData.instancer as EntityInstancer | undefined; };
@@ -412,10 +418,11 @@ export function grownPlants(): LookFrame {
       seer = camera;
       const instancer = instancerIn(scene); if (!instancer) return;
       const fresh = tend(instancer, shot, performance.now() + (shot ? Infinity : arrivalOver() ? GROW_MS : BEHIND_MS));
-      if (--due < 0 || fresh || seen !== instancer.revision || (around && scattered && !scattered.still(around))) {
-        due = 20; const world = around = scene.getObjectByName('entity-world'), taken = new Set<GrownKind>();
+      if (--due < 0 || fresh || seen !== instancer.revision || (scattered && !scattered.still)) {
+        due = 20; const world = scene.getObjectByName('entity-world'), taken = new Set<GrownKind>();
         shared = world?.children.find((o) => o.name === 'scatter pools');
-        if (world) for (const k of kinds.values()) if (k.rule.also && !taken.has(k.rule)) { taken.add(k.rule); if (k.standIn((scattered ??= new Scattered()).meshes(world))) { instancer.revision++; due = 0; } }   // it may be moving still: looked at again in the next picture
+        if (scattered && scattered.world !== world) { scattered.dispose(); scattered = null; }
+        if (world) for (const k of kinds.values()) if (k.rule.also && !taken.has(k.rule)) { taken.add(k.rule); if (k.standIn((scattered ??= new Scattered(world)).meshes())) { instancer.revision++; due = 0; } }   // it may be moving still: looked at again in the next picture
       }
       const moved = seen !== instancer.revision;
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)) * (camera.zoom || 1);

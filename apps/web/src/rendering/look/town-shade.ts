@@ -34,7 +34,8 @@ const PUT = /* glsl */`${WHEN}
 	vTown.z += uTownMap.z - uTownMap.w / max( abs( dot( shadowWorldNormal, normalize( vec3( uTownAt[ 0 ].z, uTownAt[ 1 ].z, uTownAt[ 2 ].z ) ) ) ), 0.3 );
 #endif`;
 /** `townRead` is the page's own sixteen reads (../WorldLook.ts) at the same places, in fewer words: the page's two maps are 2048 texels wide or more
- *  wherever this is, so its five reads for small ones are left out, and a turn by the golden angle from read to read takes the place of sixteen sines. */
+ *  wherever this is, so its five reads for small ones are left out, and a turn by the golden angle from read to read takes the place of sixteen sines.
+ *  A surface may ask for fewer (`SUN_READS`: a crown's leaves, plant-surface.ts). */
 const GLSL = /* glsl */`${WHEN}
 #define LOOK_SUN_SHADE townSunShade()
 #ifndef SUN_READS
