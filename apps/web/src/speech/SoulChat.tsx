@@ -18,6 +18,7 @@ export const CAMERA_IDLE_MS=20_000;
 const POINTER_MS=2_500;
 type Point=readonly[number,number,number];
 type Places=(p:Point)=>string|null;
+export type Here={id:string;name:string;doing:string;awake:boolean};
 
 export const useChatView=():ChatView=>useSyncExternalStore(onChatView,chatView,chatView);
 const clock=(at:number)=>new Date(at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
@@ -32,7 +33,7 @@ export function ChatButtons(){
 }
 
 /** Everything said aloud in the world, beside the picture; on a phone over its lower part. */
-export function SoulChat({log,version,tick,worldName,handle,cameraMode,poseOf}:{log:SoulChatLog;version:number;/** The tick of the picture; null: none yet. */tick:number|null;worldName:string;handle:WorldViewerHandle|null;cameraMode:string|undefined;poseOf:(soulId:string)=>Point|null}){
+export function SoulChat({log,version,tick,worldName,handle,cameraMode,poseOf,here}:{log:SoulChatLog;version:number;/** The tick of the picture; null: none yet. */tick:number|null;worldName:string;handle:WorldViewerHandle|null;cameraMode:string|undefined;poseOf:(soulId:string)=>Point|null;/** Who is in the world now, and what each does in the page's own words. */here:readonly Here[]}){
  const {calm,air}=useChatView();
  const [open,setOpen]=useState<ReadonlySet<string>>(new Set()),[full,setFull]=useState<ReadonlySet<string>>(new Set());
  const [places,setPlaces]=useState<{of:Places}|null>(null);
@@ -68,11 +69,20 @@ export function SoulChat({log,version,tick,worldName,handle,cameraMode,poseOf}:{
   <aside className={`soul-chat${air?' air':''}`} aria-label="Soul chat">
    <header className="chat-head"><b>Soul chat</b><span>{worldName}</span>{!air&&<button type="button" className="chat-close" aria-label="Close Soul chat" title="Close" onClick={()=>{if(calm)watchCalmly(false);openChat(false);}}>×</button>}</header>
    <div className="chat-list" ref={list} onScroll={onScroll} tabIndex={air?undefined:0} role="log" aria-live="off" aria-label="Lines, newest last">
-    <div className="chat-rows">{groups.length?groups.map(g=><Group key={g.key} g={g} colour={colours.get(g.soulId)!} lit={g.lines.find(r=>lit.has(r.key))?.key??null} full={full} fresh={now-g.lines.at(-1)!.at<4_000} press={press}/>):<p className="chat-empty">Quiet just now. What Souls say aloud, anywhere in the world, shows here.</p>}</div>
+    <Roster here={here} press={press}/>
+    <div className="chat-rows">{groups.length?groups.map(g=><Group key={g.key} g={g} colour={colours.get(g.soulId)!} lit={g.lines.find(r=>lit.has(r.key))?.key??null} full={full} fresh={now-g.lines.at(-1)!.at<4_000} press={press}/>):<p className="chat-empty">Nobody is talking just now.</p>}</div>
    </div>
    {unread>0&&!air&&<button type="button" className="chat-new" onClick={jump}>{unread} new line{unread===1?'':'s'} ↓</button>}
   </aside>
  </>;
+}
+
+/** Who is here now, at the chat's head: it fills a quiet chat, and the talk carries it up and out of sight. */
+const ROSTER=12;
+function Roster({here,press}:{here:readonly Here[];press:Press}){
+ if(!here.length)return null;
+ const all=[...here].sort((a,b)=>Number(b.awake)-Number(a.awake)||a.name.localeCompare(b.name)),shown=all.slice(0,all.length>ROSTER+1?ROSTER:undefined);
+ return <section className="chat-here" aria-label="Here now"><h3>Here now</h3><ul>{shown.map(s=><li key={s.id} data-rests={s.awake?undefined:''} style={{'--soul':soulColours.liked(s.id)} as CSSProperties}>{press?<button type="button" title={`Follow ${s.name}`} onClick={()=>press.follow(s.id)}><bdi>{s.name}</bdi></button>:<bdi>{s.name}</bdi>}<span>{s.doing}</span></li>)}</ul>{all.length>shown.length&&<p>and {all.length-shown.length} more</p>}</section>;
 }
 
 type Press={follow:(id:string)=>void;look:(r:ChatRow)=>void;unfold:(key:string)=>void;whole:(key:string)=>void}|null;

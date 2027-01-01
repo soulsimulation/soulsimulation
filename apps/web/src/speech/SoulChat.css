@@ -23,7 +23,7 @@ html.soul-chat-open.calm-view{background:#0f100e}
 .chat-meta{display:flex;gap:.5em;min-width:0;margin-left:auto;color:var(--dim);font-size:.82em;white-space:nowrap}
 .chat-place{overflow:hidden;text-overflow:ellipsis}
 .chat-meta time{flex:none;font-variant-numeric:tabular-nums}
-.chat-line{margin:0;padding:.08em 0 .08em .65em;border-left:2px solid transparent;margin-left:-.65em;overflow-wrap:anywhere;unicode-bidi:isolate;transition:border-color .3s ease}
+.chat-line{margin:0 0 0 calc(-.65em - 2px);padding:.08em 0 .08em .65em;border-left:2px solid transparent;overflow-wrap:anywhere;unicode-bidi:isolate;transition:border-color .3s ease}
 .chat-line.lit{border-left-color:var(--soul)}
 .chat-line[data-look]{cursor:pointer}
 .chat-line[data-look]:hover{background:#ffffff0a;border-radius:0 4px 4px 0}
@@ -33,6 +33,15 @@ html.soul-chat-open.calm-view{background:#0f100e}
 .chat-came{margin:0 0 .85em;color:var(--dim)}
 .chat-came bdi{color:var(--soul)}
 .chat-came time{font-size:.82em;margin-left:.3em}
+.chat-here{padding:1.5em 1.1em 1.6em;color:var(--dim)}
+.chat-here h3{margin:0 0 .5em;font:inherit;font-size:.9em}
+.chat-here ul{list-style:none;margin:0;padding:0;display:grid;gap:.34em}
+.chat-here li{display:flex;align-items:baseline;gap:.6em;min-width:0}
+.chat-here bdi{color:var(--soul);font-weight:600;overflow-wrap:anywhere}
+.chat-here li[data-rests] bdi{opacity:.55}
+.chat-here li span{margin-left:auto;min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-here p{margin:.5em 0 0}
+.human-world .soul-chat .chat-here button{flex:none;max-width:60%;min-height:0;border:0;padding:0;background:none;font:inherit;text-align:left}
 .chat-empty{margin:0;color:var(--dim)}
 .human-world .soul-chat .chat-new{position:absolute;left:50%;bottom:calc(14px + var(--sa-b));transform:translateX(-50%);min-height:34px;padding:5px 14px;border:0;border-radius:999px;background:var(--fg);color:#131411;font-size:13px;font-weight:600;box-shadow:0 3px 14px #0008}
 .chat-buttons{display:flex;align-items:center;gap:8px}
@@ -40,9 +49,9 @@ html.soul-chat-open.calm-view{background:#0f100e}
 
 /* in a live stream: read at 1920x1080 after the video has been pressed together, and on half a screen */
 html.soul-chat-open:has(.soul-chat.air){--soul-chat:max(360px,25vw)}
-.soul-chat.air{--size:max(18px,1.2vw);--bg:#111210;--fg:#f1f1ea;--dim:#a9a99f}
+.soul-chat.air{--size:max(18px,1.2vw);--bg:#111210;--fg:#f1f1ea;--dim:#96968c}
 .soul-chat.air .chat-list{overflow:hidden;scrollbar-width:none}
-.soul-chat.air .chat-meta,.soul-chat.air .chat-came time,.soul-chat.air .chat-more{font-size:max(20px,.88em)}
+.soul-chat.air .chat-meta,.soul-chat.air .chat-came time,.soul-chat.air .chat-more,.soul-chat.air .chat-here h3{font-size:max(20px,.88em)}
 
 /* the calm view: the picture and the chat. What covers the world until it is drawn stays */
 html.calm-view .human-world>*:not(.world-scene,.subtitles,.soul-chat,.calm-leave,:has(.viewer-arrival)),
