@@ -4,9 +4,9 @@ Every world runs on the new engine, `v2/` (`worldd`, its rules in `v2/crates/sim
 the eleven trunk contracts in [TRUNK.md](../../v2/docs/TRUNK.md), among them the [world model](../../v2/docs/world-model.md),
 [intents](../../v2/docs/intents.md), [time](../../v2/docs/time.md), [views](../../v2/docs/views.md) and
 [durability](../../v2/docs/durability.md). The core is deterministic (a fixed tick, randomness only from the world
-RNG), and every change applies or is refused with a named reason. This page holds the two contracts written here
-rather than under `v2/docs`: taking part, which binds it ([joined work](group-builds.md#rules-that-bind-joined-work)), and
-replay.
+RNG), and every change applies or is refused with a named reason. This page holds what is written here
+rather than under `v2/docs`: build safety and seats, taking part, which binds it
+([joined work](group-builds.md#rules-that-bind-joined-work)), and replay.
 What a Soul can stand on and climb, and what holds an assembly up, is one model too: [support and access](support-and-access.md).
 
 ## God mode build safety and seats
