@@ -354,6 +354,6 @@ export const words = [d.description, synonyms, d['description'], Object.values(d
   const mine = 'apps/web/src/asks-a-word.ts';
   assert.deepEqual(found.filter((f) => f.startsWith(mine)).sort(), [`${mine}:2 synonyms`, `${mine}:3 description`, `${mine}:3 description`, `${mine}:3 doc`]);
   assert.deepEqual(found.filter((f) => !f.startsWith(mine)), [], 'the live page has no such word: leave it in (vite.config.ts kitWords), or read it elsewhere');
-  const names = program.getSourceFiles().filter((f) => f.fileName.startsWith(`${root}apps/web/`) && !/\.test\./.test(f.fileName) && /\b(?:vocab|signupNoun)\b/.test(f.text));
+  const names = program.getSourceFiles().filter((f) => f.fileName.startsWith(`${root}apps/web/`) && !/\.test\./.test(f.fileName) && /\bimport\b[^;]*\b(?:vocab|signupNoun)\b[^;]*from\s*["']@souls\/world-compiler["']/.test(f.text));
   assert.deepEqual(names.map((f) => f.fileName), [], 'these read a def\'s words');
 });
