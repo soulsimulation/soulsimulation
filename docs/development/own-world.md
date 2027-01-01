@@ -59,7 +59,7 @@ for yourself.
 **From a wish to an add-on that runs**, in a world that stays (`run.sh --copy <template> --dir <folder>`) and is running:
 
 ```sh
-<folder>/rule new morning-fog weather   # or pace, or act: begins v2/addons/morning-fog from the official example
+<folder>/rule new morning-fog weather   # or pace, or act: begins that folder in v2/addons from the official example
 #   change rule.rs, whose first lines say what it is asked and what it answers, and its test (days.json, paces.json or acts.json)
 v2/addons/build.sh morning-fog          # makes morning_fog.wasm; needs rustup, no engine is built
 <folder>/rule on morning-fog            # checks it, starts the world again, and says what it does now
