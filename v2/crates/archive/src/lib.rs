@@ -2431,11 +2431,11 @@ impl<S: Store> Archiver<S> {
         self.shelf.catching_up()
     }
     /// Every part that the world had saved before it started is fed; whether there was any to make again. The open minute
-    /// is named in the same write that says no more that it may be missing.
+    /// is named first, and only then no day says any more that one may be missing: it may be the first of a new day.
     pub fn caught_up(&mut self) -> R<bool> {
-        let was = std::mem::take(&mut self.shelf.catching);
+        let was = self.shelf.catching;
         if was {
-            self.publish_open()?;
+            self.publish(true)?;
         }
         self.following = live::Following::default();
         self.shelf.caught_up()?;
@@ -2444,7 +2444,10 @@ impl<S: Store> Archiver<S> {
     /// Publish the existing open public window/index without inventing effects or forcing a private packing cut.
     pub fn publish_open(&mut self) -> R<()> {
         // #12168: half made, a minute of the last run would take the place of the whole one.
-        if !self.shelf.catching
+        self.publish(!self.shelf.catching)
+    }
+    fn publish(&mut self, open: bool) -> R<()> {
+        if open
             && let Some(bundle) = self.bundler.open_bundle()?
         {
             self.take_files(bundle.start)?;

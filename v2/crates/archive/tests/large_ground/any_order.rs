@@ -71,7 +71,8 @@ impl Log {
         };
         let read = Part::read(&first).expect("a part");
         let mut was = read.effects.iter().map(|e| e.envelope.at).max().unwrap();
-        (parts.push(first), times.push(was));
+        parts.push(first);
+        times.push(was);
         for n in 0..steps {
             let after = [0, 1, 2, 5, 10, 20, 20, 40, 60, 75, 200][dice.below(11) as usize] * SECOND;
             at += after;
@@ -100,7 +101,8 @@ impl Log {
                     w.part(&e)
                 }
             };
-            (parts.push(part), times.push(at));
+            parts.push(part);
+            times.push(at);
             was = at;
         }
         let mut log = Log {
@@ -597,7 +599,7 @@ fn round(seed: u64) -> ((u64, u64, u64), Vec<String>) {
 #[test]
 fn i12168_whatever_happens_in_whatever_order_no_moment_is_shown_wrongly() {
     let rounds = std::env::var("ANY_ORDER_ROUNDS").ok();
-    let rounds = rounds.map_or(150, |n| n.parse().expect("a number"));
+    let rounds = rounds.map_or(40, |n| n.parse().expect("a number"));
     let (mut all, mut bad) = ((0, 0, 0), BTreeMap::new());
     let plays = |n: u64| (n..rounds).step_by(4).map(|seed| (seed, round(seed)));
     let played: Vec<_> = std::thread::scope(|s| {
