@@ -367,7 +367,7 @@ impl Round {
     }
 
     /// Sends the `n`th act of `who`, for the next tick: its answers come as the round is run on.
-    fn send(
+    fn asks(
         &self,
         (who, n): (Id, u64),
         thing: Id,
@@ -859,16 +859,16 @@ fn two_at_once(
             .expect("answered")
     };
     let took = [
-        r.send((w1(), 1), one, "take", None),
-        r.send((w2(), 1), two, "take", None),
+        r.asks((w1(), 1), one, "take", None),
+        r.asks((w2(), 1), two, "take", None),
     ];
     r.wait(10);
     for rx in took {
         assert!(answer_in(&final_of(rx)).1.is_ok(), "in hand");
     }
     let did = [
-        r.send((w1(), 2), one, form, Some(arg)),
-        r.send((w2(), 2), two, form, Some(arg)),
+        r.asks((w1(), 2), one, form, Some(arg)),
+        r.asks((w2(), 2), two, form, Some(arg)),
     ];
     r.wait(40);
     let ends = did.map(|rx| {
