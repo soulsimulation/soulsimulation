@@ -37,7 +37,7 @@ const onceOnline = <T>(load: () => Promise<T>): Promise<T> => loadAlone(load, of
 });
 /** The part, or null when no try brought it. Never rejects. `name`: what a report calls it. */
 export const drawnPart = <T>(name: string, load: () => Promise<T>, again: readonly number[] = AGAIN_MS): Promise<T | null> =>
-  retryImport(name, () => onceOnline(() => loadAlone(load)), again).catch(() => { say(); return null; });
+  picturePart(name, () => loadAlone(load), again).catch(() => null);
 /** A part without which the picture is wrong, not only plainer: how people are made, the looks of Souls, the look of a world, a site being built.
  *  Asked for as often. The last failure is its caller's, who goes on without it: while the cover is up the page is loaded anew for it, as before
  *  (retry-import.ts); once the viewer sees the world the page stays, and the same line says so. */
@@ -47,11 +47,11 @@ export const picturePart = <T>(name: string, load: () => Promise<T>, again: read
 export const REST_MS = 60_000, ASKED_MS = 600_000;
 /** A part that many ask for, some of them at every picture (each simple figure wants the code that draws it): one asking serves them all. When it did not
  *  come, whoever asks in the next minute gets that same answer and no request; ten minutes later the page has stopped asking. `rests`: that is so now. */
-export function sharedPart<T>(load: () => Promise<T>): (() => Promise<T>) & { rests(): boolean } {
+export function sharedPart<T>(name: string, load: () => Promise<T>, again?: readonly number[]): (() => Promise<T>) & { rests(): boolean } {
   let going: Promise<T> | null = null, first = 0, until = 0;
   const rests = () => performance.now() < until;
   return Object.assign(() => {
-    if (until && !rests()) { going = null; until = 0; }
-    return going ??= load().catch((e: unknown) => { const now = performance.now(); first ||= now; until = now - first < ASKED_MS ? now + REST_MS : Infinity; throw e; });
+    if (until && !rests()) until = 0, going = null;   // (one that came stays)
+    return going ??= picturePart(name, load, again).catch((e: unknown) => { const now = performance.now(); first ||= now; until = now - first < ASKED_MS ? now + REST_MS : Infinity; throw e; });
   }, { rests });
 }

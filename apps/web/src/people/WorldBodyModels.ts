@@ -4,14 +4,14 @@ import type {Template} from './people.ts';
 import {recordedBody,admittedBodyUrl} from '../replay/recorded-body.ts';
 import {worldPath} from '../start/world-path.ts';
 import {loadAlone} from '../start/quietly.ts';
-import { picturePart, sharedPart } from '../start/drawn-part.ts';
+import { sharedPart } from '../start/drawn-part.ts';
 import {validateBodyRig} from './body-rig.ts';
 import {LOOK_MODEL} from '../humanoid/look.ts';
 import {firstRigs,type RigViewer} from './rig-order.ts';
 import {withRetry,type RetryOptions} from '../drawing/retry.ts';
 // P1 phones: the template builders (people.ts, humanoid/compose.ts) load with the first body that needs one, not on arrival.
 // One asking for all the figures; while it did not come everybody stays a simple figure, and the page's own line has said so (start/drawn-part.ts)
-const people=sharedPart(()=>picturePart('People',()=>import('./people.ts'))),looks=()=>import('../humanoid/compose.ts'),compose=sharedPart(()=>picturePart('Looks of Souls',looks));
+const people=sharedPart('People',()=>import('./people.ts')),looks=()=>import('../humanoid/compose.ts'),compose=sharedPart('Looks of Souls',looks);
 /** Looks composed at once while a viewer is set. Each takes several turns of the page's one queue: with 200 at once all
  *  of them were done together, 40 s after the arrival, the followed Soul's too (#8116). */
 export const LOOKS_AT_ONCE=16;
@@ -38,6 +38,7 @@ export class WorldBodyModels{
   *  and of two that fail `loadAlone` notes one. A failure is the first look's to say: it asks again. */
  expect(){this.expected=true;if(this.held||this.disposed)return;this.expected=false;void loadAlone(looks).then(m=>m.humanoidKit(this.loader).warm()).catch(()=>{});}
  private expected=false;
+ private fails(key:string,what:string){this.failed.add(key);if(!this.disposed)this.problem('A Soul’s '+what+'; a simple figure marks its position.');}
  sync(records:Readonly<Record<string,{kind:string;body?:unknown}>>,entities:Readonly<Record<string,SampledEntity>>){
   if(this.expected&&!this.held)this.expect();
   this.unresolved.clear();const looks:{id:string;p:readonly number[];start:()=>void;key:string}[]=[];const holds=(key:string)=>performance.now()-(this.composing.get(key)??-Infinity)<LOOK_HOLDS_MS;let alone=false;
@@ -46,12 +47,12 @@ export class WorldBodyModels{
    const look=(b as {params?:unknown}).params;
    if(look&&typeof b.model==='string'&&LOOK_MODEL.test(b.model)){const key=b.model;if(this.templates.has(key))continue;this.unresolved.add(id);if(this.viewer&&id===this.viewer.followed&&holds(key))alone=true;if(this.held||this.pending.has(key)||this.failed.has(key)||compose.rests())continue;
     looks.push({id,p:e.p,key,start:()=>{if(this.pending.has(key))return;this.pending.add(key);this.composing.set(key,performance.now());
-    void compose().catch(()=>null).then(m=>m?.humanoidKit(this.loader).template(look)).then(t=>{if(t&&!this.disposed)this.templates.set(key,t);},()=>{this.failed.add(key);if(!this.disposed)this.problem('A Soul’s chosen look could not be composed; a simple figure marks its position.');}).finally(()=>{this.pending.delete(key);this.composing.delete(key);});}});
+    void compose().catch(()=>null).then(m=>m?.humanoidKit(this.loader).template(look)).then(t=>{if(t&&!this.disposed)this.templates.set(key,t);},()=>this.fails(key,'chosen look could not be composed')).finally(()=>{this.pending.delete(key);this.composing.delete(key);});}});
     continue;}
    if(!b.modelUrl)continue;
    const key=admittedBodyUrl(b.modelUrl);if(!key){this.unresolved.add(id);continue;}if(this.templates.has(key))continue;this.unresolved.add(id);if(this.held||this.pending.has(key)||this.failed.has(key)||people.rests())continue;this.pending.add(key);
    const url=admittedBodyUrl(key,worldPath)!;
-   const task=Promise.all([withRetry(()=>this.loader.loadAsync(url),this.retry),people().catch(()=>null)]).then(async([gltf,code])=>{if(this.disposed||!code){disposeModel(gltf.scene);return;}try{validateBodyRig(gltf);const template=await code.templateFromGltfAsync(b.model??key,gltf);if(this.disposed)disposeModel(gltf.scene);else this.templates.set(key,template);}catch(error){disposeModel(gltf.scene);throw error;}},()=>{this.failed.add(key);if(!this.disposed)this.problem('A Soul’s uploaded body could not be shown; a simple figure marks its position.');}).catch(()=>{this.failed.add(key);if(!this.disposed)this.problem('A Soul’s uploaded rig could not be shown; a simple figure marks its position.');}).finally(()=>this.pending.delete(key));this.tasks.set(key,task);
+   const task=Promise.all([withRetry(()=>this.loader.loadAsync(url),this.retry),people().catch(()=>null)]).then(async([gltf,code])=>{if(this.disposed||!code){disposeModel(gltf.scene);return;}try{validateBodyRig(gltf);const template=await code.templateFromGltfAsync(b.model??key,gltf);if(this.disposed)disposeModel(gltf.scene);else this.templates.set(key,template);}catch(error){disposeModel(gltf.scene);throw error;}}).catch(()=>this.fails(key,'uploaded body could not be shown')).finally(()=>this.pending.delete(key));this.tasks.set(key,task);
   }
   if(!this.viewer){for(const l of looks)l.start();return;}
   const followed=looks.find(l=>l.id===this.viewer!.followed);

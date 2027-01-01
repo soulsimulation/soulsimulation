@@ -1,12 +1,12 @@
 // World-owned loader-to-clone provenance. No names/colours infer a material role.
 import * as THREE from 'three';
 import type {GLTF} from 'three/addons/loaders/GLTFLoader.js';
-import { picturePart, sharedPart } from '../start/drawn-part.ts';
+import { sharedPart } from '../start/drawn-part.ts';
 export type AppearancePrimitive={source:THREE.SkinnedMesh;node:string;meshIndex:number;primitiveIndex:number;slot:number;originalMaterial:THREE.Material};
 export type TemplateAppearance={template:'casual'|'punk'|'woman';sourceAssetSHA:string;primitives:readonly AppearancePrimitive[]};
 export type ActorAppearance={template:TemplateAppearance['template'];sourceAssetSHA:string;bindings:readonly {node:string;meshIndex:number;primitiveIndex:number;slot:number;mesh:THREE.SkinnedMesh;originalMaterial:THREE.Material}[]};
 
-const clothes=sharedPart(()=>picturePart('Clothes',()=>import('./human-presets/presets.mjs'))),dressing=sharedPart(()=>picturePart('Dressing',()=>import('./human-presets/adapter.ts')));
+const clothes=sharedPart('Clothes',()=>import('./human-presets/presets.mjs')),dressing=sharedPart('Dressing',()=>import('./human-presets/adapter.ts'));
 /** Caller has hashed the fetched original bytes. Unknown assets retain Simple. */
 export async function collectTemplateAppearance(gltf:GLTF,template:string,sourceAssetSHA:string):Promise<TemplateAppearance|undefined>{
  if(template!=='casual'&&template!=='punk'&&template!=='woman')return;

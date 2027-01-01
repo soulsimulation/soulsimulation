@@ -32,6 +32,6 @@ test('the code that reads uploaded bodies does not come: no second notice, the f
     await m.readyInitial(records, at); assert.equal(asked, 3, 'three bodies ask together'); assert.equal(bodies, 3); assert.deepEqual(said, [], 'the page\'s one line says it');
     for (let i = 0; i < 50; i++) m.sync(records, at); await new Promise((ok) => setTimeout(ok, 50)); assert.equal(asked, 3); assert.equal(bodies, 3, 'no body is fetched while nothing can read it'); assert.deepEqual([...m.unresolved], ['a', 'b', 'c']);
     there = true; now += REST_MS; m.sync(records, at); const end = clock() + 9_000; while (!said.length && clock() < end) await new Promise((ok) => setTimeout(ok, 20));
-    assert.equal(bodies, 6, 'asked for again'); assert.match(said[0], /uploaded rig could not be shown/, 'the code is there and looks at the (empty) body');
+    assert.equal(bodies, 6, 'asked for again'); assert.match(said[0], /uploaded body could not be shown/, 'the code is there and looks at the (empty) body');
   } finally { hook.deregister(); m.dispose(); }
 });
