@@ -39,7 +39,7 @@ Read `docs/process/PROOF-POLICY.yml` and [Review](../../docs/process/agent-workf
    For moving scenes follow the [motion review](../../docs/design/constitution.md#reviewing-motion).
    Identify the interval, what you saw, what receipts prove and what remains obscured. Say which
    modalities you inspected. Do not infer a participant’s intent or independence from footage.
-4. **Docs and changelog**: changed behaviour is documented; a `changes/` fragment or `no-changelog`. A missing one is a note, never a blocker.
+4. **Docs and changelog**: changed behaviour is documented; a `changes/` fragment or `no-changelog`. A missing fragment is a note, never a blocker.
    A changed baseline or pin comes with one line saying why, and proof that the change was meant; without it, that blocks.
 5. **Hygiene**: `node .github/scripts/guards.mjs scrub --base <base> --head <head>`; no secrets or personal data.
 6. **One family** (AGENTS.md, Engine invariants), two blocking findings: engine code that names a kind or serves
@@ -47,6 +47,6 @@ Read `docs/process/PROOF-POLICY.yml` and [Review](../../docs/process/agent-workf
    it (bay, beam, joist) instead of a general one (assembly, place, join point, holder, contact).
 
 Report to whoever sent you; they put it into the pull request. First line: **GO** or **NOT YET** for the full id of the head you
-read. Your GO is the sign-off for code at every tier. Say in the next line if the change also waits for the maintainer: T4, or a file
-of [what only they decide](../../docs/process/agent-workflow.md#the-merge-train). Then numbered blocking findings with file:line,
+read. Your GO is the sign-off for code at every tier. Say in the next line if the change also waits for the maintainer: T4, or anything
+on the list of [what only they decide](../../docs/process/agent-workflow.md#the-merge-train). Then numbered blocking findings with file:line,
 evidence and the fix, then brief non-blocking notes. Only report what you are confident is real; say what you could not verify.

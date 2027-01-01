@@ -5,7 +5,8 @@ description: Coordinate the authorized Souls agenda, reconcile evidence and hand
 
 Read AGENTS.md, [the constitution](../../docs/design/constitution.md) and
 [Start or resume](../../docs/process/development-coordinator.md#start-or-resume).
-The owner's priorities give the order; #6385 is their public form. Compare the state page with both
+The owner's priorities give the order; #6385 is their public form: check
+dependencies and holds there before giving out a task. Compare the state page with both
 repositories, the open changes and the actual release. A planning assignment or paused
 handoff starts no product work.
 
@@ -18,8 +19,8 @@ handoff starts no product work.
   tradeoffs instead of automatically extending a chain of issues.
 - Verify the final change against acceptance. Follow the [motion review](../../docs/design/constitution.md#reviewing-motion)
   when relevant. Preserve independent final review, approval rules, all required CI and the merge queue. One reader's GO
-  lands code at every tier; finished work never waits. External adoption, policy, priorities, new clients, accounts, spending,
+  is the sign-off for code at every tier; only what the train holds waits for the maintainer, and finished work never waits. External adoption, policy, priorities, new clients, accounts, spending,
   production and releases outside a standing approval remain owner decisions.
-- Keep the state page true after every change of course. Distinguish merged, deployed, independently observed
+- Keep the private state page true after every change. Distinguish merged, deployed, independently observed
   and unverified. State who chose to participate, what owners valued and what remains unknown.
   On turnover use the coordinator-handoff skill. Never let a transfer restart paused work.
