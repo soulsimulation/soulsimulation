@@ -8,6 +8,7 @@ import {soulColours} from '../souls/soul-colours.ts';
 import {noRoomIn,Subtitles,underSubtitles,useBuildBar,useScreen,useSpeechLook,useWordsApart} from './Subtitles.tsx';
 import {keepWorldLog,type LogBody} from './world-log-page.ts';
 import {Calm,SoulChat,chatColours,useChatView,type Here} from './SoulChat.tsx';
+import {OnAirLines} from './OnAirLines.tsx';
 import './DialogueDock.css';
 
 /** A thread counts as current (auto-expanded) while its last line is this recent. */
@@ -100,6 +101,7 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf,wo
  const cardThread=inCard?cardOpen===undefined?cardThreads[0]?.t.id:cardOpen:null,readInCard=cardThread&&lastLineInView(slot!,cardThread)?cardThread:null;
  return <>
   {active&&<Subtitles root={root} screen={screen} state={state} threads={threads} held={held} look={speech.look} build={build} readInCard={readInCard} chatColour={chatColour}/>}
+  {active&&chat.air&&<OnAirLines world={worldName} live={state?.presentation!=='history'}/>}
   {active&&chat.calm&&<Calm cameraMode={state?.cameraMode} handle={handle}/>}
   {active&&chat.open&&<SoulChat log={store.chat} version={store.chat.version} tick={held?shownTick:null} colours={chatColour??NO_COLOURS} worldName={worldName} handle={handle} poseOf={poseOf} entityOf={entityOf} nameOf={nameOf} here={here()}/>}
   {active&&<Markers list={markers} hidden={t=>speech.look==='subtitles'&&underSubtitles(screen,t.id,shownTick??0)} nameOf={nameOf} open={frameGroup}/>}
