@@ -7,7 +7,7 @@
   },
   "links": {
     "dj": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
-    "dancer": { "n": 2, "from": "body", "most": 24, "audience": { "rule": "everyone" } }
+    "dancer": { "n": 2, "from": "body", "most": 24, "within_mm": 10000, "audience": { "rule": "everyone" } }
   },
   "points": {
     "by_the_deck": { "role": "stand", "at_mm": [0, 0, -2600], "yaw_mdeg": 0 },
@@ -58,7 +58,7 @@
           "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
         }
       },
-      "needs": [{ "need": "unlinked", "link": "dancer", "end": "actor" }, { "need": "slot_free", "slot": { "arg": "spot" } }],
+      "needs": [{ "need": "slot_free", "slot": { "arg": "spot" } }],
       "steps": [
         { "step": "walk_to", "point": { "arg": "spot" } },
         { "step": "move", "move": "dance", "for_s": 10 },

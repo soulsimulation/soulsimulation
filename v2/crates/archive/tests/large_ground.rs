@@ -25,6 +25,8 @@ const MINUTE: i64 = 60_000_000;
 
 type At = (i64, i64);
 
+#[path = "large_ground/any_order.rs"]
+mod any_order;
 #[path = "large_ground/dug.rs"]
 mod dug;
 #[path = "large_ground/thinned.rs"]
@@ -796,7 +798,8 @@ fn the_copy_follows_a_ground_that_grows_and_shrinks() {
         let mut copy = public.clone();
         if far {
             let n = copy.nodes.get_mut(&w.land).expect("the ground");
-            let field = n.fields.insert(TILES, now.fields[&TILES].clone());
+            let field =
+                std::sync::Arc::make_mut(&mut n.fields).insert(TILES, now.fields[&TILES].clone());
             let Value::Array(rows) = &now.fields[&TILES] else {
                 panic!("tiles")
             };
@@ -814,4 +817,51 @@ fn the_copy_follows_a_ground_that_grows_and_shrinks() {
             .collect();
         assert!(there.iter().all(|h| files.contains_key(h)), "step {step}");
     }
+}
+
+/// A large ground is dug while an edge follows the log, which is asked at each look what it has made and mostly has no whole
+/// minute then: every file that a minute of it names is there as soon as the minute is, the remake at its first record.
+#[test]
+fn i12168_the_files_of_a_ground_dug_during_a_start_come_with_their_minute() {
+    use archive::live::Edge;
+    let mut w = World::new(true);
+    let s = MINUTE / 60;
+    let entries = [
+        w.entry(1, vec![w.create(ground(8, 7))]),
+        w.entry(MINUTE, vec![w.set(200, Value::Uint(1))]),
+        w.entry(MINUTE, vec![w.set(200, Value::Uint(2))]),
+        // After the start: a new minute, in it the ground is raised at one tile, then something else.
+        w.entry(MINUTE, vec![w.set(200, Value::Uint(3))]),
+        w.entry(10 * s, vec![w.rows(vec![tile((3, 3), 500)], None)]),
+        w.entry(5 * s, vec![w.set(200, Value::Uint(4))]),
+        w.entry(MINUTE, vec![w.set(200, Value::Uint(5))]),
+    ];
+    let parts: Vec<_> = entries.iter().map(|e| w.part(e)).collect();
+    let store = Memory::default();
+    started(&store, &w, &parts[..3]);
+
+    let mut a = Archiver::open(Again(&store), PREFIX, &w.header, w.root, w.place()).unwrap();
+    a.catching_up().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    a.follow(rx);
+    let mut state = State::start(w.root, w.place());
+    state.apply_entry(&w.header, &entries[0]).unwrap();
+    let mut edge = Edge::new(state, &w.header, ClosedKinds::default(), None);
+    for n in 1..3 {
+        edge.feed(n, &parts[n as usize]).unwrap();
+    }
+    tx.send(edge.take(true).unwrap()).unwrap();
+    for n in 3..7 {
+        edge.feed(n, &parts[n as usize]).unwrap();
+        tx.send(edge.take(false).unwrap()).unwrap();
+    }
+    tx.send(edge.take(true).unwrap()).unwrap();
+    a.push(0, parts[0].clone()).unwrap();
+    assert!(all_named(&store, w.land).len() > 5, "the edge's are there");
+    for (n, p) in parts.iter().enumerate().skip(1) {
+        a.push(n as u64, p.clone()).unwrap();
+    }
+    a.caught_up().unwrap();
+    a.flush().unwrap();
+    all_named(&store, w.land);
 }

@@ -96,7 +96,7 @@ pub fn public_snapshot(state: &State, redactions: &Redactions) -> Value {
             let mut m = vec![
                 (1, Value::Text(n.kind.clone())),
                 (4, audience(n.audience)),
-                (5, Value::Map(n.fields.clone())),
+                (5, Value::Map(BTreeMap::clone(&n.fields))),
             ];
             m.extend(n.parent.map(|p| (2, p.to_value())));
             m.extend(n.slot.map(|s| (3, Value::Uint(s))));

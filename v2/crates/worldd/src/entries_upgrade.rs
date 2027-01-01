@@ -1924,7 +1924,7 @@ mod tests {
             parent: None,
             slot: None,
             audience: replica::world_model::Audience::Everyone,
-            fields: fields.iter().cloned().collect(),
+            fields: fields.iter().cloned().collect::<BTreeMap<_, _>>().into(),
             place: None,
             motion: None,
         }

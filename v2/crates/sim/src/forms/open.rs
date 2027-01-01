@@ -555,9 +555,15 @@ impl Forms {
                 .any(|e| matches!(e, form_runner::Effect::Here))
                 || (ends_role && steps.iter().all(|s| matches!(s, Step::Rise))));
         // So is one of a role with no place at all (#12207: a toast's guest, who stands), which has no step: it takes the
-        // role down and gives back what it was lent. Whoever is on the way there asks again as its own act lands.
-        let gives_back =
-            long.is_none() && steps.is_empty() && noted.leave && own_ends_only(&effects);
+        // role down and gives back what it was lent. #12238: what it sets to a value it names (a talk no longer running)
+        // waits for nobody either: who leads can always stop. Whoever is on the way there asks again as its own act lands.
+        let gives_back = long.is_none()
+            && steps.is_empty()
+            && noted.leave
+            && effects.iter().all(|e| {
+                matches!(e, form_runner::Effect::Set { .. })
+                    || own_ends_only(std::slice::from_ref(e))
+            });
         let leaves = gives_back
             || hands_out
                 && (ends_role

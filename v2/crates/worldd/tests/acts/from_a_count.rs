@@ -350,3 +350,7 @@ fn i12207_one_leaves_while_another_is_on_its_way_to_the_count() {
     let verbs = ["test:join_guest", "test:leave_guest"];
     one_leaves_while_another_walks_up(TOAST, verbs, ("eden:glass", ":guest"), (29, 30));
 }
+
+/// #8136: a few steps off, beyond the reach, and back.
+#[path = "coming_and_going.rs"]
+mod coming_and_going;

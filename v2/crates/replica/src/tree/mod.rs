@@ -1904,7 +1904,7 @@ impl Tree {
                 depth: 0,
                 children: Vec::new(),
                 links,
-                fields: Arc::new(n.fields.clone()),
+                fields: n.fields.clone(),
                 at: Where::Still(place),
                 // Never sealed (K5): a node put in flight is new to this tree.
                 hash: None,
@@ -2054,9 +2054,10 @@ impl Tree {
                 rec.fields
                     .iter()
                     .map(|(n, v)| (*n, instead.get(&(rec.id, *n)).unwrap_or(v).clone()))
-                    .collect()
+                    .collect::<BTreeMap<_, _>>()
+                    .into()
             } else {
-                (*rec.fields).clone()
+                rec.fields.clone()
             },
             place: self.place_of(rec).map(|p| {
                 let frame = Frame {

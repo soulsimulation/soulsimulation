@@ -67,6 +67,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub mod driven;
+
 /// The engine's generic kind a definition is a node of: owned by nothing a slot admits, admitting nothing.
 pub const SOURCE: &str = "{1: \"souls:kind\", 2: \"kind\"}";
 /// The field holding the definition's full name, as text.
@@ -87,7 +89,7 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
-const SECTIONS: [&str; 24] = [
+const SECTIONS: [&str; 25] = [
     "from",
     "format",
     "kind",
@@ -112,10 +114,8 @@ const SECTIONS: [&str; 24] = [
     "moves",
     "reactions",
     "building",
+    "vehicle",
 ];
-/// What is said of a `vehicle` section, also where a file brings the record along.
-const OWN_VEHICLE: &str = "nothing a creator makes can be driven or steered yet: leave the vehicle section out and it \
-     stands where it is put; to drive, place a vehicle of the world's library";
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];
 
@@ -732,15 +732,13 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
         .iter()
         .find(|(k, _)| !SECTIONS.contains(&k.as_str()))
     {
-        // #11169: whoever makes a cart or a boat to drive it is told what is so, and what to do.
-        if key == "vehicle" {
-            return invalid(OWN_VEHICLE);
-        }
         return invalid(format!("a creator's kind has no {key} section"));
     }
     // #9006: where its crew stands, as a boot kind's entry says it.
     super::crew::Crew::read(&entry).or_else(invalid)?;
     super::roams::Roams::read(&entry).or_else(invalid)?;
+    // #11169: how it is driven, as the library's are.
+    driven::check(&entry).or_else(invalid)?;
     // What it begins by itself, each as an act of the world's (#2853).
     super::reactions::read_in(&mut entry, held.then_some(&newer)).or_else(invalid)?;
     let name = entry.get("kind").and_then(Json::str).unwrap_or("");
@@ -873,6 +871,7 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
                     "ground",
                     "moves",
                     "reactions",
+                    "vehicle",
                 ]
                 .contains(&k.as_str())
             })

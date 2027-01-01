@@ -1208,27 +1208,6 @@ fn an_activity_from_a_short_file_is_defined_with_its_roles() {
     );
 }
 
-/// #11169: a thing of one's own to drive is refused in words that say what to do, defined by hand or brought by a
-/// file; without the section it is taken, and what is no such record is refused as before.
-#[test]
-fn a_creators_own_vehicle_is_told_what_to_do() {
-    let cart = |vehicle: &str| {
-        format!(
-            r#"{{"format":"souls-entry/1","kind":"yard:cart","owner":"thing",{vehicle}"geometry":{{"bounds_mm":[900,1000,2000]}}}}"#
-        )
-    };
-    let driven = cart(r#""vehicle":{"drive":"driver","ground":"level"},"#);
-    for read in [read_given, read_new] {
-        assert_eq!(
-            read(driven.as_bytes(), &|_| false).err(),
-            Some(("kind.invalid", OWN_VEHICLE.to_owned()))
-        );
-        assert!(read(cart("").as_bytes(), &|_| false).is_ok());
-        let bare = read(b"eden:cart@12200000000000aa", &|_| false).unwrap_err();
-        assert!(bare.1.starts_with("not JSON"), "{bare:?}");
-    }
-}
-
 /// souls#7921: a role's `turn` is a state field and its value, as a part's `while`, or an enum field one of whose
 /// values is the role's name; anything else is refused by its path.
 #[test]

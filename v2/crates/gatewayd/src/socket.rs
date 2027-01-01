@@ -159,6 +159,14 @@ async fn upgrade(
             &gw.log,
         )
     });
+    let waits = headers
+        .get(crate::mailbox::HEADER)
+        .is_some_and(|v| v == crate::mailbox::HEADER_WAITS);
+    let client = Client {
+        name: client,
+        too_old,
+        waits,
+    };
     // A client another took the Soul from asks only if it is free (`?free=1`): it never takes it from a live socket.
     let free = uri
         .query()
@@ -177,7 +185,6 @@ async fn upgrade(
                 (header_cursor, header_seen),
                 client,
                 free,
-                too_old,
             )
             .await;
         });
@@ -460,14 +467,21 @@ fn read_sign_in(bytes: &[u8]) -> (Option<Presented>, ResumeFrom) {
     (token, (m.get(&2).cloned(), seen))
 }
 
+/// What a socket's headers said of its client: its name and version, whether that is under the world's floor, and
+/// whether it knows that a message may wait for hours ([`crate::mailbox::HEADER`]).
+struct Client {
+    name: Option<String>,
+    too_old: bool,
+    waits: bool,
+}
+
 async fn serve(
     gw: Arc<Gateway>,
     mut socket: WebSocket,
     header_token: Option<Presented>,
     header_from: ResumeFrom,
-    client: Option<String>,
+    client: Client,
     free: bool,
-    too_old: bool,
 ) {
     // 1. The first frame each way (T10 rule 12): the client's, then the gateway's for its world.
     let Ok(Some(first)) = tokio::time::timeout(SIGN_IN_WITHIN, next_binary(&mut socket)).await
@@ -481,7 +495,7 @@ async fn serve(
         replica::intents::Hello::read(&first).is_ok_and(|h| h.protocol != PROTOCOL);
     // A client under the world's floor (#6544) is refused by name in the gateway's first frame, then closed: nothing
     // after it is sent or acted on. The close reads on for the client's own, so a reset never takes the refusal.
-    if too_old && !refused_version {
+    if client.too_old && !refused_version {
         let refusal = Hello {
             protocol: PROTOCOL,
             build: gw.build.clone(),
@@ -541,8 +555,15 @@ async fn serve(
     let who = Arc::new(Who::new(
         grant.to_text(),
         account.as_deref(),
-        client.as_deref(),
+        client.name.as_deref(),
     ));
+
+    let side = match page {
+        true => crate::Side::Page,
+        false => crate::Side::Agent {
+            waits: client.waits,
+        },
+    };
 
     // 3. The outcome, and the kept frames after the cursor. A sign-in that asked only if the Soul is free, while a live
     // socket holds it, is closed as `agent.held` and the holder left as it is.
@@ -552,7 +573,7 @@ async fn serve(
         seen.unwrap_or(1),
         who.clone(),
         free,
-        page,
+        side,
     ) else {
         let close = CloseFrame {
             code: crate::REPLACED,

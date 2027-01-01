@@ -10,7 +10,7 @@ const S = 1e6, T = 1_798_000_000 * S;
 const apart = (a: readonly number[], b: readonly number[]) => Math.hypot(...a.map((x, i) => x - b[i]));
 const near = (a: readonly number[], b: readonly number[], by = 1e-9) => assert.ok(apart(a, b) <= by, `${a} is not ${b}`);
 const way = (l: Levers) => Math.cos(l.seat[3]) < 0 ? -1 : 1;
-const turned = (l: Levers, i: 0 | 1, at: readonly number[], us: number, swing = 1) => { const [p] = l.at[i], t = leverTurns(l.at, swing, us, way(l))![i]; return p.map((x, k) => x + t[k].reduce((s, r, j) => s + r * (at[j] - p[j]), 0)); };
+const turned = (l: Levers, i: 0 | 1, at: readonly number[], us: number, swing = 1) => { const [p] = l.at[i], t = leverTurns(l.at, swing, us, way(l), l.seat[2])![i]; return p.map((x, k) => x + t[k].reduce((s, r, j) => s + r * (at[j] - p[j]), 0)); };
 
 test('the hands go to the levers first and bring them in; as the thing stands they lay them down and let go; no step in between', () => {
   const at = (s: number, to?: number) => strokeAt({ from: T, ...(to === undefined ? {} : { to: T + to * S }) }, T + s * S);
@@ -42,8 +42,17 @@ test('both hands are on the levers where these are turned to, each on its own si
     for (const h of [r.hands.left, r.hands.right]) assert.ok(grips.some((g) => apart(g, h) < 1e-6), `${h} is on neither of ${grips}`);
     const right = (h: readonly number[]) => (h[2] - p[2]) * Math.cos(yaw) - (h[0] - p[0]) * Math.sin(yaw);
     assert.ok(right(r.hands.left) < 0 && right(r.hands.right) > 0, 'arms not crossed');
-    assert.deepEqual(swung.get('e_thing').turns, leverTurns(l.at, 1, T + s * S, way(l)), 'the parts are turned by the same');
+    assert.deepEqual(swung.get('e_thing').turns, leverTurns(l.at, 1, T + s * S, way(l), l.seat[2]), 'the parts are turned by the same');
   }
+});
+
+test('#11169: long oars that turn far before the seat are pulled no further than the hands go, and the library\'s boat as before', () => {
+  const long: Levers = { at: [[[.784, .628, -.994], [.36, .717, -.388]], [[-.784, .628, -.994], [-.36, .717, -.388]]], seat: [0, 0, -.008, Math.PI] };
+  for (const [l, least] of [[long, .2], [boat, .25]] as const) {
+    const ahead = Array.from({ length: 40 }, (_, k) => l.seat[2] - turned(l, 0, l.at[0][1], T + k / 20 * S)[2]), most = Math.max(...ahead);
+    assert.ok(most <= .58 && Math.min(...ahead) > .12 && most - Math.min(...ahead) > least - .05, `from ${Math.min(...ahead)} to ${most} m before the seat`);
+  }
+  for (let k = 0; k < 40; k++) assert.deepEqual(leverTurns(boat.at, 1, T + k / 20 * S, -1, boat.seat[2]), leverTurns(boat.at, 1, T + k / 20 * S, -1));
 });
 
 test('nobody\'s hands are on levers of a thing that stands, and what the take cannot say is no stroke', () => {

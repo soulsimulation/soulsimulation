@@ -1779,7 +1779,7 @@ fn w3c_vectors(h: &Header, b: &Bundle) {
                     let mut row = std::collections::BTreeMap::from([
                         (1, id.to_value()),
                         (2, Value::Text(n.kind.clone())),
-                        (6, Value::Map(n.fields.clone())),
+                        (6, Value::Map((*n.fields).clone())),
                     ]);
                     row.extend(n.parent.map(|p| (3, p.to_value())));
                     row.extend(n.slot.map(|s| (4, Value::Uint(s))));
@@ -2984,6 +2984,7 @@ fn a_forks_bundles_tell_nothing_of_a_kept_field() {
             Redactions::default(),
             closed.clone(),
             kept.clone(),
+            None,
         )
         .unwrap();
         for (n, raw) in raws.iter().enumerate() {
@@ -3313,4 +3314,181 @@ fn a_copy_let_go_is_sent_again(lost: bool) {
     assert_eq!(go(&mut a, began + grace), answer);
     assert!(!bundles_and_rows(&store.store).0.contains(&last), "it went");
     assert_eq!(push(&mut a, 2..4), last, "and is made again");
+}
+
+/// #12168: a fork's open makes its whole history again. An edge from a checkpoint makes the latest minutes meanwhile: each
+/// finished one is the remake's own, byte for byte, and they are named before the open has read its first record.
+#[test]
+fn i12168_a_forks_latest_minutes_are_there_before_its_open_is_through() {
+    use archive::live::Edge;
+    use replica::history::DayIndex;
+    use replica::history::events::ClosedKinds;
+    use replica::views::Redactions;
+    let (_scratch, mut fork, base) = w3c_fork("latest");
+    let mut raws = vec![fork.head.clone()];
+    for n in 1..=60u64 {
+        let at = 90_000_000 + n as i64 * 20_000_000;
+        let raw = w3c_set(&fork.header, &mut fork.tree, at, n);
+        w3c_append(&mut fork, &raw);
+        raws.push(raw);
+    }
+    // The run before was killed: the store names its first minutes, and holds all that its log held until then.
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+    for (n, raw) in raws.iter().enumerate().take(40) {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    drop(a);
+    let whole = Memory::default();
+    let mut a = Archiver::open_based(&whole, PREFIX, &base).unwrap();
+    for (n, raw) in raws.iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    let truth = bundles_and_rows(&whole).1;
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let rx = Cell::new(Some(rx));
+    let edge = |_: &&Memory, found: archive::live::Found| {
+        let mut tree = base.tree().unwrap();
+        sim::checkpoint::replay(&mut tree, &fork.header, &raws[..30], 0).unwrap();
+        let nothing = (ClosedKinds::default(), None);
+        let words = Redactions::default();
+        let mut edge = Edge::based(tree.to_state(), &fork.header, nothing, words, &found);
+        for (n, raw) in raws.iter().enumerate().skip(30) {
+            edge.feed(n as u64, raw).unwrap();
+        }
+        tx.send(edge.take(true).unwrap()).unwrap();
+        Ok(rx.take())
+    };
+    let mut a = Archiver::open_based_keeping(
+        &store,
+        PREFIX,
+        &base,
+        Redactions::default(),
+        ClosedKinds::default(),
+        None,
+        Some(&edge),
+    )
+    .unwrap();
+    // The open read the 40 records of its closed objects only: the other 20 are the edge's.
+    assert_eq!(a.source_cursor(), 40);
+    assert_eq!(
+        bundles_and_rows(&store).1,
+        truth,
+        "all is there, as the remake has it"
+    );
+    let index = store
+        .get(&format!("{PREFIX}bundles/00000000/index"))
+        .unwrap();
+    let index = DayIndex::read(&index.unwrap().bytes).unwrap();
+    let last = 90_000_000 + 60 * 20_000_000;
+    assert_eq!(index.unsure, [(last, None)]);
+    for (n, raw) in raws.iter().enumerate().skip(40) {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.caught_up().unwrap();
+    a.flush().unwrap();
+    assert_eq!(bundles_and_rows(&store).1, truth);
+}
+
+/// A store that says to an edge's archiver that the edge has ended, as the remake first stores a minute after `after`.
+struct EndsLate<'a> {
+    of: &'a Memory,
+    after: i64,
+    edge: RefCell<Option<std::sync::mpsc::Sender<archive::live::Minutes>>>,
+}
+
+impl Store for EndsLate<'_> {
+    fn get(&self, key: &str) -> archive::R<Option<Object>> {
+        self.of.get(key)
+    }
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> archive::R<String> {
+        let start = key.rsplit('/').next().and_then(|n| n.split('-').next());
+        let start = start.filter(|_| key.contains("/bundles/"));
+        if start.is_some_and(|s| s.parse().is_ok_and(|s: i64| s > self.after)) {
+            self.edge.borrow_mut().take();
+        }
+        self.of.put(key, bytes, when)
+    }
+    fn list(&self, prefix: &str) -> archive::R<Vec<String>> {
+        self.of.list(prefix)
+    }
+    fn listed(&self, prefix: &str) -> archive::R<Vec<(String, Tag)>> {
+        let one = |k: String| {
+            let bytes = self.of.get(&k)?.expect("listed").bytes;
+            Ok((k, Tag(Some((bytes.len() as u64, md5(&bytes))))))
+        };
+        self.of.list(prefix)?.into_iter().map(one).collect()
+    }
+    fn delete(&self, key: &str) -> archive::R<()> {
+        self.of.delete(key)
+    }
+}
+
+/// #12168: an edge that ends while a fork's open goes on: what the open found there of the edge's is named, and stays.
+#[test]
+fn i12168_a_minute_of_an_edge_that_ends_late_stays_as_long_as_it_is_named() {
+    use archive::live::Edge;
+    use replica::history::DayIndex;
+    use replica::history::events::ClosedKinds;
+    use replica::views::Redactions;
+    let (_scratch, mut fork, base) = w3c_fork("ends-late");
+    let at = |n: u64| 90_000_000 + n as i64 * 20_000_000;
+    let mut raws = vec![fork.head.clone()];
+    for n in 1..=60u64 {
+        let raw = w3c_set(&fork.header, &mut fork.tree, at(n), n);
+        w3c_append(&mut fork, &raw);
+        raws.push(raw);
+    }
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+    for (n, raw) in raws.iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    drop(a);
+    // The newest minutes are gone from the store, whose closed objects hold their records.
+    let key = format!("{PREFIX}bundles/00000000/index");
+    let old = store.get(&key).unwrap().unwrap();
+    let mut ix = DayIndex::read(&old.bytes).unwrap();
+    for (_, k, _) in ix.bundles.split_off(7) {
+        store.delete(&k).unwrap();
+    }
+    let less = ix.to_bytes().unwrap();
+    store.put(&key, &less, When::Is(&old.etag)).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let rx = Cell::new(Some(rx));
+    let to = 40;
+    let late = EndsLate {
+        of: &store,
+        after: at(to),
+        edge: RefCell::new(Some(tx.clone())),
+    };
+    let tx = Cell::new(Some(tx));
+    let edge = |_: &&EndsLate, found: archive::live::Found| {
+        let mut tree = base.tree().unwrap();
+        sim::checkpoint::replay(&mut tree, &fork.header, &raws[..12], 0).unwrap();
+        let nothing = (ClosedKinds::default(), None);
+        let words = Redactions::default();
+        let mut edge = Edge::based(tree.to_state(), &fork.header, nothing, words, &found);
+        for (n, raw) in raws.iter().enumerate().take(to as usize).skip(12) {
+            edge.feed(n as u64, raw).unwrap();
+        }
+        let tx = tx.take().expect("once");
+        tx.send(edge.take(false).unwrap()).unwrap();
+        Ok(rx.take())
+    };
+    let (words, closed) = (Redactions::default(), ClosedKinds::default());
+    let a = Archiver::open_based_keeping(&late, PREFIX, &base, words, closed, None, Some(&edge))
+        .unwrap();
+    assert!(late.edge.borrow().is_none(), "it ended in the open");
+    let found = a.shelf.found;
+    assert!(found > 9, "the open found minutes of the edge's: {found}");
+    let ix = DayIndex::read(&store.get(&key).unwrap().unwrap().bytes).unwrap();
+    assert!(ix.bundles.len() > 7);
+    for (start, k, _) in &ix.bundles {
+        assert!(store.get(k).unwrap().is_some(), "{start} is gone");
+    }
 }
