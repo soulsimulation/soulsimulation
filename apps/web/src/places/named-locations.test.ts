@@ -1,7 +1,7 @@
 // K18 (#6069): Explore's live locations from the stream's named places and labelled parts (named-locations.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { internalWhat, locationMatches, namedCount, namedLocations, withNamed, type NamedNode } from './named-locations.ts';
+import { internalWhat, keptListing, LISTING_MS, locationMatches, namedCount, namedLocations, withNamed, type NamedNode } from './named-locations.ts';
 
 const Q = 2 ** 30;
 const turn = (yaw: number): [number, number, number, number] => [Math.round(Math.cos(yaw / 2) * Q), 0, Math.round(Math.sin(yaw / 2) * Q), 0];
@@ -186,4 +186,32 @@ test('a gathering\'s words find the smallest place that holds it, and Souls in a
   assert.equal(green?.doing, undefined, 'the green around it is not "on" for it, nor for a bench (three may sit: no gathering)');
   assert.equal(locationMatches(court!, 'party'), true);
   assert.equal(locationMatches(green!, 'party'), false);
+});
+
+/** A world's nodes that count how often the whole of them is walked through. */
+class Walked extends Map<string, NamedNode> { walks = 0; override values() { this.walks++; return super.values(); } }
+
+test('a listing walks through the world a few times, however many of its places are in a building', () => {
+  const walks = (places: number) => {
+    const w = new Walked(world());
+    for (let i = 0; i < places; i++) w.set(`shop${i}`, n(`shop${i}`, 'eden:place@1', 'ground', [0, 0, 0], { placeName: `Shop ${i}`, outline: [[i * 9000, 0], [i * 9000 + 4000, 0], [i * 9000 + 4000, 4000]], placeIn: { building: 'hall', level: i % 2 } }));
+    w.walks = 0;
+    const all = namedLocations(w);
+    assert.equal(all.find((l) => l.label === 'Shop 1')?.target[1] ?? 4.5, 4.5, 'on its storey');
+    return w.walks;
+  };
+  assert.equal(walks(300), walks(1), 'Eden has 11,000 nodes and 540 named places: one walk a place held the open search window for seconds');
+});
+
+test('the page\'s renders read the world once a second at most, and get the same list while it says the same', () => {
+  const w = new Walked(world()), listed = [{ id: 'context:mill', label: 'Mill' }];
+  let t = 0;
+  const kept = keptListing(() => w, () => t), first = kept.all(listed, ''), once = w.walks;
+  for (let i = 0; i < 4; i++) { t += 200; assert.equal(kept.all(listed, ''), first); assert.equal(kept.names('').length, 2); }
+  assert.equal(w.walks, once, 'five renders a second, one reading');
+  t += LISTING_MS; assert.equal(kept.all(listed, ''), first, 'read again, nothing new: the same array'); assert.ok(w.walks > once);
+  w.set('cinema', { ...w.get('cinema')!, placeName: 'Picture house' }); t += LISTING_MS;
+  assert.deepEqual(kept.all(listed, '').map((l) => l.label), ['Picture house', 'Screen', 'Mill'], 'a new name shows within a second');
+  assert.deepEqual(kept.all(listed, 'screen').map((l) => l.label), ['Screen', 'Mill'], 'another search is read at once');
+  assert.equal(kept.all(listed, null), listed, 'a look back lists no named place');
 });

@@ -193,7 +193,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false }: ShellProp
   useEffect(()=>onLookAtRequest(({x,z})=>{if(viewerHandle?.setManualNavigation)viewerHandle.setManualNavigation('orbit');else viewerHandle?.setCameraMode('manual');void retryImport('Flight to a place',()=>import('../god-ui/camera.ts')).then(m=>m.flyTo(x,0,z,{distance:28})).catch(()=>{});}),[viewerHandle]);
   // #8151: God Mode's flights take your camera through the viewer, which turns the gaze with the eye
   useEffect(()=>onFlyToRequest(({x,y,z,distance})=>viewerHandle?.flyToPoint?.([x,y,z],distance)??false),[viewerHandle]);
-  const placePreview=useCallback((place:EdenTourPlace)=>viewerHandle?.locationPreview?.(place)??Promise.resolve(null),[viewerHandle]);
+  const placePreview=useCallback((place:EdenTourPlace,wanted?:()=>boolean)=>viewerHandle?.locationPreview?.(place,wanted)??Promise.resolve(null),[viewerHandle]);
   const openNavigation = useCallback(() => setPanelOpen(false), []);
   const viewportInsets = useViewerInsets(frame, !advanced && panelOpen, `${advanced}:${navigationOpen}:${tab}:${selected}:${thing}`);
   const currentMe=approvedMe(auth,sim.me);

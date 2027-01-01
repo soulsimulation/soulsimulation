@@ -81,7 +81,7 @@ let peopleKit:typeof import('../people/people-kit.ts')|null=null;
 const loadPeopleKit=sharedPart('People',()=>import('../people/people-kit.ts').then(m=>peopleKit=m));
 if(!newWorld)void loadPeopleKit().catch(()=>{});
 import {depictedWorldLocations,type WorldLocation} from '../places/WorldLocations.ts';
-import {namedCount,namedLocations,namedSignature,withNamed,type NamedNode} from '../places/named-locations.ts';
+import {keptListing,namedCount,namedSignature,type NamedNode} from '../places/named-locations.ts';
 import {InitialWorldReadiness,successfulInitialLookup,type InitialWorldProgress} from '../start/InitialWorldReadiness.ts';
 import { FloaterView, KinScenery } from '../people/floaters.ts';
 import { floaterBody } from '../people/bodies/body.ts';
@@ -326,7 +326,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
   };
   const arrivalCommitted=useRef(false),arrivalProgress=useRef<InitialWorldProgress|null>(null);
   const seeking = useRef<AbortController | null>(null);
-  const controlsApi = useRef<{ feedbackContext(): import('./WorldViewer.ts').WorldViewContext; overview(): void; frameSouls(ids:readonly string[]):boolean; framePoint(point:THREE.Vector3,radius:number):void; flyToPoint(point:readonly [number,number,number],distance:number):boolean; locations():readonly WorldLocation[];refreshLocations():void;locationPage():import('../places/WorldLocations.ts').WorldLocationPage|null;searchLocations(query:string):void;moreLocations():void;cancelLocationPictures():void;frameLocation(id:string):boolean;locationPreview(id:string):Promise<string|null>;focusSelected(): boolean; reset(): boolean; releaseInput(): void; flyToSoul(soulId:string,opts?:{chip?:boolean;cut?:boolean}):boolean; move(delta: CameraMove): boolean; inputOwned(): boolean } | null>(null);
+  const controlsApi = useRef<{ feedbackContext(): import('./WorldViewer.ts').WorldViewContext; overview(): void; frameSouls(ids:readonly string[]):boolean; framePoint(point:THREE.Vector3,radius:number):void; flyToPoint(point:readonly [number,number,number],distance:number):boolean; locations():readonly WorldLocation[];refreshLocations():void;locationPage():import('../places/WorldLocations.ts').WorldLocationPage|null;searchLocations(query:string):void;moreLocations():void;cancelLocationPictures():void;frameLocation(id:string):boolean;locationPreview(id:string,wanted?:()=>boolean):Promise<string|null>;focusSelected(): boolean; reset(): boolean; releaseInput(): void; flyToSoul(soulId:string,opts?:{chip?:boolean;cut?:boolean}):boolean; move(delta: CameraMove): boolean; inputOwned(): boolean } | null>(null);
   const playbackCommands = useRef<{ seek(tick: number, now?: number): Promise<void>; live(): void; setPlaying(playing: boolean): boolean } | null>(null);
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -524,9 +524,10 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     const seatSurvey=new URLSearchParams(location.search).get('survey')==='seats'?{done:false,since:null as number|null}:null;
     const waterDetail=new WorldWaterDetail(()=>!!reducedMotionQuery?.matches,()=>quality.tier==='phone'),waterDetailOff=new URLSearchParams(location.search).get('water')==='0';  // ?water=0: before/after comparisons
     waterDetail.boats=AFLOAT;(window as unknown as {__soulsWater?:unknown}).__soulsWater=waterDetail.stats;    const idleLife=new WorldIdleLife(),shoulderTurn=new WorldShoulderTurn();const bodyPoses=new WorldBodyPoses();const idleSouls:(IdleSoul&ShoulderSoul)[]=[];const idleSphere=new THREE.Sphere();let attentionTargets=new Map<string,readonly string[]>();
-    const contextViews=new WorldContextViews(apiPath,abort.signal,()=>{const state=latestViewerState.current;if(state&&!abort.signal.aborted)context.current.onViewerState?.({...state});},newWorld,place=>initialGate?.snapshot().stage==='ready'?placePreviews.captureLocation(place,sceneKey??''):Promise.resolve(null));  // a moved world's place with no kept picture is drawn here (tools/world-launcher/place-shots.mjs)
+    const contextViews=new WorldContextViews(apiPath,abort.signal,()=>{const state=latestViewerState.current;if(state&&!abort.signal.aborted)context.current.onViewerState?.({...state});},newWorld,(place,wanted)=>initialGate?.snapshot().stage==='ready'?placePreviews.captureLocation(place,sceneKey??'',wanted):Promise.resolve(null));  // a moved world's place with no kept picture is drawn here (tools/world-launcher/place-shots.mjs)
     // K18 (#6069): a creator's new or changed name shows in an open Explore: once a second, when the stream's named places
     // say something new, the page shows its locations again, as the context's listing does when it has read a page
+    const listing=keptListing(()=>buildNodes() as ReadonlyMap<string,NamedNode>|null);
     {let said=namedSignature(null);const t=setInterval(()=>{const now=namedSignature(buildNodes() as ReadonlyMap<string,NamedNode>|null);if(now===said)return;said=now;const state=latestViewerState.current;if(state&&!abort.signal.aborted)context.current.onViewerState?.({...state});},1000);abort.signal.addEventListener('abort',()=>clearInterval(t));}
     const edgeItems=new WorldEdgeItems(apiPath('/v1/edge/items'));scene.add(edgeItems.group);if(oldViews())edgeItems.start(abort.signal);  // things lying around (together/1); none on a v2 world without old views
     const early=newWorld?takeEarlyLayer():null;if(early)abort.signal.addEventListener('abort',()=>early.abort.abort());const entityLayer=early?.layer??new WorldEntityLayer(apiPath);entityLayer.opensOn=worldArrivalPose;entityLayer.souls=()=>soulsAt(buildNodes());entityLayerRef.current=entityLayer;{const q=new URLSearchParams(location.search);entityLayer.scatterPooling=q.get('scatterPools')!=='0';entityLayer.motionInstancing=q.get('motionPools')!=='0';entityLayer.scatterPools.cellSize=Number(q.get('scatterCell'))||(quality.tier==='phone'?192:Infinity);}  // P7b: a phone's layer may have started before this page's code was in (early-layer.ts)
@@ -693,17 +694,16 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
         // K18: the count says the named places too, less the listed rows they stand for (#7415: a renamed imported place
         // found by its new name stands for none, and the count said "1 of 0")
         // counted when it is read (#8116): only Explore's open dialog shows it, and the page asks for this on every render
-        return {...page,get total(){return page.total+namedCount(namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,page.query),contextViews.locations);}};},
+        return {...page,get total(){return page.total+namedCount(listing.names(page.query),contextViews.locations);}};},
       searchLocations:query=>void contextViews.search(query),
       moreLocations:()=>void contextViews.more(),
       cancelLocationPictures:()=>contextViews.cancelPictures(),
       locations:()=>{const listed=entityLayer.active&&!past.current?contextViews.locations:depictedLocations;
         // K18 (#6069): the places a creator names and the parts they label, live from the stream, before the listed ones;
         // a searched listing (the context's) gets those its query finds, an unsearched one all of them (Explore filters)
-        const named=past.current?[]:namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,entityLayer.active?contextViews.page()?.query??'':'');
-        return withNamed(named,listed);},
+        return listing.all(listed,past.current?null:entityLayer.active?contextViews.page()?.query??'':'');},
       frameLocation:id=>{if(initialGate?.snapshot().stage!=='ready')return false;const listed=controlsApi.current?.locations().find(p=>p.id===id);if(!listed)return false;placeLocation(listed,/^(?:context|named):/.test(id)?id.slice(id.indexOf(':')+1):null);return true;},
-      locationPreview:id=>{if(id.startsWith('context:'))return contextViews.picture(id);if(initialGate?.snapshot().stage!=='ready')return Promise.resolve(null);const location=controlsApi.current?.locations().find(p=>p.id===id);if(!location)return Promise.resolve(null);return location.regionId?placePreviews.captureLocation(location,sceneKey??''):placePreviews.capture(id as WorldPlaceId);},
+      locationPreview:(id,wanted)=>{if(id.startsWith('context:'))return contextViews.picture(id,wanted);if(initialGate?.snapshot().stage!=='ready')return Promise.resolve(null);const location=controlsApi.current?.locations().find(p=>p.id===id);if(!location)return Promise.resolve(null);return location.regionId?placePreviews.captureLocation(location,sceneKey??'',wanted):placePreviews.capture(id as WorldPlaceId,wanted);},
       releaseInput: () => {rts.release();navigation?.release();},
       flyToSoul: (soulId,opts) => {
         const c=context.current,soul=c.sim.conn.replica.souls.get(soulId),p=soul?shown.current.entities[soul.entityId]?.p:null;
@@ -1698,7 +1698,7 @@ if(entityBatchEnabled&&!plain()&&entityLayer.active&&entityLayer.freezeSettled)e
       moreLocations:()=>controlsApi.current?.moreLocations(),
       cancelLocationPictures:()=>controlsApi.current?.cancelLocationPictures(),
       frameLocation:id=>controlsApi.current?.frameLocation(id)??false,
-      locationPreview:id=>controlsApi.current?.locationPreview(id)??Promise.resolve(null),
+      locationPreview:(id,wanted)=>controlsApi.current?.locationPreview(id,wanted)??Promise.resolve(null),
       frameSouls: ids => controlsApi.current?.frameSouls(ids) ?? false,
       flyToSoul: (id,opts) => controlsApi.current?.flyToSoul(id,opts) ?? false,
       flyToPoint: (point,distance) => controlsApi.current?.flyToPoint(point,distance) ?? false,

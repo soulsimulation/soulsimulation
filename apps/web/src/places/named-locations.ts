@@ -35,11 +35,18 @@ export function locationMatches(loc: { label: string; aliases?: readonly string[
   return !q || [loc.label, ...(loc.aliases ?? []), loc.what ?? '', ...(loc.doing ?? [])].some((w) => key(w).includes(q));
 }
 
+/** The floors of each building, by the building's id: found once for a whole listing, never by a walk of the world a place. */
+type Floors = ReadonlyMap<string, readonly NamedNode[]>;
+function floorsOf(nodes: ReadonlyMap<string, NamedNode>): Floors {
+  const floors = new Map<string, NamedNode[]>();
+  for (const c of nodes.values()) if (c.parent !== null && /:floor$/.test(plain(c.kind))) { const of = floors.get(c.parent); if (of) of.push(c); else floors.set(c.parent, [c]); }
+  return floors;
+}
 /** The height (m) a named place stands at: its storey's floor when it names one, else its building's, else its own. */
-function placeHeight(nodes: ReadonlyMap<string, NamedNode>, n: NamedNode): number | null {
+function placeHeight(nodes: ReadonlyMap<string, NamedNode>, n: NamedNode, storeys: Floors): number | null {
   const at = n.placeIn;
   if (at) {
-    const floors = [...nodes.values()].filter((f) => f.parent === at.building && /:floor$/.test(plain(f.kind)));
+    const floors = storeys.get(at.building) ?? [];
     const floor = floors.find((f) => Number(f.fields?.[5] ?? 0) === (at.level ?? 0)) ?? floors[0];
     const y = (floor && placedOf(nodes, floor.id)?.p[1]) ?? placedOf(nodes, at.building)?.p[1];
     if (y !== undefined && Number.isFinite(y)) return y;
@@ -61,7 +68,7 @@ function listedThing(nodes: ReadonlyMap<string, NamedNode>, n: NamedNode): boole
  *  `storeys`: the nodes that hold a floor). A thing on its own (a table, a light string, a postbox) is not, whatever its
  *  label; it is a place once the creator names one around it (an `eden:place`, `name-place`). The same rule the Soul
  *  client's catalogue gives its rows (a building has a floor under it; an area or a place is a region or a place). */
-const placeScale = (storeys: ReadonlySet<string>, n: NamedNode) => (n.outline?.length ?? 0) >= 3 || storeys.has(n.id);
+const placeScale = (storeys: Floors, n: NamedNode) => (n.outline?.length ?? 0) >= 3 || storeys.has(n.id);
 
 const wordsOf = (s: string) => key(s).split(/[^a-z0-9]+/).filter(Boolean);
 /** #7927: whether a description only repeats an internal name (`names`: the node's import name, kept among its aliases,
@@ -74,7 +81,7 @@ export function internalWhat(what: string, names: readonly string[]): boolean {
 }
 
 /** One named node as a location, or null when it has no name or no frame the page can place. */
-export function namedLocation(nodes: ReadonlyMap<string, NamedNode>, n: NamedNode): NamedLocation | null {
+export function namedLocation(nodes: ReadonlyMap<string, NamedNode>, n: NamedNode, storeys: Floors = floorsOf(nodes)): NamedLocation | null {
   const name = n.placeName?.trim();
   if (!name || !n.creatorNamed) return null;
   const id = `named:${n.id}`, kind = plain(n.kind), row = kind !== 'eden:place' && kind !== 'eden:part' && listedThing(nodes, n);
@@ -82,7 +89,7 @@ export function namedLocation(nodes: ReadonlyMap<string, NamedNode>, n: NamedNod
   const words = { aliases, ...(what && !internalWhat(what, [...aliases.filter((a) => /[-_]/.test(a)), ...(n.origin ? [n.origin] : [])]) ? { what } : {}),
     ...(n.origin ? { origin: n.origin } : {}), ...(row ? { row: true as const } : {}) };
   if ((kind === 'eden:place' || listedThing(nodes, n)) && n.outline && n.outline.length >= 3) {
-    const y = placeHeight(nodes, n);
+    const y = placeHeight(nodes, n, storeys);
     if (y === null) return null;
     const xs = n.outline.map((q) => q[0] / 1000), zs = n.outline.map((q) => q[1] / 1000);
     const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
@@ -122,13 +129,12 @@ export function namedLocations(nodes: ReadonlyMap<string, NamedNode> | null, que
 const inOrder = (l: NamedLocation[]) => l.sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
 /** The same places without what is on in each. */
 function placesOf(nodes: ReadonlyMap<string, NamedNode>): NamedLocation[] {
-  const storeys = new Set<string>();
-  for (const c of nodes.values()) if (c.parent !== null && /:floor$/.test(plain(c.kind))) storeys.add(c.parent);
+  const storeys = floorsOf(nodes);
   const found: { loc: NamedLocation; n: NamedNode }[] = [];
   for (const n of nodes.values()) {
     const k = plain(n.kind);
     if (k !== 'eden:place' && k !== 'eden:part' && !(n.creatorNamed && listedThing(nodes, n) && placeScale(storeys, n))) continue;
-    const loc = namedLocation(nodes, n);
+    const loc = namedLocation(nodes, n, storeys);
     if (loc) found.push({ loc, n });
   }
   return distinctLabels(nodes, found);
@@ -236,6 +242,28 @@ export function withNamed<L extends { id: string; label: string }>(named: readon
     return row ? { ...row, label: l.label, aliases: l.aliases, ...(l.what ? { what: l.what } : {}) } : l;
   });
   return [...fresh, ...(stale.size ? listed.filter((l) => !stale.has(l.id)) : listed)];
+}
+
+/** How old (ms) a listing may be that the page shows: its HUD renders five times a second, a name changes now and then. */
+export const LISTING_MS = 1000;
+/** The named locations and the whole list as the page's renders ask for them: read from the world's nodes at most once in
+ *  `LISTING_MS` a query, and the same array as long as it says the same, so that nothing drawn from it is drawn again. */
+export function keptListing(nodes: () => ReadonlyMap<string, NamedNode> | null, now: () => number = () => performance.now()) {
+  let at = -Infinity, asked: string | null = null, said = '', named: readonly NamedLocation[] = [];
+  let of: readonly { id: string; label: string }[] | null = null, by: readonly NamedLocation[] | null = null, all: readonly unknown[] = [];
+  const names = (query: string): readonly NamedLocation[] => {
+    if (query === asked && now() - at < LISTING_MS) return named;
+    const next = namedLocations(nodes(), query), says = JSON.stringify(next);
+    if (says !== said) { named = next; said = says; }
+    asked = query; at = now();
+    return named;
+  };
+  return { names, all<L extends { id: string; label: string }>(listed: readonly L[], query: string | null): readonly (L | NamedLocation)[] {
+    const some = query === null ? null : names(query);
+    if (!some) return listed;
+    if (listed !== of || some !== by) { all = withNamed(some, listed); of = listed; by = some; }
+    return all as readonly (L | NamedLocation)[];
+  } };
 }
 
 /** #7415: how many locations `withNamed` adds to a listing of `total` whose loaded rows are `listed`: each named one,

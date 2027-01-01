@@ -41,3 +41,9 @@ test('listen() counts pointer, key and wheel input and the remover detaches', ()
  const off=pacer.listen(target);c.t=500;target.dispatchEvent(new Event('pointermove'));
  return pacer.turn().then(()=>{assert.ok(c.t>=1300);off();const before=c.t;target.dispatchEvent(new Event('keydown'));c.t+=1;return pacer.turn().then(()=>assert.ok(c.t-before<800));});
 });
+
+test('after a step that kept the page or the card for long, the pictures rest three times as long', async()=>{
+ const c=clock(),pacer=new ShotPacer(c,800,120);
+ await pacer.turn();c.t+=900;pacer.done(900);const end=c.t;await pacer.turn();assert.ok(c.t-end>=2700,`rested ${c.t-end}`);
+ pacer.done(10);const next=c.t;await pacer.turn();assert.ok(c.t-next<200,'a quick step: the usual gap again');
+});

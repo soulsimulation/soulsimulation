@@ -182,3 +182,22 @@ test('25 Nov: a moved world\'s place with no kept picture is drawn by the page, 
         ac.abort();
     }
 });
+
+test('a picture whose card is no longer shown is neither asked of the server nor drawn on', async () => {
+    const previous = globalThis.fetch, ac = new AbortController(), posts: string[][] = [], shown = new Set(['e_seen', 'e_drawn']);
+    let still: (() => boolean) | undefined;
+    globalThis.fetch = async (_input, init) => {
+        if (init?.body) { const refs: string[] = JSON.parse(String(init.body)).refs; posts.push(refs); return Response.json({ views: refs.map(ref => ({ ref, status: 'unavailable', draw: 'page' })) }); }
+        return Response.json({ revision: 1, listingRevision: 'l1', targets: ['e_seen', 'e_past', 'e_drawn'].map(ref => ({ ref, title: ref, point: [0, 0, 0], radius: 2 })) });
+    };
+    try {
+        const client = new WorldContextViews(p => p, ac.signal, () => { }, true, async (location, wanted) => { if (location.id === 'context:e_drawn') { still = wanted; return null; } return 'data:,x'; });
+        await client.refresh();
+        const ask = (ref: string) => client.picture('context:' + ref, () => shown.has(ref));
+        assert.deepEqual(await Promise.all([ask('e_seen'), ask('e_past'), ask('e_drawn')]), ['data:,x', null, null]);
+        assert.deepEqual(posts, [['e_seen', 'e_drawn']], 'the card scrolled past was not asked for');
+        assert.equal(still?.(), true); shown.delete('e_drawn'); assert.equal(still?.(), false, 'the drawing is told that its card is gone');
+        shown.add('e_past'); assert.equal(await ask('e_past'), 'data:,x', 'the card that comes back gets its picture');
+    }
+    finally { globalThis.fetch = previous; ac.abort(); }
+});

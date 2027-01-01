@@ -24,7 +24,7 @@ export interface WorldViewerHandle {
   /** Local current-world scenery tour; no simulation command or selection. */
   locations?():readonly WorldLocation[];
   frameLocation?(id:string):boolean;
-  locationPreview?(id:string):Promise<string|null>;
+  locationPreview?(id:string,wanted?:()=>boolean):Promise<string|null>;
   refreshLocations?():void;
   locationPage?():import('../places/WorldLocations.ts').WorldLocationPage|null;
   searchLocations?(query:string):void;
@@ -95,7 +95,7 @@ export interface WorldViewerPort {
   /** Local current-world scenery tour; no simulation command or selection. */
   locations?():readonly WorldLocation[];
   frameLocation?(id:string):boolean;
-  locationPreview?(id:string):Promise<string|null>;
+  locationPreview?(id:string,wanted?:()=>boolean):Promise<string|null>;
   refreshLocations?():void;
   locationPage?():import('../places/WorldLocations.ts').WorldLocationPage|null;
   searchLocations?(query:string):void;
@@ -132,7 +132,7 @@ export function createWorldViewerHandle(current: () => WorldViewerPort): WorldVi
     moreLocations:()=>current().moreLocations?.(),
     cancelLocationPictures:()=>current().cancelLocationPictures?.(),
     frameLocation:id=>current().frameLocation?.(id)??false,
-    locationPreview:id=>current().locationPreview?.(id)??Promise.resolve(null),
+    locationPreview:(id,wanted)=>current().locationPreview?.(id,wanted)??Promise.resolve(null),
     focusSelected: () => current().focusSelected(),
     canFollowSoul: id => current().canFollowSoul?.(id) ?? false,
     selectSoul: id => { const p = current(); if (id !== null && !p.hasSoul(id)) return false; p.select(id, null); return true; },
