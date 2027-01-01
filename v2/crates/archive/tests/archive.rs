@@ -3468,11 +3468,11 @@ fn i12168_a_minute_of_an_edge_that_ends_late_stays_as_long_as_it_is_named() {
     let tx = Cell::new(Some(tx));
     let edge = |_: &&EndsLate, found: archive::live::Found| {
         let mut tree = base.tree().unwrap();
-        sim::checkpoint::replay(&mut tree, &fork.header, &raws[..18], 0).unwrap();
+        sim::checkpoint::replay(&mut tree, &fork.header, &raws[..12], 0).unwrap();
         let nothing = (ClosedKinds::default(), None);
         let words = Redactions::default();
         let mut edge = Edge::based(tree.to_state(), &fork.header, nothing, words, &found);
-        for (n, raw) in raws.iter().enumerate().take(to as usize).skip(18) {
+        for (n, raw) in raws.iter().enumerate().take(to as usize).skip(12) {
             edge.feed(n as u64, raw).unwrap();
         }
         let tx = tx.take().expect("once");
@@ -3483,7 +3483,8 @@ fn i12168_a_minute_of_an_edge_that_ends_late_stays_as_long_as_it_is_named() {
     let a = Archiver::open_based_keeping(&late, PREFIX, &base, words, closed, None, Some(&edge))
         .unwrap();
     assert!(late.edge.borrow().is_none(), "it ended in the open");
-    assert!(a.shelf.found > 7, "the open found minutes of the edge's");
+    let found = a.shelf.found;
+    assert!(found > 9, "the open found minutes of the edge's: {found}");
     let ix = DayIndex::read(&store.get(&key).unwrap().unwrap().bytes).unwrap();
     assert!(ix.bundles.len() > 7);
     for (start, k, _) in &ix.bundles {
