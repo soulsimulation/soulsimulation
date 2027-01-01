@@ -1301,7 +1301,7 @@ fn i12134_a_follower_across_a_table_waits_and_goes_on_with_its_leader() {
 fn bench(ground: Id, x: i64, z: i64) -> sim::slots::PlaceAt {
     sim::slots::PlaceAt {
         thing: id(50),
-        place: sim::slots::Place {
+        place: replica::moves::Place {
             slot: 1,
             height: 470_000,
             stand: [0, 450_000],
@@ -1371,7 +1371,8 @@ fn a_follower_walks_up_to_a_leader_who_sits_and_goes_on_when_they_get_up() {
         tick(&mut b, &mut walks, &mut now, &mut next);
     }
     assert!(apart(stood, at(&b, id(2)).1) <= 20_000, "it stands there");
-    walk(&mut b, 13, at(&b, id(2)).0, Vec3::new(-12 * M, 0, 12 * M));
+    let ground = at(&b, id(2)).0;
+    walk(&mut b, 13, ground, Vec3::new(-12 * M, 0, 12 * M));
     while b.moving(id(1)).is_some() || at(&b, id(1)).1.x > -11 * M {
         tick(&mut b, &mut walks, &mut now, &mut next);
         assert!(now < 400_000_000, "the leader gets up and walks there");
