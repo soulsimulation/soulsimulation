@@ -11,12 +11,16 @@ export const errorText = (e: unknown) => e instanceof Error ? `${e.name}: ${e.me
 /** A failure retryImport has already reported (a boundary that catches it does not report it again). */
 export const importFailure = (e: unknown) => !!e && typeof e === 'object' && reported.has(e);
 
-/** `load()`, tried once more after `wait` ms if it rejects; a second rejection is reported under `name` and rethrown. */
-export function retryImport<T>(name: string, load: () => Promise<T>, wait = RETRY_MS): Promise<T> {
-  // (the wait holds no process open: a test that made a part without a page ends when it is done)
-  return load().catch(() => new Promise<void>((r) => { const t = setTimeout(r, wait) as { unref?: () => void }; t.unref?.(); }).then(load)).catch((e: unknown) => {
-    report('js', `${name} did not load: ${errorText(e)}`, name);
-    if (e && typeof e === 'object') reported.add(e);
-    throw e;
-  });
+/** `load()`, tried once more after `wait` ms if it rejects (a list: once more after each); the last rejection is reported under `name` and rethrown. */
+export async function retryImport<T>(name: string, load: () => Promise<T>, wait: number | readonly number[] = RETRY_MS): Promise<T> {
+  const waits = typeof wait === 'number' ? [wait] : wait;
+  for (let i = 0; ; i++) {
+    try { return await load(); }
+    catch (e) {
+      if (i < waits.length) { await new Promise<void>((r) => { const t = setTimeout(r, waits[i]) as { unref?: () => void }; t.unref?.(); }); continue; }   // (the wait holds no process open: a test that made a part without a page ends when it is done)
+      report('js', `${name} did not load: ${errorText(e)}`, name);
+      if (e && typeof e === 'object') reported.add(e);
+      throw e;
+    }
+  }
 }
