@@ -506,11 +506,12 @@ fn i11972_one_sent_to_bed_is_in_bed_in_the_morning_and_one_left_standing_walks_o
     let mut y = yard("11972-bed", 2, winds, Some((4_000, 0)));
     let mat = y.mat.unwrap();
     let (mut one, mut two) = (y.hand(0), y.hand(1));
-    let (lies, stands) = (body_of(&y.w, one.soul), body_of(&y.w, two.soul));
     y.goes(&mut two, at((-10_000, 0)));
     let got = one.act("eden:lie", mat, BTreeMap::new());
     assert_eq!(got.kind, 1, "{got:?}");
     pass(&y.w, Duration::from_secs(2));
+    // The first intent gives a Soul its body.
+    let (lies, stands) = (body_of(&y.w, one.soul), body_of(&y.w, two.soul));
     let bed = *y.rows(lies).last().unwrap();
     assert!(bed.1 == mat && bed.3, "it lies in the mat: {bed:?}");
     let stood = y.rows(stands).last().unwrap().2;

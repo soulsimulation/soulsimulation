@@ -206,7 +206,11 @@ fn i11972_who_lies_in_a_bed_sleeps_there_and_one_who_stands_walks_out() {
         let its = records.iter().filter(|e| e.envelope.node == b);
         its.map(|e| (read_phase(e), e.envelope.at)).collect()
     };
-    assert_eq!(of(lies), [(Phase::Asleep, SHORT.wander)], "once, at its hour");
+    assert_eq!(
+        of(lies),
+        [(Phase::Asleep, SHORT.wander)],
+        "once, at its hour"
+    );
     assert!(t.abed(lies));
     assert_eq!(w.word(lies), Some(Word::Asleep));
     assert_eq!(of(stands).first(), Some(&(Phase::Wander, SHORT.wander)));
