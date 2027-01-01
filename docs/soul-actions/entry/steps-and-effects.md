@@ -117,9 +117,16 @@ What the body does, one step after the other, and what then changes. Who may do 
   deleted. The card table's `leave` puts the cards
   left in the hand back in the pack and then removes the hand if it is empty. With the thing itself taken out of the
   world while its leave ran, there is nothing left to give back to: what is held of the kind is removed as it is.
-  An act whose effects are transfers alone and would move nothing though it asks for some is never done (#11753): with
-  nothing in the source it is refused `nothing-to-move`, which names the nearest thing its argument may be that has some;
-  with a `"room"` target already full, `no-room`. Both are told before anybody walks, and asked again as it lands.
+  **When nothing would move** (#11753), the world tells two cases apart:
+  - **It is so already.** Every `"room"` the act fills is full (a can, a cup, a wet bed), whether or not the source has any.
+    It is done, moves nothing, and its end says that nothing was needed, so a plan goes on. This holds too where the
+    entry's own `state`, `room` or `enough` need about one of those amounts would refuse it (a can's `at_most` 4999); its
+    other needs are asked as ever, and a form the world starts is still held to all of them. Beside the transfers the act
+    may only set timers with `keep_pending`. Full as it starts, it is done where the actor stands; filled by
+    somebody else on the way, as it lands. (It was `no-room` at first: refused, a plan would stop at a plant that is wet.)
+  - **There is none to be had.** The source has nothing and the act is transfers alone: refused `nothing-to-move`, which
+    names the nearest thing its argument may be that has some. Told before anybody walks, and again as it lands when
+    somebody else had the last of it. Into a field that changes by itself (a bed that dries) it is told as it lands only.
 
 ## Offering something (`offer`)
 
