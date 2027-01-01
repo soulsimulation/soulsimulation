@@ -923,7 +923,10 @@ impl Engine {
         };
         if !written {
             // The same step again for those who go clear of it.
-            let goes = pace.shuts.as_mut().is_some_and(|s| std::mem::take(&mut s.1));
+            let goes = pace
+                .shuts
+                .as_mut()
+                .is_some_and(|s| std::mem::take(&mut s.1));
             pace.tries += usize::from(!goes);
             pace.next = now + AGAIN;
             return;
