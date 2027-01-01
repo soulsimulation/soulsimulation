@@ -138,7 +138,7 @@ async function again(w, there) {
   if (!await until(60_000, () => lines(STOPPED) > stopped)) refuse(`it is set, but run.sh has not started the world again within a minute. It may still be busy starting a Soul; or it refused, and the line it printed says so (\`restart-refused\`: other programs lie where it was started from). Then stop the world and start it (${start(w)}): from then on it counts`);
   if (!await until(120_000, () => lines(UP) > up)) refuse(`it is set, but the world is not up again after 2 minutes: ${log} says why`);
   const since = Date.now();
-  return until(60_000, () => (json(join(w.dir, 'world/health.json'))?.at_unix_ms ?? 0) > since && there(w));
+  return until(60_000, () => (json(join(w.dir, 'world/health.json'))?.at_unix_ms ?? 0) > since && there());
 }
 
 // ---- the things it does
