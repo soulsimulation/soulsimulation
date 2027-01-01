@@ -215,9 +215,16 @@ export const FRAMES_EXPR = `(() => { const s = window.__soulsStream; if (s && ty
   return { frames: window.__soulsStreamProbe.frames, source: 'probe' }; })()`;
 
 // ---------- pure helpers (tested)
-// What `open` starts: Chrome for Testing on the world's address exactly as given, so the stream shows what a visitor's browser shows.
+// The world's address as given, with `?onair=1`: the page then draws what a visitor's browser shows, without its lines that ask a visitor to press or
+// reload something (apps/web/src/start/on-air.ts).
+export function airUrl(worldUrl) {
+  const u = new URL(worldUrl);
+  u.searchParams.set('onair', '1');
+  return u.toString();
+}
+// What `open` starts: Chrome for Testing on that address.
 export function chromeArgs({ app, dir, url, port }) {
-  return ['-na', app, '--args', `--user-data-dir=${join(dir, 'chrome')}`, `--app=${url}`,
+  return ['-na', app, '--args', `--user-data-dir=${join(dir, 'chrome')}`, `--app=${airUrl(url)}`,
     `--window-size=${CSS_WIDTH},${CSS_HEIGHT}`, '--window-position=40,40', `--remote-debugging-port=${port}`, ...CHROME_FLAGS];
 }
 export function pickWindow(items, marker) {
@@ -346,7 +353,7 @@ async function start({ url, record, keep }) {
   execFileSync('open', chromeArgs({ app: browser.app, dir, url, port }));
   if (!(await cdpReady(port))) throw new Error('the stream Chrome did not open its debugging port');
   writeState({ url, record, keep, port, bundleId: browser.bundleId, user: null, startedAt: new Date().toISOString() });
-  log(`chrome for testing (${browser.bundleId}) open on ${url}`);
+  log(`chrome for testing (${browser.bundleId}) open on ${airUrl(url)}`);
   const page = await cdpPage(port);
   const loaded = `location.origin === ${JSON.stringify(new URL(url).origin)} && document.readyState === 'complete'`;
   for (let i = 0; i < 60 && !(await page.evaluate(loaded)); i++) await wait(500);
@@ -547,7 +554,7 @@ async function watch() {
       if (a.do === 'reload' && page) {
         log(`watchdog: reload page: ${a.why}`);
         const r = await page.send('Page.reload', { ignoreCache: false });
-        if (r.error) { log(`watchdog: reload over CDP failed (${r.error.message}); navigating instead`); page.close(); page = null; try { page = await cdpPage(s.port); await page.send('Page.navigate', { url: s.url }); } catch { page = null; } }
+        if (r.error) { log(`watchdog: reload over CDP failed (${r.error.message}); navigating instead`); page.close(); page = null; try { page = await cdpPage(s.port); await page.send('Page.navigate', { url: airUrl(s.url) }); } catch { page = null; } }
         w.lastFrames = undefined;
       } else if (a.do === 'restart-output' && obs) {
         log(`watchdog: restart ${oc.label}: ${a.why}`);

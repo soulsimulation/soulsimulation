@@ -67,8 +67,8 @@ node stream.mjs stop
 - On first run, downloads the stable [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/)
   build into `<state dir>/browser` (about 150 MB) and reads its bundle id from its `Info.plist`
   (`com.google.chrome.for.testing`). Your own Chrome is never used, so nothing you play in it reaches the stream.
-- Opens Chrome for Testing by path with its own profile (`<state dir>/chrome`) in an `--app` window on the world's address as you gave it, with
-  autoplay allowed and background, occlusion and timer throttling off, and a DevTools port on localhost
+- Opens Chrome for Testing by path with its own profile (`<state dir>/chrome`) in an `--app` window on the world's address as you gave it plus
+  `?onair=1` (see Known limits), with autoplay allowed and background, occlusion and timer throttling off, and a DevTools port on localhost
   (`SOULS_STREAM_CDP_PORT`, default 9333). It moves the window to the sharpest screen with room and sizes it so the
   page is exactly 1920×1080 device pixels (960×540 on a 2× screen). With no such screen it warns and OBS scales.
 - Waits for OBS to answer, launching it if it is not running. It remembers your current OBS profile and scene
@@ -169,7 +169,9 @@ adds to the page itself and logs that warning once.
   the tool's window is normally the only one.
 - soul.game's music starts by itself (Chrome is launched with autoplay allowed), but the world's soundscape waits
   for a click and is muted by default, so a stream carries the music only.
-- The page has no stream mode: the stream shows the whole world, as in any visitor's browser on a computer. Rehearse
-  with `--record` and look at the picture before going live. An earlier copy of the tool added `?stream=1`, which the
-  page reads as "draw only what is within one metre of the camera": fetch the tool again.
+- The stream shows the whole world, as in any visitor's browser on a computer. `?onair=1` only keeps away the lines
+  that ask a visitor to press, open or reload something: the keys for scenes, "Get a Soul", a part of the page that did
+  not load (`apps/web/src/start/on-air.ts`). Rehearse with `--record` and look at the picture before going live. An
+  earlier copy of the tool added `?stream=1`, which the page reads as "draw only what is within one metre of the
+  camera": fetch the tool again.
 - macOS only; one stream per machine.

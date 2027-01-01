@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import {
-  parseArgs, parseEnvFile, cftDownload, chooseScreen, OUTPUT_GRACE_MS, RESTART_DELAYS_MS, RESTART_STABLE_MS, loadSecrets, redact, log, obsAuth, pickWindow, captureTransform, chromeArgs, watchDecision,
+  parseArgs, parseEnvFile, cftDownload, chooseScreen, OUTPUT_GRACE_MS, RESTART_DELAYS_MS, RESTART_STABLE_MS, loadSecrets, redact, log, obsAuth, pickWindow, captureTransform, airUrl, chromeArgs, watchDecision,
   STALL_MS, RELOAD_EVERY_MS, PROFILE_PARAMS, CHROME_FLAGS, recordDirFor, recordingFields,
 } from './stream.mjs';
 import { sidecar, worldFromUrl } from '../recording-meta/meta.mjs';
@@ -24,10 +24,11 @@ test('parseArgs takes start <url> [--record | --keep], status, stop and watch', 
   assert.throws(() => parseArgs(['go']), /usage/);
 });
 
-test('the stream opens the world at the address as given, with no ?stream= (metres) added', () => {
-  for (const url of ['https://soul.game/w/eden/', 'https://soul.game/w/eden/?camera=orbit#watch']) {
+test('the stream opens the world at the address as given and says it is on air (?onair=1), with no ?stream= (metres) added', () => {
+  for (const [url, opened] of [['https://soul.game/w/eden/', 'https://soul.game/w/eden/?onair=1'], ['https://soul.game/w/eden/?camera=orbit#watch', 'https://soul.game/w/eden/?camera=orbit&onair=1#watch']]) {
+    assert.equal(airUrl(url), opened); assert.equal(airUrl(opened), opened);
     const args = chromeArgs({ app: '/b/Chrome.app', dir: '/state', url, port: 9333 });
-    assert.deepEqual(args.filter((a) => a.startsWith('--app=')), [`--app=${url}`]);
+    assert.deepEqual(args.filter((a) => a.startsWith('--app=')), [`--app=${opened}`]);
     assert.ok(args.includes('--user-data-dir=/state/chrome') && args.includes('--remote-debugging-port=9333'));
     for (const f of CHROME_FLAGS) assert.ok(args.includes(f));
   }
