@@ -265,10 +265,10 @@ fn begins_with(own: &str, busy: &str, kind: &str, asked: &[u64], restart: bool) 
 }
 
 /// What Soul 1 was at before its yes, for long, gives way to what it agreed to, as it does where all are free at the yes:
-/// a follow, a dance alone, a sit on the ground. So with two and with three.
+/// a follow, a dance alone. So with two and with three. (A sit on the ground: `own_orders`; no body here has a posture.)
 #[test]
 fn i8136_an_order_older_than_the_yes_gives_way() {
-    for own in ["souls:follow", "eden:dance", "eden:sit_down"] {
+    for own in ["souls:follow", "eden:dance"] {
         assert!(begins_with(own, GROUP, GROUP, &[1], false), "{own}");
         assert!(begins_with(own, GROUP, GROUP, &[1, 3], false), "{own}");
         assert!(begins_with(own, TALK, TALK, &[1], false), "{own}");
@@ -278,7 +278,7 @@ fn i8136_an_order_older_than_the_yes_gives_way() {
 /// So where who asked leaves with a move still running, and for a follow over a restart.
 #[test]
 fn i8136_an_older_order_gives_way_after_a_last_move_and_a_restart() {
-    for own in ["souls:follow", "eden:dance", "eden:sit_down"] {
+    for own in ["souls:follow", "eden:dance"] {
         for asked in [&[1][..], &[1, 3]] {
             assert!(begins_with(own, DANCE, C_DANCE, asked, false), "{own}");
         }
@@ -317,7 +317,7 @@ fn i8136_its_members_hear_at_once_for_whom_it_waits() {
 /// The same orders, given after the yes, go first: nothing begins while they last.
 #[test]
 fn i8136_an_order_newer_than_the_yes_goes_first() {
-    for own in ["souls:follow", "eden:dance", "eden:sit_down"] {
+    for own in ["souls:follow", "eden:dance"] {
         for asked in [&[1][..], &[1, 3]] {
             let mut c = Crowd::of(12);
             let first = c.offers(4, GROUP, &[5]);
