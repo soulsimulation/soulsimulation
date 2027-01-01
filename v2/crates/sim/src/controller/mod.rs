@@ -752,8 +752,8 @@ pub struct Controller {
     /// Bodies in a slot (a seat, B3): no mover, so a tick never visits them, unless their input changed (`woken`).
     rested: BTreeMap<Id, Slot>,
     woken: BTreeSet<Id>,
-    /// Every body the world itself may be moving onto a floor ([`Controller::landing`]): none is missing, and those that
-    /// arrived go at the next step. Few at any time, so the near of each walker asks only them.
+    /// Every body the world may be moving out of a place it held, onto a floor ([`Controller::landing`]): none is missing,
+    /// and those that arrived go at the next step. Few at any time, so the near of each walker asks only them.
     landers: BTreeSet<Id>,
     /// The last driver number given.
     drivers: Driver,
@@ -1621,7 +1621,6 @@ impl Controller {
     /// The world carries `body` along `track` from the next step by its own rule, with no driver (N10's walk-out);
     /// its velocity input goes to still. `crossing-under-way` when it is already carried.
     pub fn carry(&mut self, body: Id, track: Track) -> R<()> {
-        self.landers.insert(body);
         let s = self.slot(body)?;
         if s.track.is_some() || s.glide.is_some() {
             return refuse("crossing-under-way", replica::world_model::show(body));
@@ -1659,6 +1658,7 @@ impl Controller {
             .flatten();
         self.carry(body, track)?;
         self.slot(body)?.out_to = lands;
+        self.landers.insert(body);
         Ok(())
     }
 
@@ -1668,7 +1668,9 @@ impl Controller {
     /// it crosses a link or glides to land.
     pub fn recarry(&mut self, body: Id, track: Track) -> R<()> {
         self.unheld(body)?;
-        self.carry(body, track)
+        self.carry(body, track)?;
+        self.landers.insert(body);
+        Ok(())
     }
 
     /// Glides `body` through `via` to `g` ([`Controller::glide_along`]) in place of the world's own carry or held glide
@@ -1790,7 +1792,6 @@ impl Controller {
     /// link): it goes on from where it is (#5067: a carrier walking beside a part whose set-in is stopped turns back
     /// with it). `crossing-under-way` when it is being carried across a link.
     pub fn carry_on(&mut self, body: Id, track: Track) -> R<()> {
-        self.landers.insert(body);
         let s = self.slot(body)?;
         if s.track.as_ref().is_some_and(|t| t.link.is_some())
             || track.link.is_some()
@@ -2006,13 +2007,15 @@ impl Controller {
         self.bodies.iter().filter_map(lands)
     }
 
-    /// Where the world itself is moving `body` onto a floor, as [`Controller::landings`] has it: the node and its end there.
+    /// Where the world is moving `body` out of a place it held (a glide off a seat, a step down, a climb out), onto a floor:
+    /// the node and its end there, as [`Controller::landings`] has it. Not a body stepping aside on the floor: it is
+    /// guarded at every step, and a walker may come as near to it as to any other.
     pub fn landing(&self, body: Id) -> Option<(Id, Vec3)> {
         // Few are at any time: most of those asked about are looked for no further.
         lands(self.bodies.get(self.landers.get(&body)?)?)
     }
 
-    /// Who the world itself moves onto floor `node` now from a point on it, in id order.
+    /// Who the world moves out of a place onto floor `node` now from a point on it, in id order.
     pub(crate) fn landing_on(&self, node: Id) -> impl Iterator<Item = &Moved> {
         (self.landers.iter())
             .filter_map(|id| self.bodies.get(id))
