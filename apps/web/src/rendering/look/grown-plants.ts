@@ -330,7 +330,7 @@ class Kind {
     }
     // where the plants stand, for whoever asks the geometry (what the glass mirrors)
     const all = (mesh.geometry.boundingSphere = new THREE.Sphere()); for (const p of this.placed.values()) for (const s of p.spheres) all.union(s);
-    if (atOnce) this.copies = true; if (this.copies) this.roomAfar(this.placed.size);
+    if (atOnce || (globalThis as { __trial?: Record<string, unknown> }).__trial?.copiesnow) this.copies = true; if (this.copies) this.roomAfar(this.placed.size);
     this.eye.x = Infinity;   // their levels, and who of them is far, anew
   }
   /** Each group's level for this eye, the coarsest at one distance for all of a plant, as only then it is drawn as a copy; `ppu`: pixels a metre fills
