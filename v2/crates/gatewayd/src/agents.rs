@@ -5,9 +5,11 @@
 //! The daemon refuses a world that has no folder on its machine (`no name`): one archived, set aside or moved while its
 //! gateway runs on. No agent loses anything by it: the daemon wakes no such world whatever it is told, and an alarm it
 //! heard no count for is started, never held back. So a count not taken is offered again less and less often
-//! ([`STEPS`]), at once when it changes, and the log says when that began, each new reason once, and when it ended.
+//! ([`STEPS`]), at once when it changes, and the log says when that began, at once when the reason changes, every hour
+//! while it lasts ([`REMIND`]) and when it ended. A daemon that is down, or takes the count and never answers
+//! ([`SILENT`]), is said by the same rule.
 
-use std::{future::Future, io, path::PathBuf, sync::Arc, time::Duration};
+use std::{future::Future, io, path::PathBuf, pin::pin, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::UnixStream,
@@ -22,6 +24,11 @@ const RETRY: Duration = STEPS[0];
 // Well inside the daemon's ten-minute quiet interval. An old gateway's fully read zero may still
 // reach the daemon after that gateway exits and its replacement has already acknowledged one.
 const REASSERT: Duration = Duration::from_secs(60);
+
+/// A count still not taken is said again this often.
+const REMIND: Duration = Duration::from_secs(60 * 60);
+/// A daemon that has not answered a count for this long is said to be silent; the count waits on.
+const SILENT: Duration = Duration::from_secs(60);
 
 pub fn start(socket: PathBuf, name: String) -> crate::Agents {
     let (tx, rx) = watch::channel(None);
@@ -42,9 +49,34 @@ pub fn start(socket: PathBuf, name: String) -> crate::Agents {
 struct Untaken {
     since: Instant,
     tries: usize,
-    /// The reasons already written. A daemon that restarts first takes no connection and then refuses for good, and
-    /// the second reason is the one an operator needs.
-    told: Vec<String>,
+    /// The reason last written, and when.
+    told: Option<(String, Instant)>,
+}
+
+impl Untaken {
+    fn begins() -> Self {
+        Self {
+            since: Instant::now(),
+            tries: 0,
+            told: None,
+        }
+    }
+
+    /// Writes the reason when it is the first, another than the last one written, or [`REMIND`] old.
+    fn say(&mut self, why: &str, log: &mut impl FnMut(&str)) {
+        match &self.told {
+            Some((last, at)) if last == why && at.elapsed() < REMIND => return,
+            Some(_) => log(&format!(
+                "agents-not-acknowledged still ({why}): {} failed tries in {} s",
+                self.tries,
+                self.since.elapsed().as_secs()
+            )),
+            None => log(&format!(
+                "agents-not-acknowledged ({why}); tried until it is, and said then"
+            )),
+        }
+        self.told = Some((why.to_owned(), Instant::now()));
+    }
 }
 
 async fn run<F, Fut>(
@@ -74,7 +106,18 @@ async fn run<F, Fut>(
             continue;
         }
         let Some(n) = wanted else { continue };
-        match send(n).await {
+        let answer = {
+            let mut sending = pin!(send(n));
+            loop {
+                tokio::select! {
+                    answer = &mut sending => break answer,
+                    () = tokio::time::sleep(SILENT) => untaken
+                        .get_or_insert_with(Untaken::begins)
+                        .say("the alarm daemon gives no answer", &mut log),
+                }
+            }
+        };
+        match answer {
             Ok(()) => {
                 acknowledged = Some(n);
                 reassert_at = Instant::now() + REASSERT;
@@ -90,19 +133,9 @@ async fn run<F, Fut>(
                 // Delivery may have reached the daemon before its connection failed. Even if the desired
                 // value returns to the previously acknowledged one, it must now be delivered again.
                 acknowledged = None;
-                let spell = untaken.get_or_insert_with(|| Untaken {
-                    since: Instant::now(),
-                    tries: 0,
-                    told: Vec::new(),
-                });
+                let spell = untaken.get_or_insert_with(Untaken::begins);
                 spell.tries += 1;
-                let why = e.to_string();
-                if !spell.told.contains(&why) {
-                    log(&format!(
-                        "agents-not-acknowledged ({why}); tried until it is, and said then"
-                    ));
-                    spell.told.push(why);
-                }
+                spell.say(&e.to_string(), &mut log);
                 let wait = STEPS.get(spell.tries - 1).copied().unwrap_or(AGAIN);
                 tokio::time::sleep(RETRY).await;
                 tokio::select! {
@@ -285,10 +318,11 @@ mod tests {
         assert!((20..30).contains(&tries), "seldom, not never: {tries}");
         assert_eq!(
             *lines.lock().unwrap(),
-            ["connection refused", "no name"].map(|why| format!(
-                "agents-not-acknowledged ({why}); tried until it is, and said then"
-            )),
-            "each reason once"
+            [
+                "agents-not-acknowledged (connection refused); tried until it is, and said then",
+                "agents-not-acknowledged still (no name): 5 failed tries in 3 s",
+            ],
+            "the other reason at once, the same one not again"
         );
         // An agent that comes is told of at once, whatever the wait had grown to.
         *answer.lock().unwrap() = None;
@@ -302,6 +336,46 @@ mod tests {
         assert_eq!(lines.lock().unwrap().len(), 3);
         drop(tx);
         worker.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_count_untaken_for_hours_is_said_every_hour_and_a_silent_daemon_too() {
+        for (silent, tries) in [(false, 127), (true, 0)] {
+            let (tx, rx) = watch::channel(Some(1));
+            let lines = Arc::new(Mutex::new(Vec::new()));
+            let said = lines.clone();
+            let worker = tokio::spawn(run(
+                rx,
+                move |_| async move {
+                    if silent {
+                        std::future::pending::<()>().await;
+                    }
+                    Err(io::Error::other("connection refused"))
+                },
+                move |line| said.lock().unwrap().push(line.to_owned()),
+            ));
+            tokio::time::sleep(Duration::from_secs(3 * 3600 - 60)).await;
+            let lines = lines.lock().unwrap();
+            assert_eq!(lines.len(), 3, "{lines:?}");
+            assert!(
+                lines[1].starts_with("agents-not-acknowledged still ("),
+                "{}",
+                lines[1]
+            );
+            let says = if silent {
+                "gives no answer"
+            } else {
+                "connection refused"
+            };
+            assert!(lines.iter().all(|line| line.contains(says)), "{lines:?}");
+            assert!(
+                lines[1].contains(&format!(": {tries} failed tries in 36")),
+                "{}",
+                lines[1]
+            );
+            drop(tx);
+            worker.abort();
+        }
     }
 
     #[tokio::test]
