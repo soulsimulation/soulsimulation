@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { scenesPiece } from '../src/camera/scenes-load.ts';
-import { SHUT, SHUT_ONCE, SLOW_LOOK, WorldBroadcast, spanInFrame } from '../src/camera/WorldBroadcast.ts';
+import { SHUT, SHUT_ONCE, SLOW_LOOK, SLOW_SCENE, WorldBroadcast, spanInFrame } from '../src/camera/WorldBroadcast.ts';
 import { WorldRenderedVisibility } from '../src/camera/WorldRenderedVisibility.ts';
 import { COVER_AREA, COVER_GRID, EMPTY, EMPTY_GRID, acrossShare, coverShare, emptyWhy, BadPictures, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/camera/broadcast-empty.ts';
 import { MIN_CUT } from '../src/camera/WorldDirector.ts';
@@ -73,6 +73,22 @@ test('#12300: one who goes down a stair is never followed with an empty floor: t
   assert.ok(left !== null && y < -.5 && y > -1.75, `left with the feet ${(-y).toFixed(2)} m under the floor`);
 });
 
+test('#12300: a page that does not keep time leaves who goes up or down a stair soon too, and does not turn after them for long', async () => {
+  if (!scenesPiece()) return; // (test/broadcast-with-scenes.test.ts)
+  const floor = new THREE.Group(), m = new THREE.Mesh(new THREE.BoxGeometry(60, .1, 60), material); m.position.y = 3.2; floor.add(m); floor.updateMatrixWorld(true);
+  // (the camera stands and turns after them)
+  const load = fakeStage(), inner = load.load;
+  load.load = async () => { const m = await inner(), P = (m.BroadcastStage as unknown as { prototype: { shot(...a: unknown[]): unknown } }).prototype, was = P.shot; P.shot = function (...a) { const r = was.apply(this, a) as { pose?: { eye: number[] } } | null; if (r?.pose) r.pose.eye = [...EYE.toArray()]; return r; }; return m; };
+  const camera = new WorldBroadcast(load); camera.hints = eden; await loaded();
+  let on: number | null = null, left: number | null = null, key = '', y = 0;
+  for (let i = 0; i < 20 * 12 && left === null; i++) {
+    const t = i / 12; y = on === null ? 0 : Math.max(0, (t - on - 4) * .8); const at = Object.fromEntries(Object.entries(frame).map(([id, e]) => [id, id === 'a' ? { ...e, p: [e.p[0], y, e.p[2]] as [number, number, number] } : e]));
+    const s = camera.sample(at, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / 12, [floor]);
+    if (on === null && s && 'planned' in s) { on = t; key = (camera as unknown as { choice: { key: string } }).choice.key; } else if (on !== null && gone(camera, key, t)) left = t;
+  }
+  // (nothing of them is seen from below with the feet 2.3 m up)
+  assert.ok(left !== null && y > 1.2 && y < 2.3 + .8 * 1.25, `left with the feet ${y.toFixed(2)} m up`);
+});
 test('#7924: a shot whose frame is mostly a staircase near the lens is left within a few seconds', async () => {
   const r = await film([stair()]);
   assert.ok(r.on !== null && r.left !== null, 'filmed, then left');
@@ -126,7 +142,7 @@ test('#7924: the check runs all the time only while the page keeps time (frame-t
   const r = await film([stair()], 12, 15).finally(() => { WorldRenderedVisibility.prototype.depths = see; });
   assert.ok(r.on !== null, 'the planner filmed the Soul');
   assert.ok(r.left !== null && r.left - r.on! < SLOW_LOOK * 2 + EMPTY.hold + .5, `left ${r.left} s`);
-  assert.ok(looks > 0 && looks <= 4 + r.left! / SLOW_LOOK * 2, `${looks} looks in ${r.left} s`);
+  assert.ok(looks > 0 && looks <= 4 + r.left! / (scenesPiece() ? SLOW_SCENE : SLOW_LOOK) * 2, `${looks} looks in ${r.left} s`);
   assert.equal(g.__soulsBroadcastEmptyGate?.paced, false);
   assert.ok(g.__soulsBroadcastEmptyGate!.p95Ms > 33);
 });

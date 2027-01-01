@@ -123,7 +123,7 @@ const RIDE_LOOKS = 1.5, RIDE_LEAST = 2;
 export const STAGE_WAIT = 3;
 /** #10945: a rider no picture shows is not looked for again for this long (s), the first time only shortly (a house in between); a page that does not keep
  *  time looks at its picture this often (s). */
-export const SHUT = 60, SHUT_ONCE = 10, SLOW_LOOK = 2;
+export const SHUT = 60, SHUT_ONCE = 10, SLOW_LOOK = 2, /** #12300: and in the scene Broadcast follows; while its Soul goes up or down. */ SLOW_SCENE = 1, SLOW_CLIMB = .5;
 /** #6577: how long a move round a story may be planned (the view on screen held meanwhile) before it is refused (s). */
 export const ROUND_WAIT = 1;
 /** #5366: how long the planner's part waits before its one more try to load. */
@@ -442,7 +442,7 @@ export class WorldBroadcast {
   private readonly empty = new EmptyWatch(); private readonly bad = new BadPictures();
   /** Whether the viewer stays on a scene (Broadcast's own scene is none of his choice). */
   private get stayed(): boolean { const s = this.stay?.staying; return !!s && !s.auto; }
-  emptyPrepared = -Infinity; private emptyRoots = 0; private lookedAt = -Infinity; private lookedWhy: { key: string; from: readonly number[]; why: EmptyWhy | null } | null = null;
+  emptyPrepared = -Infinity; private emptyRoots = 0; private lookedAt = -Infinity; private lookedWhy: { key: string; id: string; /** Where the lens was at the last measure. */ eye: readonly number[]; from: readonly number[]; why: EmptyWhy | null } | null = null;
   /** #7964: the Souls drawn this frame (their page ids), for whether any is in view. */
   people: readonly string[] = [];
   /** #7924: the page's frame times: the check runs only while it keeps time. */
@@ -640,7 +640,7 @@ export class WorldBroadcast {
     // (#7964: a page that does not keep time still measures where the Souls are on the frame, with no ray: an empty wide
     // costs it nothing to leave)
     if (out?.pose && !this.behind && this.framing && emptyMode() !== 'off' && this.empty.due(wallSeconds)) {
-      const t = performance.now(); this.watchEmpty(out.pose, this.framing, frame, aspect, wallSeconds, paced || wallSeconds - this.lookedAt >= SLOW_LOOK ? renderRoots : []);
+      const t = performance.now(); this.watchEmpty(out.pose, this.framing, frame, aspect, wallSeconds, paced || wallSeconds - this.lookedAt >= (this.climbs?.fast ? SLOW_CLIMB : this.stay?.staying?.auto ? SLOW_SCENE : SLOW_LOOK) ? renderRoots : [], paced);
       // (#7924: the check's own cost per frame it works on, ms, last 600)
       const c = ((globalThis as unknown as { __soulsBroadcastEmptyCost?: number[] }).__soulsBroadcastEmptyCost ??= []); c.push(performance.now() - t); if (c.length > 600) c.shift();
     }
@@ -649,7 +649,7 @@ export class WorldBroadcast {
   }
   /** #7924: the shot on screen measured on the drawn scene (broadcast-empty.ts); one with nothing to see for EMPTY.hold
    *  s is left at once: the director rejects its choice and draws the next, with no MIN_CUT hold on a blank frame. */
-  private watchEmpty(pose: CameraPose, framing: Framing, frame: Record<string, SampledEntity>, aspect: number, now: number, roots: readonly THREE.Object3D[]) {
+  private watchEmpty(pose: CameraPose, framing: Framing, frame: Record<string, SampledEntity>, aspect: number, now: number, roots: readonly THREE.Object3D[], paced = true) {
     // (#7964: with nobody in the world a view is all there is)
     if (!this.people.length) return;
     // (cost, #7924: the drawn meshes are gathered again at most once a second, on a frame of their own; a measure is
@@ -658,19 +658,21 @@ export class WorldBroadcast {
     // is near the lens: its rays end at EMPTY.near; a view's reach for a facade. With no roots (a page that does not keep
     // time) only where the Souls fall on the frame is measured.)
     const rays = roots.length > 0;
-    if (rays && (now - this.emptyPrepared >= 1 || now < this.emptyPrepared || roots.length !== this.emptyRoots)) { this.rendered.prepare(roots); this.emptyPrepared = now; this.emptyRoots = roots.length; return; }
+    if (rays && (now - this.emptyPrepared >= (paced ? 1 : SLOW_LOOK) || now < this.emptyPrepared || roots.length !== this.emptyRoots)) { this.rendered.prepare(roots); this.emptyPrepared = now; this.emptyRoots = roots.length; return; }
     const { looked, all, cover, id, gone } = this.lookAt(pose, framing.souls, frame, aspect, rays);
     // (#12300: nobody of the picture to be seen, or not in a moment: one who goes down a stair. Who a viewer stays with is looked for otherwise, and a ride has its own rule)
     const e = id ? frame[id] : undefined, had0 = this.climbs, up = e && had0?.id === id && now > had0.at && now - had0.at < 1 ? (e.p[1] - had0.y) / (now - had0.at) : 0;
-    if (rays) this.climbs = e ? { id: id!, y: e.p[1], at: now } : null;
+    this.climbs = e ? { id: id!, y: e.p[1], at: now, fast: Math.abs(up) >= EMPTY.climb } : null;
     const ours = rays && !!framing.souls.length && framing.path !== 'ride' && !framing.key.startsWith('ride:') && !this.stayed;
     const soon = ours && !gone && Math.abs(up) >= EMPTY.climb && now - this.cutClock >= 2 && this.lookAt(pose, framing.souls, { ...frame, [id!]: { ...e!, p: [e!.p[0], e!.p[1] + up * EMPTY.gone, e!.p[2]] } }, aspect, true).gone;
     // (#11868: with nobody awake a view without anybody is what there is to show)
     let why: EmptyWhy | null = ours && (gone || soon) ? 'gone' : looked === 'none' && !this.up ? null : looked;
     // (#10945: a page that does not keep time looks now and then, and goes by that until the next look, while the picture is from the same side)
     const from = pose.position.map((v, k) => v - pose.target[k]), had = this.lookedWhy;
-    if (rays) { this.lookedAt = now; this.lookedWhy = { key: framing.key, from, why }; }
-    else if (!why && had?.key === framing.key && Math.hypot(from[0] - had.from[0], from[1] - had.from[1], from[2] - had.from[2]) < 1) why = had.why;
+    if (rays) { this.lookedAt = now; this.lookedWhy = { key: framing.key, id: framing.id, eye: pose.position, from, why }; }
+    // (#12300: in the scene that is followed what was seen holds until the next look or cut, however the camera turns meanwhile: it goes along with who is not to be seen)
+    else if (!why && had?.key === framing.key && (!!this.stay?.staying?.auto && had.id === framing.id && Math.hypot(...had.eye.map((v, k) => v - pose.position[k])) < 1 || Math.hypot(from[0] - had.from[0], from[1] - had.from[1], from[2] - had.from[2]) < 1)) why = had.why;
+    if (this.lookedWhy && Math.hypot(...this.lookedWhy.eye.map((v, k) => v - pose.position[k])) < 1) this.lookedWhy.eye = [...pose.position]; else if (this.stay?.staying?.auto) this.lookedWhy = null;
     // #7980: a shot of the planner's covered near the lens: the planner is asked for another place for the same subject
     // at once (the shot is left below if it is still covered EMPTY.hold s on)
     // (#12300: in the scene that is followed a picture that has just come stands for a moment all the same: another at once is a flash)
@@ -702,7 +704,7 @@ export class WorldBroadcast {
     this.picker.reject(key, now, true); if (why === 'none') this.picker.restViews(now); this.lastPick = -Infinity; this.refused = key; this.stage?.leave(); this.empty.reset();
   }
   /** Riders no picture showed, and until when they are not looked for again: SHUT_ONCE, SHUT when it was so a short while ago too. */
-  private climbs: { id: string; y: number; at: number } | null = null;
+  private climbs: { id: string; y: number; at: number; fast: boolean } | null = null;
   private shut = new Map<string, number>(); private unseenAt = new Map<string, number>();
   private lost(id: string, now: number): void { this.shut.set(id, now + (now - (this.unseenAt.get(id) ?? -Infinity) < 2 * SHUT ? SHUT : SHUT_ONCE)); this.unseenAt.set(id, now); }
   /** Whether something stands right before the lens in a picture not shown yet, or (`rides`) its rider is not to be seen in it. */

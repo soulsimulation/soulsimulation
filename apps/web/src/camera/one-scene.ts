@@ -112,10 +112,11 @@ export class OneScene {
     const best = (from: typeof all) => from.reduce<typeof all[number] | null>((a, b) => a && (worth(a) > worth(b) || worth(a) === worth(b) && a.s.born <= b.s.born) ? a : b, null);
     for (const x of all) if (x.e.rank < 1 || x.s.members.every(id => people(id)?.walks)) this.steady.delete(x.s.id); else if (!this.steady.has(x.s.id)) this.steady.set(x.s.id, now);
     for (const id of this.steady.keys()) if (!all.some(x => x.s.id === id)) this.steady.delete(id);
-    // (its people are in other scenes now and still beside each other: the one with most of them is it)
+    // (its people are in other scenes now and still beside each other: the one with most of them is it; after `least` only with two of them or more)
     const of = this.log.at(-1)?.people ?? [], held = now - this.since < SCENE.least, by = (x: typeof all[number]) => x.s.members.filter(id => of.includes(id)).length;
-    if (this.on !== null && held && !all.some(x => x.s.id === this.on)) {
-      const at = this.at, to = all.filter(x => x.e.rank > 0 && by(x) && (!at || Math.hypot(x.s.place[0]! - at[0]!, x.s.place[2]! - at[2]!) < SCENE.beside)).sort((a, b) => by(b) - by(a))[0]; if (to) this.becomes(to.s.id);
+    const left = all.find(x => x.s.id === this.on);
+    if (this.on !== null && (!left || this.several && left.s.members.length < 2)) {
+      const at = this.at, to = all.filter(x => x.e.rank > 0 && by(x) >= (held && !left ? 1 : 2) && (!at || Math.hypot(x.s.place[0]! - at[0]!, x.s.place[2]! - at[2]!) < SCENE.beside)).sort((a, b) => by(b) - by(a))[0]; if (to) this.becomes(to.s.id);
     }
     // (some who have begun something together since this one was gone to, and talk)
     const begun = (x: typeof all[number] | null) => x?.e.rank === 4 && !this.joint.has(x.s.id);

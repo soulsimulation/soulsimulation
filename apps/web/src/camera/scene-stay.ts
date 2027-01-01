@@ -242,7 +242,7 @@ export class SceneStay {
     const people = (id: string): Part | null => { const b = bodies.get(id); if (!b) return null; const l = this.of.activityScore(b.activity).label;
       return { awake: !input.asleep?.has(id) && !/sleeping|swimming/.test(l) && !b.inWater, did: this.did.get(id) ?? -Infinity, said: this.said1.get(id) ?? -Infinity, walks: l === 'walking', p: b.p }; };
     const of = () => this.book.get(one.on)?.members ?? [];
-    one.pick(live, people, now, since => of().some(id => (input.saying?.get(id) ?? Infinity) <= since) || !!subtitlesOnAir()?.speaking.some(l => l.from <= tick - (now - since) / dt), was === null && !left ? this.b.subject : null);
+    one.pick(live, people, now, since => now - this.b.cutClock < SETTLED || of().some(id => (input.saying?.get(id) ?? Infinity) <= since) || !!subtitlesOnAir()?.speaking.some(l => l.from <= tick - (now - since) / dt), was === null && !left ? this.b.subject : null);
     (globalThis as unknown as { __soulsScenes?: readonly Followed[] }).__soulsScenes = one.log;
   }
   /** Tells the subtitles whose words belong to the picture. */
