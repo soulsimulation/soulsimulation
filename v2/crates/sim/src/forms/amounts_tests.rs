@@ -1387,7 +1387,7 @@ fn last_sets(b: &Bench) -> Vec<(Id, u64, Value, Option<i64>)> {
 /// #4103: a transfer between two fields of one thing (`into_field`, both ends `"this"`) moves the least of what it
 /// asks and what the source has above its least, as two plain sets (no `by`) in one part, through the tree's commit;
 /// more than the other field's room is refused `no-room`, writing nothing, as the reference refuses it; nothing to move
-/// writes both fields as they are. An amount given by a count argument binds as that number. A resend after a restart
+/// is refused `nothing-to-move` (#11753). An amount given by a count argument binds as that number. A resend after a restart
 /// moves nothing again, and a fresh observer sees the same.
 #[test]
 fn a_transfer_between_two_fields_of_one_thing_moves_once_in_one_part() {
@@ -1441,11 +1441,11 @@ fn a_transfer_between_two_fields_of_one_thing_moves_once_in_one_part() {
     // The well is full: refused by name, nothing written.
     assert_eq!(run(&mut b, "to_well", &[]), Ok("no-room".into()));
     assert_eq!(amounts(&b), (300, 100));
-    // Asked for more than the well holds: what it holds moves; then nothing is left to move, which is not refused:
-    // both fields are written as they are.
+    // Asked for more than the well holds: what it holds moves; then nothing is left to move, which is
+    // refused by name, nothing written (#11753): the last sets are those of the move before.
     assert_eq!(run(&mut b, "from_well", &[]), Ok("done".into()));
     assert_eq!(amounts(&b), (400, 0));
-    assert_eq!(run(&mut b, "from_well", &[]), Ok("done".into()));
+    assert_eq!(run(&mut b, "from_well", &[]), Ok(super::amounts::NOTHING_TO_MOVE.into()));
     assert_eq!(amounts(&b), (400, 0));
     assert_eq!(
         last_sets(&b),
@@ -1569,6 +1569,7 @@ fn a_recover_with_nothing_of_one_leaf_moves_the_other_and_the_caddy_blends_again
     let mut b = Bench::new(1, 2, &[0, 950]);
     let entry = b.entry.clone();
     let (pitcher, mug) = (id(100), id(101));
+    let before = last_sets(&b);
     start(
         &mut b,
         &entry,
@@ -1586,8 +1587,7 @@ fn a_recover_with_nothing_of_one_leaf_moves_the_other_and_the_caddy_blends_again
     }
     let how = b.p.forms.ended.pop().expect("ended").how;
     assert_eq!(how.as_str(), super::amounts::NOTHING_TO_MOVE);
-    let sets = last_sets(&b);
-    assert!(sets.is_empty(), "nothing written: {sets:?}");
+    assert_eq!(last_sets(&b), before, "nothing written");
 }
 
 /// A transfer's two fields are whole numbers of one unit, as the reference measures them: a field of another unit is

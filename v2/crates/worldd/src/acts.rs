@@ -3040,9 +3040,8 @@ impl Acts {
             let kind = kind.split_once('@').map_or(kind, |(k, _)| k);
             let field = field.as_str();
             let field = field.split_once(':').map_or(field, |(_, f)| f);
-            (self.kinds.get(kind)).is_some_and(|e| {
-                crate::closed::field_kept(tree, (kind, e), field, id, Some(who.0))
-            })
+            (self.kinds.get(kind))
+                .is_some_and(|e| crate::closed::field_kept(tree, (kind, e), field, id, Some(who.0)))
         };
         let may = |id: Id| {
             id != from
