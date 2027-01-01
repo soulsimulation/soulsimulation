@@ -22,7 +22,7 @@ import type { RoomPlans, Vantage } from './interior.ts';
 
 /** #10946: how often the scenes are worked out (s) while the page shows their line, and while the viewer stays on one; how
  *  long the picture may hold before the scene stayed on is shown plainly, and how long it is shown so. */
-const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, TURN = 10, FAST = 3.5, SLOWER = 2.5, WAY_WAIT = 2.5, SLOW = 2;
+const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, TURN = 10, SETTLED = 4, FAST = 3.5, SLOWER = 2.5, WAY_WAIT = 2.5, SLOW = 2;
 /** In a room: how often the picture is judged (s; `SLOW` on a page that does not keep time), how long it may be worse before
  *  another place is looked for, and the lens (degrees tall), from the closest to the widest. */
 const JUDGED = 1, WORSE = 3, LENS = [30, 62] as const;
@@ -197,7 +197,7 @@ export class SceneStay {
     if (!here.includes(on.focus)) { on.focus = here[0]; on.since = now; }
     // (Souls the planner films one at a time take turns, as long as the director holds one)
     // (by itself Broadcast goes to who speaks or does something, not to one after another)
-    else if (auto) { const to = this.leader(here, on.focus, now); if (to !== on.focus && this.b.lastBeat?.kind !== 'scene' && this.b.lastBeat?.kind !== 'member' && now - on.since >= TURN) { on.focus = to; on.since = now; } }
+    else if (auto) { const to = this.leader(here, on.focus, now); if (to !== on.focus && this.b.lastBeat?.kind !== 'scene' && this.b.lastBeat?.kind !== 'member' && now - on.since >= TURN && now - this.b.cutClock >= SETTLED) { on.focus = to; on.since = now; } }
     else if (!on.room && here.length > 1 && this.b.lastBeat?.kind === 'soul' && now - on.since >= this.of.maxHold) { on.focus = here[(here.indexOf(on.focus) + 1) % here.length]; on.since = now; }
     const c = scene.choice, members = [on.focus, ...here.filter(m => m !== on.focus).sort((a, b) => auto ? this.last(b) - this.last(a) : 0)].slice(0, 6);
     return { kind: 'subjects', key: on.id, label: c.label, score: c.score, focus: on.focus, members, phase: c.phase, twoShot: c.twoShot && members.length === 2, tier: 1, why: 'stay', ...(auto ? { followed: true as const } : {}) };
