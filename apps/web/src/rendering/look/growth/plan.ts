@@ -3,14 +3,16 @@
 import * as THREE from 'three';
 import { Curve } from './curve.ts';
 import { lookMatches } from '../groups/subjects.ts';
-import { BUD, bud, CROWN, crown as leaves, leaf, ROSETTE, rosette, STEM, stem, stemStrays, type BudLook, type CrownLook, type RosetteLook, type StemLook, type Stalk, type StemShape, type V3 } from './forms.ts';
-import { blend, dice, Growth, rgb, type Dice, type Rgb, type Sheet } from './sheet.ts';
+import { BUD, bud, CROWN, crown as leaves, FOLIAGE, foliage, leaf, ROSETTE, rosette, STEM, stem, stemStrays, type BudLook, type CrownLook, type FoliageLook, type RosetteLook, type StemLook, type Stalk, type StemShape, type V3 } from './forms.ts';
+import { dice, partOf, shapesOf, unitOf, type Dice } from './shapes.ts';
+import { blend, Growth, rgb, type Rgb, type Sheet } from './sheet.ts';
 
 /** Which published shapes a rule is for: the first rule that fits one takes it. */
 type From = { /** 'sphere', 'sweep', 'capsule' ... */ kind: string; /** repeated round an axis */ radial?: boolean; /** least and most radius, in the kind's own metres */ r?: readonly [number, number] };
 /** What it grows as, with the values that differ from the form's own (growth/forms.ts). */
 export type GrowthRule = { from: From } & (
   | { as: 'rosette' } & Partial<RosetteLook> | { as: 'stem' | 'trunk' } & Partial<StemLook> | { as: 'bud' } & Partial<BudLook> | { as: 'crown' } & Partial<CrownLook> & { /** Small crowns grown between the published ones. */ extra?: number }
+  /** Every ball the rule is for, together: one crown of small leaves. */ | { as: 'foliage' } & Partial<FoliageLook>
   /** Strands grown round a body in its place, and no body. */ | { as: 'tangle' } & Partial<StemLook>
   /** Left out: part of what another form draws. */ | { as: 'none' });
 export type GrownKind = {
@@ -27,24 +29,29 @@ export type GrownKind = {
   /** Metres a form may stand off its published place, and how far its size may differ (0.15: 15 % less to as much more). */
   stray: number; size: number;
   rules: readonly GrowthRule[];
+  /** Its shapes, written as a kind's own are, for a plant the world only scatters (`also`): no kind of this name need stand anywhere. */
+  shapes?: readonly Partial<Shape>[];
+  /** How far the placed ones differ in brightness and warmth from one another, times the usual. */
+  tones?: number;
+  /** For a kind with hundreds of plants: plain leaves without veins (plant-surface.ts), the far ones drawn as copies, each
+   *  with the shadow of the level it is drawn at, not of a middle one. */
+  woods?: true;
+  /** The same plants in the place of things the world scatters, by the names of their drawing ('scatter:*'): `size` is how
+   *  large this kind is there, for one of theirs. They are drawn with the kind's own, so it must stand somewhere itself, or bring its `shapes`. */
+  also?: readonly { of: string; size: number }[];
 };
 /** One published shape, as far as it is read here (packages/generators, kit). */
-export type Shape = { kind: string; at: V3; r?: number; r2?: number; h?: number; scale?: V3; color?: string; material?: string; glow?: number; path?: readonly V3[]; profile?: readonly (readonly [number, number])[]; from?: V3; to?: V3; radial?: { n: number; r: number }; when?: unknown };
+export type Shape = { kind: string; at: V3; r?: number; r2?: number; h?: number; scale?: V3; color?: string; material?: string; glow?: number; path?: readonly V3[]; profile?: readonly (readonly [number, number])[]; from?: V3; to?: V3; /** turned, radians */ pitch?: number; yaw?: number; roll?: number; /** the parameter that colours it */ tint?: string; radial?: { n: number; r: number }; when?: unknown };
 
-const numbers = (x: unknown): boolean => typeof x === 'number' ? Number.isFinite(x) : Array.isArray(x) && x.every(numbers);
-/** The kind's shapes, or null when one of them is not plain numbers (a shape worked out from a thing's own values). */
-export function shapesOf(args: unknown): Shape[] | null {
-  const all = (args as { shapes?: unknown } | null)?.shapes; if (!Array.isArray(all)) return null;
-  const out: Shape[] = [];
-  for (const s of all as Record<string, unknown>[]) {
-    const ok = typeof s.kind === 'string' && s.when === undefined && (['at', 'from', 'to', 'path', 'profile', 'scale', 'r', 'r2', 'h'].every((k) => s[k] === undefined || numbers(s[k]))) && (s.color === undefined || typeof s.color === 'string');
-    if (!ok) return null;
-    out.push({ at: [0, 0, 0], ...s } as unknown as Shape);
-  }
-  return out;
+/** A cylinder that grows as a stem, as the line in its middle: an upright one is a trunk, and goes on into the crown it ends under. */
+function lined(s: Shape, balls: readonly Shape[]): Shape {
+  if (s.kind !== 'cyl' || !s.h || s.path || s.from) return s;
+  const up = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(s.pitch ?? 0, s.yaw ?? 0, s.roll ?? 0, 'YXZ')), at = (t: number): V3 => [s.at[0] + up.x * s.h! * t, s.at[1] + up.y * s.h! * t, s.at[2] + up.z * s.h! * t];
+  if (up.y < 0.97) return { ...s, from: at(-0.5), to: at(0.5) };
+  const top = at(0.5), over = balls.filter((b) => b.at[1] > top[1]).sort((a, b) => Math.hypot(a.at[0] - top[0], a.at[2] - top[2]) - Math.hypot(b.at[0] - top[0], b.at[2] - top[2]))[0], path = [at(-0.5), at(-0.2), at(0.1), top];
+  return { ...s, at: [0, 0, 0], path: over ? [...path, blendAt(top, over.at, 0.75)] : path };
 }
-/** The page's own name for the part a shape is drawn in (kit.mesh.ts, classOf). */
-export const partOf = (s: Shape) => `kit:${s.material ?? 'paint'}:${s.glow ? Math.min(4, Math.ceil(s.glow * 4)) : 0}`;
+const girthed = (s: Shape, by: number): Shape => ({ ...s, ...(s.r === undefined ? {} : { r: s.r * by }), ...(s.r2 === undefined ? {} : { r2: s.r2 * by }), ...(s.profile ? { profile: s.profile.map(([w, h]) => [w * by, h] as const) } : {}) });
 export function ruleFor(s: Shape, rules: readonly GrowthRule[]): GrowthRule | null {
   return rules.find(({ from: f }) => f.kind === s.kind && (f.radial === undefined || f.radial === !!s.radial) && (!f.r || ((s.r ?? 0) >= f.r[0] && (s.r ?? 0) <= f.r[1]))) ?? null;
 }
@@ -52,13 +59,17 @@ export function ruleFor(s: Shape, rules: readonly GrowthRule[]): GrowthRule | nu
 /** Grows one form; one made of many parts stops after each, so that no frame waits for all of it. */
 type Job = (g: Growth, fine: number) => void | Generator<void>;
 /** What one plant is made of, in groups that are drawn, and made coarser, each on its own. `error`: how far, in metres, the
- *  finest level's flat faces stray from the true curve; a level half as fine strays four times as far. */
-export type Group = { name: 'crown' | 'stems'; error: number; jobs: Job[] };
+ *  finest level's flat faces stray from the true curve; a level half as fine strays four times as far. `sooner`: how much
+ *  farther away than that this one takes its finer levels (below 1: nearer), so that a tree's parts change one after another. */
+export type Group = { name: 'crown' | 'stems'; error: number; sooner: number; jobs: Job[] };
+
+/** The first ball of a crown takes its leaves this much farther away than the middle one, the last as much nearer. */
+const SPREAD = 1.5;
 
 /** The `variant`th plant of a kind. */
 export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number): Group[] {
-  const d = dice(`${kind.of}/${variant}`), crown: Group = { name: 'crown', error: 0, jobs: [] }, stems: Group = { name: 'stems', error: 0, jobs: [] };
-  const mine = shapes.map((s) => ({ s, rule: lookMatches([kind.part], { name: partOf(s) } as THREE.Material, null) ? ruleFor(s, kind.rules) : null })), taken = new Set<Shape>();
+  const d = dice(`${kind.of}/${variant}`), crown: Group = { name: 'crown', error: 0, sooner: 1, jobs: [] }, stems: Group = { name: 'stems', error: 0, sooner: 1, jobs: [] }, balls: Group[] = [];
+  const mine = shapes.map((s) => ({ s, rule: lookMatches([kind.part], { name: partOf(s) } as THREE.Material, null) ? ruleFor(s, kind.rules) : null })).map((m, _i, all) => m.rule?.as === 'stem' ? { ...m, s: lined(m.s, all.filter((o) => o.rule?.as === 'foliage').map((o) => o.s)) } : m).map((m) => m.rule && 'girth' in m.rule ? { ...m, s: girthed(m.s, m.rule.girth ?? 1) } : m), taken = new Set<Shape>();
   const moved = (at: V3, c: Dice, k = 1): V3 => [at[0] + c.between(-1, 1) * kind.stray * k, at[1], at[2] + c.between(-1, 1) * kind.stray * k];
   const put = (to: Group, size: number, share: number, job: Job) => { to.error = Math.max(to.error, size * share); to.jobs.push(job); };
   const { lines, feed } = layLines(mine, d), caps = mine.filter((m) => m.rule?.as === 'crown').map((m) => m.s), crownRule = kind.rules.find((q) => q.as === 'crown');
@@ -106,6 +117,12 @@ export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number)
       const span: V3 | null = s.from && s.to ? [(s.from[0] + s.to[0]) / 2, (s.from[1] + s.to[1]) / 2, (s.from[2] + s.to[2]) / 2] : null, k = { ...BUD, ...rule };
       const flat = s.scale ?? [1, 1, 1], radius = r * flat[0], height = ((s.h ?? 0) + 2 * r) * flat[1];
       put(stems, radius, 0.006, (g, fine) => bud(g, { at: span ?? s.at, radius, height, colour }, k, c.fork('grow'), fine));
+    } else if (rule.as === 'foliage') {
+      const all = mine.filter((m) => m.rule === rule).map((m) => m.s); for (const o of all) taken.add(o);
+      const k = { ...FOLIAGE, ...rule }, round = all.map((o, n) => { const e = c.fork(`ball${n}`), size = (o.r ?? 1) * e.between(1 - kind.size, 1 + kind.size * 0.4), w = o.scale ?? [1, 1, 1]; return { at: n ? moved(o.at, e) : o.at, r: [size * w[0], size * w[1], size * w[2]] as V3, colour: rgb(o.color ?? '#ffffff') }; });
+      // a part a ball: a crown that got all its leaves in one picture would be seen to jump
+      const first = Math.floor(c.fork('first')() * round.length);
+      round.forEach((_, n) => balls.push({ name: 'crown', error: k.stray, sooner: round.length > 1 ? SPREAD ** ((2 * ((n + first) % round.length)) / (round.length - 1) - 1) : 1, jobs: [(g, fine) => foliage(g, round, k, c.fork('grow'), fine, n)] }));
     } else if (rule.as === 'crown') {
       const [sx, sy] = s.scale ?? [1, 1, 1], k = { ...CROWN, ...rule }, radius = r * sx * c.between(0.97, 1.05), half = r * sy, at = moved(s.at, c.fork('at'), 0.6), stalk = carried(s, at, radius, half, c.fork('stalk'));
       put(crown, radius, 0.0006 / k.fine ** 2, (g, fine) => leaves(g, { at, radius, half, colour, stalk }, k, c.fork('grow'), fine * k.fine));
@@ -137,7 +154,7 @@ export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number)
       put(crown, radius, 0.0006 / k.fine ** 2, (g, fine) => leaves(g, { at, radius, half, stalk, colour: blend(rgb(a.color ?? '#ffffff'), rgb(b.color ?? '#ffffff'), e()) }, k, e.fork('grow'), fine * k.fine));
     }
   }
-  return [crown, stems].filter((g) => g.jobs.length);
+  return [crown, ...balls, stems].filter((g) => g.jobs.length);
 }
 const blendAt = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
@@ -192,20 +209,6 @@ function layLines(mine: readonly { s: Shape; rule: GrowthRule | null }[], d: Dic
 }
 const mixed = (a: number, b: number, t: number) => a + (b - a) * t;
 
-/** The balls of a part as round ones; `like` is the published shape, whose one colour they keep. Null: it has none. */
-export function balls(shapes: readonly Shape[], part: string, like: THREE.BufferGeometry): THREE.BufferGeometry | null {
-  const all = shapes.filter((s) => s.kind === 'sphere' && !s.radial && lookMatches([part], { name: partOf(s) } as THREE.Material, null)); if (!all.length) return null;
-  const own = like.getAttribute('color') as THREE.BufferAttribute | undefined, place: number[] = [], normal: number[] = [], color: number[] = [], index: number[] = [], v = new THREE.Vector3();
-  for (const s of all) {
-    const g = new THREE.SphereGeometry(1, 32, 18), p = g.attributes.position, first = place.length / 3, [x, y, z] = s.scale ?? [1, 1, 1], r = s.r ?? 0.5;
-    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); place.push(s.at[0] + v.x * r * x, s.at[1] + v.y * r * y, s.at[2] + v.z * r * z); v.set(v.x / x, v.y / y, v.z / z).normalize(); normal.push(v.x, v.y, v.z); if (own) for (let k = 0; k < own.itemSize; k++) color.push(own.getComponent(0, k)); }
-    for (const i of g.index!.array) index.push(first + i);
-  }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(place, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3)); if (own) g.setAttribute('color', new THREE.Float32BufferAttribute(color, own.itemSize)); g.setIndex(index);
-  return g;
-}
-/** Metres that hold every plant of a kind: its places are kept as fractions of it (sheet.ts). */
-export const unitOf = (shapes: readonly Shape[]) => 1.4 * Math.max(0.5, ...shapes.map((s) => { const r = (s.r ?? 0) * Math.max(...(s.scale ?? [1])) + (s.radial?.r ?? 0), h = (s.h ?? 0) / 2, far = (p: readonly number[], more: number) => Math.max(...p.map((x) => Math.abs(x) + more)); return Math.max(far(s.at, r + h), ...(s.path ?? []).map((p) => far(p, r) + Math.max(...s.at.map(Math.abs))), ...(s.profile ?? []).map((p) => far(p, 0) + Math.max(...s.at.map(Math.abs))), s.from ? far(s.from, r) : 0, s.to ? far(s.to, r) : 0); }));
 /** The room a group takes at a fineness, without growing it. */
 export function* measure(group: Group, fine: number): Generator<void, { points: number; corners: number }> { const g = new Growth(); for (const job of group.jobs) { yield* job(g, fine) ?? []; yield; } return { points: g.points, corners: g.corners }; }
 /** All of a growth at once. */
@@ -215,8 +218,8 @@ export function* grow(group: Group, fine: number, unit: number, room = whole(mea
   const g = new Growth(unit, room); for (const job of group.jobs) { yield* job(g, fine) ?? []; yield; }
   return g.data()!;
 }
-/** What a worker hands over: a group's error, and its levels. */
-export type Packed = { error: number; levels: Sheet[] };
+/** What a worker hands over: a group's error, how much sooner it is fine, and its levels. */
+export type Packed = { error: number; sooner: number; levels: Sheet[] };
 /** Every plant of a kind, group by group, at every level; null when its shapes cannot be read or nothing grows. */
 export function packed(args: unknown, rule: GrownKind, levels: readonly number[]): Packed[][] | null {
   const shapes = shapesOf(args); if (!shapes) return null; const unit = unitOf(shapes), out: Packed[][] = [];
@@ -224,12 +227,7 @@ export function packed(args: unknown, rule: GrownKind, levels: readonly number[]
   const own = <T extends Int16Array | Int8Array | Uint8Array | Uint32Array>(a: T) => (a.byteLength === a.buffer.byteLength ? a : a.slice()) as T;
   for (let v = 0; v < rule.variants; v++) {
     const groups = plan(shapes, rule, v); if (!groups.length) return null;
-    out.push(groups.map((group) => ({ error: group.error, levels: levels.map((fine) => { const g = whole(grow(group, fine, unit)); return { ...g, index: own(g.index), parts: Object.fromEntries(Object.entries(g.parts).map(([name, a]) => [name, { ...a, array: own(a.array) }])) }; }) })));
+    out.push(groups.map((group) => ({ error: group.error, sooner: group.sooner, levels: levels.map((fine) => { const g = whole(grow(group, fine, unit)); return { ...g, index: own(g.index), parts: Object.fromEntries(Object.entries(g.parts).map(([name, a]) => [name, { ...a, array: own(a.array) }])) }; }) })));
   }
   return out;
-}
-/** Its bounds come with it: nobody need read the points again. */
-export function unpacked({ parts, index, low, high, radius }: Sheet): THREE.BufferGeometry {
-  const g = new THREE.BufferGeometry(); for (const [name, { array, size, share }] of Object.entries(parts)) g.setAttribute(name, new THREE.BufferAttribute(array, size, share));
-  g.setIndex(new THREE.BufferAttribute(index, 1)); g.boundingBox = new THREE.Box3(new THREE.Vector3(...low), new THREE.Vector3(...high)); g.boundingSphere = new THREE.Sphere(g.boundingBox.getCenter(new THREE.Vector3()), radius); return g;
 }

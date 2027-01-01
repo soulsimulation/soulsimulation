@@ -61,7 +61,7 @@ export type StillShadow = { readonly ready: boolean; /** Nothing of his map is s
  *  agree, and is drawn no more while the sun's box is larger than `nearMost`, half its side: there the coarse map answers alone.
  *  When the clock was set and the sun has run further ahead of that map than AHEAD, the cached box goes with the sun: near by its
  *  small steps are seen, and the coarse map comes after. */
-export type TownShadow = { readonly ready: boolean; readonly dir: THREE.Vector3; readonly nearMost: number; /** Its map. */ readonly shadow: THREE.DirectionalLightShadow | undefined; /** Its map holds this still thing: what it doesn't hold yet stays in the sun's own, where the cached one isn't drawn. */ holds(root: THREE.Object3D): boolean; draw(render: ShadowRender, camera: THREE.Camera): void };
+export type TownShadow = { readonly ready: boolean; /** When all it holds was looked for, ms. */ readonly since: number; readonly dir: THREE.Vector3; readonly nearMost: number; /** Its map. */ readonly shadow: THREE.DirectionalLightShadow | undefined; /** Its map holds this still thing: what it doesn't hold yet stays in the sun's own, where the cached one isn't drawn. */ holds(root: THREE.Object3D): boolean; draw(render: ShadowRender, camera: THREE.Camera): void };
 /** Radians; a day that runs by itself, an hour long or longer, never gets so far ahead. */
 export const AHEAD = 0.02;
 const townOf = (baked: THREE.DirectionalLight | null | undefined) => { const t = baked?.userData.townShadow as TownShadow | undefined; return t?.ready ? t : undefined; };

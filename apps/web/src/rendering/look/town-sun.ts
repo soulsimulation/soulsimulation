@@ -116,6 +116,8 @@ export class TownSun implements TownShadow {
   constructor(renderer: THREE.WebGLRenderer, baked: THREE.DirectionalLight, wide = 2880) { this.wide = wide; this.renderer = renderer; this.baked = baked; baked.userData.townShadow = this satisfies TownShadow; }
   get ready() { return !!this.shown; }
   get shadow() { return this.shown?.shadow; }
+  /** When all in the map shown was looked for, ms; of the round under way. */
+  since = -Infinity; private roundSince = -Infinity;
   holds(root: THREE.Object3D) { return this.held.has(root); }
 
   /** Before each draw, when the page has set the sun and before it hides anything. `atOnce`: a picture page, whose first picture is whole. */
@@ -136,7 +138,7 @@ export class TownSun implements TownShadow {
     if (this.at < 0 && (this.search || (!this.stale && behind < turn))) return;
     if (this.at < 0) {
       const { wide } = this, high = wide * HIGH, l = this.spare ??= mapLight(wide, high, 'sun (the town)', this.shown); this.stats.texel = aimAt(l, this.box, this.now); this.stats.megabytes = Math.round(wide * high * (this.shown ? 5 : 3) / 1e6);   // two of 16 bits, and one byte of colour for both
-      this.drawnFor.copy(this.now); this.round = this.parts; this.roundRoots = this.roots; this.at = 0; this.stale = false;
+      this.drawnFor.copy(this.now); this.round = this.parts; this.roundRoots = this.roots; this.roundSince = this.gathered; this.at = 0; this.stale = false;
     }
     this.hurry = atOnce ? Infinity : behind > AHEAD ? HURRY : 1;
   }
@@ -160,7 +162,7 @@ export class TownSun implements TownShadow {
     } while (s.next < s.roots.length && performance.now() - from < most);
     ask('onBeforeRender');
     if (s.next >= s.roots.length) {
-      this.search = null; this.sides.keep(s.all); this.parts = s.parts; this.roots = new Set(s.roots); if (s.print !== this.print) { this.print = s.print; this.stale = this.unseen = true; } else this.held = this.roots;
+      this.search = null; this.sides.keep(s.all); this.parts = s.parts; this.roots = new Set(s.roots); if (s.print !== this.print) { this.print = s.print; this.stale = this.unseen = true; } else { this.held = this.roots; this.since = this.gathered; }
       this.stats.meshes = s.parts.length; this.stats.triangles = Math.round(s.parts.reduce((n, p) => n + p.triangles, 0));
     }
     this.took('gather', from);
@@ -177,7 +179,7 @@ export class TownSun implements TownShadow {
     while (this.at < this.round.length && (this.at === from || (triangles + this.round[this.at].triangles <= most && this.at - from < meshes))) triangles += this.round[this.at++].triangles;
     drawParts(this.renderer, this.spare!, this.round, from, this.at, topOf(this.baked), this.root, render, camera); this.stats.frames++; this.stats.draw = Math.max(this.stats.draw, performance.now() - began);
     if (this.at < this.round.length) return;
-    const next = this.spare!; this.spare = this.shown; this.shown = next; this.dir.copy(this.drawnFor); this.held = this.roundRoots; this.at = -1; this.stats.rounds++;
+    const next = this.spare!; this.spare = this.shown; this.shown = next; this.dir.copy(this.drawnFor); this.held = this.roundRoots; this.since = this.roundSince; this.at = -1; this.stats.rounds++;
     next.shadow.needsUpdate = false; tellTown(next.shadow, this.stats.texel);
   }
   dispose() {

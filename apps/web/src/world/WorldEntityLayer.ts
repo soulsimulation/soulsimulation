@@ -101,6 +101,7 @@ import type { Colourer, FarGround } from '../ground/FarGround.ts';
 import { COLOURS_LATE_MS, LAND_BEYOND_M, blocksOf, landIn, landOfTiles, largeGround } from '../ground/ground-size.ts';
 import { landBeyond } from '../ground/land-beyond.ts';
 import { loadAlone } from '../start/quietly.ts';
+import { paintedLast } from '../ground/ground-order.ts';
 /** #6812: a thing's yaw axis. */
 const UP = new THREE.Vector3(0, 1, 0);
 /** #8444: how far (m) a seat may be from a moving part, as built, and still ride it (a see-saw's seat is 2 cm over its plank). */
@@ -2204,7 +2205,7 @@ export class WorldEntityLayer {
       this.far = new farGround.FarGround({ extent: m.ground().extent, tile: (tx, tz) => (this.groundNext ?? this.model!.terrain).tile(tx, tz), ...(this.land && { form: this.land.form, point: this.land.point }) }, this.material('terrain-far', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 })) as THREE.MeshStandardMaterial);
       for (const key of this.sectors.keys()) this.far.hide(key, true);
       const [x0, z0, x1, z1] = m.ground().extent; if (largeGround(m.ground().extent)) this.viewEnd = Math.ceil(viewPast(Math.hypot(x1 - x0, z1 - z0) + LAND_BEYOND_M));
-      this.terrainGroup.add(this.far.mesh);
+      paintedLast(this.far.mesh); this.terrainGroup.add(this.far.mesh);
     }
     const far = this.far!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette;
     try { yield* far.lay(this.farColours(), same ? onlyTiles : undefined); } catch (error) { if (!same) this.dropFar(); throw error; }   // a new one half laid is none: the next try makes it whole
@@ -2332,7 +2333,7 @@ export class WorldEntityLayer {
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + 1, cc = a + nx + 1, dd = cc + 1; idx.push(a, cc, b, b, cc, dd); }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); if (ownAt) g.setAttribute(OWN_GROUND, new THREE.BufferAttribute(ownAt, 1)); g.setIndex(idx); if (!computeVertexNormals(g)) g.computeVertexNormals();   // fast-geometry: same normals
-    const mesh = new THREE.Mesh(g); mesh.name = `entity-terrain ${sx},${sz}`; mesh.receiveShadow = true; this.wearGround(mesh, palette);
+    const mesh = new THREE.Mesh(g); mesh.name = `entity-terrain ${sx},${sz}`; mesh.receiveShadow = true; this.wearGround(mesh, palette); paintedLast(mesh);
     const done = mesh.userData.finish = () => { if (this.far) skirt(mesh, this.far.missOf(`${sx},${sz}`), nx, nz); coloured?.(); };
     if (deferred && mottled.length) {
       const key = `${sx},${sz}`, colour = g.attributes.color as THREE.BufferAttribute;
@@ -2742,7 +2743,7 @@ function skirt(mesh: THREE.Mesh, miss: number, nx: number, nz: number) {
     g.setAttribute(name, new THREE.BufferAttribute(to, s));
   }
   for (let i = 0; i < n; i++) { const b = (i + 1) % n; idx.push(i, b, n + i, b, n + b, n + i); }
-  g.setIndex(idx); const wall = new THREE.Mesh(g, mesh.material); wall.name = `${mesh.name} edge`; wall.receiveShadow = true; mesh.add(wall);
+  g.setIndex(idx); const wall = new THREE.Mesh(g, mesh.material); wall.name = `${mesh.name} edge`; wall.receiveShadow = true; wall.renderOrder = mesh.renderOrder; mesh.add(wall);
 }
 /** #10191: the ground's own colours at places (x, height, z, slope of each): at once, and again when a worker has mottled them. */
 function groundColours(palette: string | undefined, base: number, at: Float64Array, done: (rgb: Float32Array) => void) {

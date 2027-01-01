@@ -69,7 +69,7 @@ export function commonLevel(heights: ArrayLike<number>): number | null {
 type Drawn = THREE.Mesh & { isPoints?: boolean; isLine?: boolean; isSprite?: boolean; isSkinnedMesh?: boolean };
 /** What is not ground: the sky, bodies, glow, what another drawing stands in for, the ground's own small stones (they come
  *  and go with the viewer), and for `roofs` whatever light comes through. `key` changes when a thing comes or goes, not
- *  when another level of detail of it is drawn. */
+ *  when another level of detail of it is drawn (`levelCopies`: copies of what another mesh holds). */
 export function sortScene(scene: THREE.Object3D): { left: THREE.Object3D[]; clear: THREE.Object3D[]; hooked: THREE.Object3D[]; lights: THREE.Light[]; key: number } {
   const out = { left: [] as THREE.Object3D[], clear: [] as THREE.Object3D[], hooked: [] as THREE.Object3D[], lights: [] as THREE.Light[], key: 0 };
   const files = placedFiles(), named = new Set<THREE.Object3D>(), add = (n: number) => { out.key = (Math.imul(out.key, 31) + n) | 0; };
@@ -84,7 +84,7 @@ export function sortScene(scene: THREE.Object3D): { left: THREE.Object3D[]; clea
       else {
         if (m.transparent || (m as THREE.MeshPhysicalMaterial).transmission > 0) out.clear.push(o);
         if (o.onBeforeRender !== PLAIN && !(d as unknown as THREE.BatchedMesh).isBatchedMesh) out.hooked.push(o);   // a batch chooses there what this camera sees
-        if (!file) add(o.id * 7 + d.geometry.id + ((d as unknown as THREE.InstancedMesh).count ?? 0)); else if (!named.has(file)) { named.add(file); add(file.id * 7); }
+        if (!file) add(o.id * 7 + d.geometry.id + (o.userData.levelCopies ? 0 : (d as unknown as THREE.InstancedMesh).count ?? (d as unknown as THREE.BatchedMesh).instanceCount ?? 0)); else if (!named.has(file)) { named.add(file); add(file.id * 7); }
       }
     }
     for (const c of o.children) visit(c, sky, file);

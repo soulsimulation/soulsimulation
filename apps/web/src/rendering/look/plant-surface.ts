@@ -6,6 +6,9 @@ import type { LookPatch } from './registry.ts';
 
 /** Marks the materials this is for (`userData`). */
 export const GROWN = 'grownSurface';
+/** And those of them without pattern or relief: only colour, light through and the dark inside. A crown is thousands of leaves
+ *  one behind the other, so a tree that stands in woods wears this near and far, and nothing changes as one comes near. */
+export const GROWN_PLAIN = 'grownPlain';
 export const surfaceUniforms = {
   /** World direction to the sun. */
   uPlantSun: { value: new THREE.Vector3(0, 1, 0) },
@@ -14,6 +17,8 @@ export const surfaceUniforms = {
   uPlantDust: { value: new THREE.Color('#b0653a') },
   /** Metres the dust reaches up. */
   uPlantDustHigh: { value: 0.5 },
+  /** How little a crown goes by the kept shadow maps yet, 1 to 0: while they still hold the plants it took the place of (grown-plants.ts). */
+  uPlantNew: { value: 0 },
 };
 
 const VERTEX = /* glsl */`attribute vec4 grain;
@@ -129,6 +134,28 @@ diffuseColor.a = opacity;
 	float dust = uPlant.w * smoothstep( uPlantDustHigh, 0.0, high ) * mix( 0.35, 0.9, lying ) * smoothstep( 0.25, 0.7, plantNoise( at * 16.0 ) * 0.6 + 0.4 * blot + 0.35 * smoothstep( uPlantDustHigh * 0.4, 0.0, high ) );
 	diffuseColor.rgb = mix( diffuseColor.rgb, uPlantDust, 0.75 * dust ); plantRough = mix( plantRough, 0.95, dust ); plantThin *= 1.0 - 0.7 * dust;
 }`;
+/* All that is asked of a plain leaf. */
+const FRAGMENT_PLAIN = /* glsl */`#define SUN_READS 4 /* town-shade.ts */
+varying vec4 vLeaf;
+uniform vec4 uPlant;
+uniform float uPlantNew;
+float plantThin = 0.0;
+vec3 plantGlow = vec3( 0.0 );`;
+/* What SURFACE comes to where a pixel is wider than any of its marks. */
+const SURFACE_PLAIN = /* glsl */`float plantOpen = vColor.a, plantRough;
+diffuseColor.a = opacity;
+{
+	float leafy = step( 0.5, vLeaf.z * 3.0 );
+	diffuseColor.rgb *= mix( 0.98, 0.97, leafy ); plantRough = mix( 0.84, mix( 0.66, 0.34, vLeaf.y ), leafy ); plantThin = vLeaf.x;
+	plantGlow = uPlant.x * pow( max( diffuseColor.rgb, vec3( 0.0 ) ), vec3( 0.8 ) ) * vec3( 0.84, 0.95, 0.78 );
+}`;
+/* Until the kept maps hold the new crowns, these have one even shade, the mean of a crown's leaves: from the maps they would get the shade of the published crown they stand in,
+ * and grow lighter in one picture when that leaves the map. After the page's last word on the sun's shade (shadowmap_pars_fragment). */
+const NEW_PLAIN = /* glsl */`#ifdef LOOK_SUN_SHADE
+float plantSunShade() { return mix( LOOK_SUN_SHADE, 0.45, uPlantNew ); }
+#undef LOOK_SUN_SHADE
+#define LOOK_SUN_SHADE plantSunShade()
+#endif`;
 const RELIEF = /* glsl */`{
 	vec3 plantX = dFdx( - vViewPosition ), plantY = dFdy( - vViewPosition ), plantA = cross( plantY, normal ), plantB = cross( normal, plantX );
 	float plantDet = dot( plantX, plantA ) * faceDirection;
@@ -165,6 +192,34 @@ if ( plantThin > 0.02 ) {
 	reflectedLight.indirectDiffuse += RECIPROCAL_PI * plantThin * plantGlow * plantFrom * 0.5;
 }
 #endif`;
+/* The same for a plain leaf, worked out cheaply, for of a crown's leaves most are painted and then covered by others: no gleam, the sky and the
+ * surroundings asked once and not once more for the far side, and a few reads of the sun's shadow in place of many (town-shade.ts): between
+ * thousands of small leaves nobody sees how soft a shadow's edge is. 0.95: what a leaf's skin does not throw back at once. */
+const LIGHT_PLAIN = /* glsl */`#define LOOK_LIT_THROUGH /* sun-shade.ts */
+#define LEAF_ARGS const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight
+#ifdef RE_Direct
+void RE_Direct_Leaf( const in IncidentLight directLight, LEAF_ARGS ) {
+	float side = dot( geometryNormal, directLight.direction ), behind = saturate( - side ), towards = pow( saturate( - dot( geometryViewDir, directLight.direction ) ), 5.0 );
+	reflectedLight.directDiffuse += directLight.color * ( 0.95 * saturate( side ) * BRDF_Lambert( material.diffuseContribution ) + RECIPROCAL_PI * plantThin * plantGlow * ( behind + 0.6 * towards * step( 0.0001, behind ) ) );
+}
+#undef RE_Direct
+#define RE_Direct RE_Direct_Leaf
+#endif
+#ifdef RE_IndirectDiffuse
+void RE_IndirectDiffuse_Leaf( const in vec3 irradiance, LEAF_ARGS ) { reflectedLight.indirectDiffuse += 0.95 * irradiance * BRDF_Lambert( material.diffuseContribution ); }
+#undef RE_IndirectDiffuse
+#define RE_IndirectDiffuse RE_IndirectDiffuse_Leaf
+#endif
+#ifdef RE_IndirectSpecular
+void RE_IndirectSpecular_Leaf( const in vec3 radiance, const in vec3 irradiance, const in vec3 clearcoatRadiance, LEAF_ARGS ) {
+	reflectedLight.indirectDiffuse += 0.95 * irradiance * BRDF_Lambert( material.diffuseContribution ); reflectedLight.indirectSpecular += 0.05 * RECIPROCAL_PI * irradiance;
+}
+#undef RE_IndirectSpecular
+#define RE_IndirectSpecular RE_IndirectSpecular_Leaf
+#endif`;
+const AROUND_PLAIN = /* glsl */`#if defined( RE_IndirectDiffuse )
+reflectedLight.indirectDiffuse += RECIPROCAL_PI * plantThin * plantGlow * ( irradiance + iblIrradiance ) * 0.4;
+#endif`;
 const VOLUME = /* glsl */`if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) {
 		vec3 plantN = transformNormalByInverseViewMatrix( plantBack, viewMatrix ), plantAt = ( vEdenNightWorld + plantN * uVolumePush - uVolumeMin ) / uVolumeSize;
 		if ( all( equal( plantAt, clamp( plantAt, 0.0, 1.0 ) ) ) ) { vec4 cell = textureLod( uVolume, plantAt, 0.0 ); plantFrom += max( 0.0, 0.25 * cell.w + 0.5 * dot( cell.xyz, plantN ) ) * uVolumeLight; }
@@ -173,18 +228,20 @@ const CLOSED = /* glsl */`reflectedLight.indirectDiffuse *= plantOpen; reflected
 reflectedLight.directDiffuse *= mix( 0.35, 1.0, plantOpen ); reflectedLight.directSpecular *= plantOpen;`;
 
 /** After the light volume (150), whose light it lets through too. */
-export const plantSurface: LookPatch = {
-  id: 'plant-surface', order: 160, uniforms: surfaceUniforms,
-  applies: (material) => material.userData[GROWN] === true,
+const surface = (plain: boolean): LookPatch => ({
+  id: plain ? 'plant-surface-plain' : 'plant-surface', order: 160, uniforms: surfaceUniforms,
+  applies: (material) => material.userData[GROWN] === true && (material.userData[GROWN_PLAIN] === true) === plain,
   patch: (shader) => insertShaderText(shader, 'vertexShader', '#include <common>', VERTEX)
     && insertShaderText(shader, 'vertexShader', '#include <color_vertex>', 'vColor.rgb *= vColor.rgb;')   // kept as square roots (sheet.ts)
     && insertShaderText(shader, 'vertexShader', '#include <shadowmap_vertex>', SHADOW, 'before')
     && insertShaderText(shader, 'vertexShader', '#include <shadowmap_vertex>', 'transformedNormal = plantNormal;')
-    && insertShaderText(shader, 'fragmentShader', '#include <common>', FRAGMENT)
-    && insertShaderText(shader, 'fragmentShader', '#include <lights_physical_pars_fragment>', THROUGH)
-    && insertShaderText(shader, 'fragmentShader', '#include <color_fragment>', SURFACE)
+    && insertShaderText(shader, 'fragmentShader', '#include <common>', plain ? FRAGMENT_PLAIN : FRAGMENT)
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_physical_pars_fragment>', plain ? LIGHT_PLAIN : THROUGH)
+    && (!plain || insertShaderText(shader, 'fragmentShader', '#include <bumpmap_pars_fragment>', NEW_PLAIN, 'before'))
+    && insertShaderText(shader, 'fragmentShader', '#include <color_fragment>', plain ? SURFACE_PLAIN : SURFACE)
     && insertShaderText(shader, 'fragmentShader', '#include <roughnessmap_fragment>', 'roughnessFactor = clamp( plantRough, 0.08, 1.0 );')
-    && insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_begin>', RELIEF)
-    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', AROUND.replace('VOLUME', shader.fragmentShader.includes('uniform sampler3D uVolume;') ? VOLUME : ''))
+    && (plain || insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_begin>', RELIEF))
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', plain ? AROUND_PLAIN : AROUND.replace('VOLUME', shader.fragmentShader.includes('uniform sampler3D uVolume;') ? VOLUME : ''))
     && insertShaderText(shader, 'fragmentShader', '#include <aomap_fragment>', CLOSED),
-};
+});
+export const plantSurface = surface(false), plantSurfacePlain = surface(true);

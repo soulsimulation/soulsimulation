@@ -66,8 +66,8 @@ void test('what comes is taken up once it has been quiet for a while; what stand
 });
 
 void test('a world where something always stirs does not draw its map again as long as nothing that casts has changed', () => {
-  const { frame, state, town, drawn, still } = rig(); frame(0); for (let t = 100; t < 30_000; t += 100) { state.revision++; assert.deepEqual(drawn(frame(t), 'town'), []); } assert.ok(town.stats.gathers > 2);
-  still[1].position.x += 1; still[1].updateMatrixWorld(); state.revision++; let again = 0; for (let t = 30_000; t < 40_000; t += 100) again += drawn(frame(t), 'town').length; assert.equal(again, 3);
+  const { frame, state, town, drawn, still } = rig(); frame(0); for (let t = 100; t < 30_000; t += 100) { state.revision++; assert.deepEqual(drawn(frame(t), 'town'), []); } assert.ok(town.stats.gathers > 2); assert.ok(town.since > 10_000 && town.since < 30_000, 'what was looked for and found the same counts as held');
+  still[1].position.x += 1; still[1].updateMatrixWorld(); state.revision++; let again = 0; for (let t = 30_000; t < 40_000; t += 100) again += drawn(frame(t), 'town').length; assert.equal(again, 3); assert.ok(town.since >= 30_000 && town.since < 40_000);
 });
 
 void test('from high up a new still thing is in the sun\'s own map until the town\'s has it', () => {

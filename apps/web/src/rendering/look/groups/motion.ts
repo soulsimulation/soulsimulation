@@ -28,7 +28,7 @@ const uniforms = {
 /* `position` is the place in the plant, 1 about 1.4 times its greatest height or width (growth/plan.ts, unitOf). */
 const MOVE = /* glsl */`vec3 airMove = vec3( 0.0 );
 if ( uAir.y > 0.0 ) {
-	mat4 airStands = modelMatrix * batchingMatrix; float airSize = length( airStands[ 1 ].xyz ), airTall = airSize / 1.4, airTime = uAir.x; vec2 airAt = airStands[ 3 ].xz, airSide = vec2( - uAirWay.y, uAirWay.x );
+	mat4 airStands = modelMatrix * AIR_STANDS; float airSize = length( airStands[ 1 ].xyz ), airTall = airSize / 1.4, airTime = uAir.x; vec2 airAt = airStands[ 3 ].xz, airSide = vec2( - uAirWay.y, uAirWay.x );
 	vec3 airIn = position.xyz * 1.4; float airUp = clamp( airIn.y, 0.0, 1.2 ), airOut = min( dot( airIn.xz, airIn.xz ), 1.0 );
 	float airOwn = fract( sin( dot( floor( airAt * 8.0 ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) * 6.2831853, airTurn = 6.2831853 / ( uAir.w * clamp( sqrt( airTall / 9.0 ), 0.45, 1.3 ) );
 	// the air comes in long slow breaths that cross the place
@@ -48,8 +48,8 @@ registerLookPatch({
   id: 'motion', order: 170, uniforms,
   applies: (material, _object, { motion: k }) => material.userData[GROWN] === true && k.sway > 0,
   patch: (shader) => insertShaderText(shader, 'vertexShader', '#include <common>', 'uniform vec4 uAir;\nuniform vec2 uAirWay;')
-    && insertShaderText(shader, 'vertexShader', '#include <begin_vertex>', `#ifdef USE_BATCHING\n${MOVE}\n#endif`)
-    && insertShaderText(shader, 'vertexShader', '#include <worldpos_vertex>', '#ifdef USE_BATCHING\ntransformed -= airMove;\n#endif', 'before'),
+    && insertShaderText(shader, 'vertexShader', '#include <begin_vertex>', `#ifdef USE_BATCHING\n#define AIR_STANDS batchingMatrix\n#elif defined( USE_INSTANCING )\n#define AIR_STANDS instanceMatrix\n#endif\n#ifdef AIR_STANDS\n${MOVE}\n#endif`)
+    && insertShaderText(shader, 'vertexShader', '#include <worldpos_vertex>', '#ifdef AIR_STANDS\ntransformed -= airMove;\n#endif', 'before'),
 });
 
 let still: MediaQueryList | null = null;
