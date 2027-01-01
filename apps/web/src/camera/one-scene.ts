@@ -19,6 +19,10 @@ export const SCENE = {
   settled: 2,
   /** Whoever was shown counts for less for so long (s), by so much at first; the scene left is not gone back to while there is another. */
   again: 180, less: 3.5,
+  /** So does a place (`near` m round it) for so long after, by up to `stale` once it has been on screen for a minute: one table is not the whole world. */
+  seen: 600, stale: 3, near: 8,
+  /** Who stands no further apart than this (m) has not parted, whatever they do in between: before `least` such a pause does not end a scene. */
+  beside: 12,
   /** The one thing a scene is left for before its time: so many who do something together, `times` as many as in the scene on screen, begun
    *  up to `fresh` s ago. Never because others begin to talk. */
   big: 5, times: 2, fresh: 20,
@@ -54,9 +58,21 @@ export class OneScene {
   private since = 0; private length = 0; private rank = 0; private several = false;
   private quietAt: number | null = null; private wish: { at: number; why: string } | null = null;
   private readonly shown = new Map<string, number>(); private readonly heard = new Map<string, number[]>();
-  reset(): void { this.on = null; this.leaving = false; this.quietAt = this.wish = null; this.shown.clear(); this.heard.clear(); }
+  reset(): void { this.on = null; this.leaving = false; this.quietAt = this.wish = null; this.shown.clear(); this.heard.clear(); this.places = []; }
   /** These were on screen now, by whatever choice. */
   saw(ids: readonly string[], now: number): void { for (const id of ids) this.shown.set(id, now); }
+  /** Where the camera was, until when, and for how long in all (s). */
+  private places: { p: readonly number[]; at: number; s: number }[] = [];
+  private placeOf(p: readonly number[], now: number) { return this.places.filter(x => now - x.at < SCENE.seen && Math.hypot(x.p[0]! - p[0]!, x.p[2]! - p[2]!) < SCENE.near).sort((a, b) => b.at - a.at)[0] ?? null; }
+  private sawPlace(p: readonly number[], now: number): void {
+    const was = this.placeOf(p, now); if (was) { was.s += Math.min(1, Math.max(0, now - was.at)); was.at = now; return; }
+    this.places = this.places.filter(x => now - x.at < SCENE.seen); this.places.push({ p: [...p], at: now, s: 0 });
+  }
+  /** How little new a scene is: its people, and its place. */
+  private known(s: Scene, now: number): number {
+    const who = s.members.reduce((n, id) => n + Math.max(0, 1 - (now - (this.shown.get(id) ?? -Infinity)) / SCENE.again), 0) / s.members.length, at = this.placeOf(s.place, now);
+    return SCENE.less * who + (at ? SCENE.stale * (1 - (now - at.at) / SCENE.seen) * Math.min(1, at.s / 60) : 0);
+  }
   private lines(ids: readonly string[], people: People, now: number): number {
     let n = 0;
     for (const id of ids) {
@@ -72,18 +88,21 @@ export class OneScene {
   pick(scenes: readonly Scene[], people: People, now: number, talking: (since: number) => boolean, first: string | null = null): string | null {
     const all = scenes.map(s => { const lines = this.lines(s.members, people, now); return { s, lines, e: eventOf(s, people, now, lines) }; });
     const busy = all.filter(x => x.e.rank >= 1), choose = (busy.length ? busy : all.filter(x => x.e.rank > 0)).filter(x => now - x.s.born >= SCENE.settled);
-    const worth = (x: typeof all[number]) => x.e.rank + x.e.heat - SCENE.less * x.s.members.reduce((n, id) => n + Math.max(0, 1 - (now - (this.shown.get(id) ?? -Infinity)) / SCENE.again), 0) / x.s.members.length;
+    const worth = (x: typeof all[number]) => x.e.rank + x.e.heat - this.known(x.s, now);
     const best = (from: typeof all) => from.reduce<typeof all[number] | null>((a, b) => a && (worth(a) > worth(b) || worth(a) === worth(b) && a.s.born <= b.s.born) ? a : b, null);
     const cur = this.on === null ? null : all.find(x => x.s.id === this.on) ?? null, others = choose.filter(x => x.s.id !== this.on);
     if (this.on !== null) {
       if (cur) {
+        this.sawPlace(cur.s.place, now);
         // (its length grows while it grows, and does not shrink in a pause)
         this.length = Math.max(this.length, lengthOf(cur.e, cur.lines)); this.rank = Math.max(this.rank, cur.e.rank); if (cur.s.members.length > 1) this.several = true;
         const on = this.log.at(-1); if (on) { on.rank = this.rank; on.others = Math.max(on.others, others.length); for (const id of cur.e.of) if (!on.people.includes(id)) on.people.push(id); }
       }
       const age = now - this.since, near = !!cur && cur.s.members.length > 1;
       // (they go on together, on foot say: the same scene)
-      const over = !cur || !stillOn(cur.s, now) || this.several && !near || cur.e.rank < (this.rank < 1 ? .2 : near ? .5 : 1);
+      // (nor have they parted who stand beside each other still, each for himself a moment: they fetch the rackets, say)
+      const of = this.log.at(-1)?.people ?? [], beside = this.several && age < SCENE.least && !!cur && !near && scenes.some(x => x.id !== this.on && x.members.some(id => of.includes(id)) && Math.hypot(x.place[0]! - cur.s.place[0]!, x.place[2]! - cur.s.place[2]!) < SCENE.beside);
+      const over = !beside && (!cur || !stillOn(cur.s, now) || this.several && !near || cur.e.rank < (this.rank < 1 ? .2 : near ? .5 : 1));
       this.quietAt = over ? this.quietAt ?? now : null;
       const large = others.find(x => x.e.rank >= 3 && x.e.of.length >= SCENE.big && x.e.of.length >= SCENE.times * (cur?.e.of.length ?? 0) && now - x.s.born < SCENE.fresh);
       const why = this.quietAt !== null && now - this.quietAt >= SCENE.after ? cur && near ? 'over' : 'gone' : large ? 'big' : age >= this.length ? 'time' : this.rank < 1 && busy.length ? 'somebody busy' : null;

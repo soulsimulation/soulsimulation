@@ -6,7 +6,7 @@ import { createDialogueStore, ingestDialogue, type DialogueThread } from '../src
 import { headPlaces, paintSpeakingDot, placeHeads, showSpeech, speakingClock, speakingNow, speakNow } from '../src/speech/dialogue-speaking.ts';
 import { SpectatorSpeechLayer } from '../src/speech/WorldSpectatorSpeech.ts';
 import { alike, COLOURS, coloursFor, SoulColours } from '../src/souls/soul-colours.ts';
-import { arrowOf, besideWords, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, PART_MIN_MS, BEHIND_MS, REST_MS, WAIT_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/speech/subtitles.ts';
+import { arrowOf, besideWords, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, PART_MIN_MS, BEHIND_MS, REST_MS, WAIT_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, addInExchange, type Exchange, type Timed, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/speech/subtitles.ts';
 
 const TICK = 50, sec = (s: number) => Math.round(s * 1000 / TICK);
 const line = (soulId: string, at: number, text: string): Spoken => ({ key: `${soulId}@${at}`, tick: sec(at), soulId, name: soulId, text });
@@ -149,6 +149,17 @@ test('with a scene that Broadcast follows: only its people, whatever conversatio
   assert.deepEqual([at(10), at(11), at(12.9), at(14), at(16.5)], [[], ['kit'], [], ['bram'], []]); assert.deepEqual(at(17.6), ['oona']);
   assert.deepEqual(at(21, scene('1', ['kit', 'oona', 'bram'], true)), []);
   assert.deepEqual(at(21.25, scene('2', ['ada', 'juno'])), [], 'what was said before the picture came here is not shown');
+});
+test('whole exchanges are left out: no answer without its question, and after it another exchange begins', () => {
+  const out: Timed[] = [], last: Exchange = new Map(), says = (soul: string, s: number, text: string) => addInExchange(last, out, { ...line(soul, s, text), thread: 't' }, TICK);
+  const long = 'Shall we all go down to the lake before it gets dark tonight, all of us?';
+  assert.equal(says('a', 10, long), true); assert.equal(says('b', 12, 'Yes, let me fetch my coat first.'), true, 'an answer is waited for');
+  assert.equal(says('c', 13, 'Which way is the lake from here?'), false); assert.equal(says('a', 19, 'Past the mill.'), false, 'there was time for it, but its question was left out');
+  assert.equal(says('b', 22, 'Look, the lamps are on.'), true);
+  // (however they talk, whoever answers a line left out as the first of an exchange is left out too, and nothing is far behind)
+  let seed = 3; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648; let t = 100;
+  for (let i = 0; i < 300; i++) says('abcde'[Math.floor(rnd() * 5)], t += rnd() * 7, 'word '.repeat(2 + Math.floor(rnd() * 16)).trim());
+  for (const x of out) assert.ok(x.from - x.line.tick * TICK <= BEHIND_MS);
 });
 test('a moment out of sight does not end a line, a longer one does, and it does not come back', () => {
   const t = store(say('kit', 10, 'Off we go, all three of us, to the lake!')), on = new SubtitleStage(), here = places(CAR), gone = places(PAIRS);

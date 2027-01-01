@@ -6,10 +6,10 @@ import type { Scene } from './scene-channels.ts';
 
 type Say = (id: string, t: number) => Partial<Part> | null;
 /** Scenes by key and people, run once a half second; each scene's people do what `say` tells. `on(t)`: the scenes there then. */
-function run(seconds: number, on: (t: number) => { id: string; key: string; members: string[]; born?: number }[], say: Say, talking: (t: number, since: number) => boolean = () => false) {
+function run(seconds: number, on: (t: number) => { id: string; key: string; members: string[]; born?: number; place?: number[] }[], say: Say, talking: (t: number, since: number) => boolean = () => false) {
   const one = new OneScene(), at: (string | null)[] = [], seen = new Map<string, Scene>();
   for (let t = 100; t <= 100 + seconds; t += .5) {
-    const live = on(t - 100).map(s => { const was = seen.get(s.id) ?? { born: 90 + (s.born ?? 0) } as Scene; Object.assign(was, s, { born: was.born, seen: t }); seen.set(s.id, was); return was; });
+    const live = on(t - 100).map(s => { const was = seen.get(s.id) ?? { born: 90 + (s.born ?? 0), place: [Number(s.id) * 100, 0, 0] } as unknown as Scene; Object.assign(was, s, { born: was.born, seen: t, place: s.place ?? was.place }); seen.set(s.id, was); return was; });
     at.push(one.pick(live, id => { const p = say(id, t - 100); return p && { awake: true, walks: false, p: [0, 0, 0], ...p, did: (p.did ?? -Infinity) + 100, said: (p.said ?? -Infinity) + 100 }; }, t, since => talking(t - 100, since - 100)));
   }
   return { one, log: one.log.map(l => ({ id: l.id, s: (l.to ?? 100 + seconds) - l.from, why: l.why })), at };
@@ -62,4 +62,15 @@ test('five who begin something together are worth leaving two for, a talk of fiv
   const five = { id: '9', members: ['p', 'q', 'r', 's', 't'], born: 40 };
   const big = run(60, t => t < 30 ? [B] : [B, { ...five, key: 'activity:x' }], lively); assert.equal(big.log[0]!.why, 'big'); assert.ok(big.log[0]!.s < SCENE.least);
   const talk = run(60, t => t < 30 ? [B] : [B, { ...five, key: 'conversation:x' }], (id, t) => ({ said: Math.floor(t / 7) * 7 })); assert.equal(talk.log[0]!.s, 60);
+});
+test('a place shown a while ago counts for less: others elsewhere come before new people at the same table', () => {
+  const table = (id: string, members: string[]) => ({ id, key: 'activity:' + id, members, place: [0, 0, 0] });
+  const { log } = run(330, t => [t < 130 ? table('1', ['a', 'b', 'c']) : table('7', ['x', 'y', 'z']), B, { ...C, members: ['f', 'g'] }], (id, t) => 'fg'.includes(id) ? { said: Math.floor(t / 7) * 7 } : lively(id, t));
+  assert.deepEqual(log.slice(0, 4).map(l => l.id), ['1', '2', '3', '7'], JSON.stringify(log));
+});
+test('they part for a moment, still beside each other, and go on together: the same scene; far apart it is over', () => {
+  const two = (apart: number) => (t: number) => t < 15 || t > 35 ? [{ id: '1', key: 'k', members: ['a', 'b'], place: [0, 0, 0] }, B]
+    : [{ id: '1', key: 'k', members: ['a'], place: [0, 0, 0] }, { id: '8', key: 'soul:b', members: ['b'], place: [apart, 0, 0] }, B];
+  const says = (id: string, t: number) => 'ab'.includes(id) && t > 15 && t < 35 ? {} : lively(id, t);
+  assert.ok(run(60, two(5), says).log[0]!.s >= 45, 'rackets'); assert.equal(run(60, two(40), says).log[0]!.why, 'gone');
 });

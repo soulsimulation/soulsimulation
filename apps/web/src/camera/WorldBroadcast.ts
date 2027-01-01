@@ -786,7 +786,7 @@ export class WorldBroadcast {
       // #10938: what one has the floor of, by the world's facts (not behind an overview, nor with a viewer's own channel)
       const floors = to || own && !own.followed ? null : this.stage?.floors?.(withSouls(frame, records, this.souls), speaking, wallSeconds, !!hints?.past, asleep).filter(x => !x.members.some(id => wait.has(id)));
       // (who has the floor of what they do together is filmed as such, within the scene)
-      const floor = own?.followed && floors?.find(f => own.members.includes(f.focus) && f.members.filter(id => own.members.includes(id)).length > 1);
+      const floor = own?.followed && !own.opens && floors?.find(f => own.members.includes(f.focus) && f.members.filter(id => own.members.includes(id)).length > 1);
       const stay = floor ? { ...own!, key: 'floor:' + floor.id, label: 'floor', focus: floor.focus, members: [...floor.members].filter(id => frame[id]).slice(0, 6), phase: 'presenting', twoShot: false } : own;
       const go = wallSeconds < this.owed && here.some(id => awake(frame[id]));
       for (const [id, until] of this.shut) if (until <= wallSeconds) this.shut.delete(id);
