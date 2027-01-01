@@ -14,7 +14,7 @@ const LONG: i64 = 40_000_000;
 /// A way between two floors: the two, its end on each, and a point straight off each.
 pub(super) struct Way {
     pub(super) nodes: [Id; 2],
-    pub(super) ends: [Vec3; 2],
+    ends: [Vec3; 2],
     pub(super) off: [Vec3; 2],
 }
 

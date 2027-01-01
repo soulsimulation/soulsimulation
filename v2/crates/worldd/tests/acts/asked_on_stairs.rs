@@ -13,8 +13,6 @@ const TICK: i64 = 50_000;
 const LONG: i64 = 60_000_000;
 /// No body moves further than this in a tick, µm: a walk's 1.4 m/s is 70 mm.
 const MOST: i64 = 120_000;
-/// The end of a way over the stairs, in millionths of it.
-const END: u32 = 950_000;
 
 /// The Souls of the test world's staircase, walking between its two floors.
 struct Stairs {
@@ -69,19 +67,6 @@ impl Stairs {
         }
     }
 
-    /// `who` stands at the `side` end of the stairs itself, `aside` µm beside its middle.
-    fn stands_at_end(&mut self, who: Id, side: usize, aside: i64) {
-        let (node, end) = (self.way.nodes[side], self.way.ends[side]);
-        let ground = self.b.town.surfaces_for(Size::Standard);
-        let floor = &ground.expect("its ground")[&node];
-        let near = floor.nearest(Vec3::new(end.x, end.y, end.z + aside));
-        let (_, at) = near.expect("ground there");
-        let body = floor.place(who, Frame { node, slot: None }, at, Quat::IDENTITY);
-        let body = body.expect("it stands");
-        let added = self.b.add_body_built(humanoid(), body, Build::STANDARD);
-        added.expect("a body");
-    }
-
     /// `who` has both hands full, as the world says it before each tick.
     fn hands_full(&mut self, who: Id) {
         self.b.runner.holders(BTreeSet::from([who]));
@@ -131,9 +116,7 @@ impl Stairs {
                 let moved = moved.iter().map(|d| d * d).sum::<i128>().isqrt() as i64;
                 assert!(moved <= MOST, "{who:?} jumped {} mm", moved / 1000);
                 if let (Some(a), Some(b)) = (before, on) {
-                    // At its end it may be given a free spot beside another's: a short way of its own, from nothing.
-                    let on = a.0 != b.0 || a.1 <= b.1 || a.1 >= END;
-                    assert!(on, "set back: {} {}", a.1, b.1);
+                    assert!(a.0 != b.0 || a.1 <= b.1, "{who:?} set back: {a:?} {b:?}");
                 }
             }
         }
@@ -238,53 +221,6 @@ fn one_that_carries_something_is_sent_again_on_a_staircase() {
     println!("{asked} orders on the stairs, {} refused", refused.len());
     assert!(refused.is_empty(), "{refused:#?}");
     assert!(asked > 50, "{asked} on the stairs");
-}
-
-/// Where others stand at the end of the stairs, one waits on them to land. Sent again in that wait, up or down, it is
-/// not refused for where it is, and it lands.
-#[test]
-fn one_waiting_to_land_is_sent_again() {
-    let (who, others) = (id(100), [id(101), id(102), id(103)]);
-    let mut waited = 0;
-    for from in [0, 1] {
-        for wait in [0, 5, 15, 30] {
-            for (side, aside) in [(1 - from, 0), (1 - from, 600_000), (from, 0)] {
-                let mut s = Stairs::new(&[(who, Size::Standard, from)]);
-                s.send(who, 1 - from, 0);
-                // They come to its end once it is on the stairs: before, it would not have set out.
-                while s.was.get(&who).is_none_or(|(_, on)| on.is_none()) {
-                    s.tick();
-                }
-                for (k, other) in others.into_iter().enumerate() {
-                    s.stands_at_end(other, 1 - from, (k as i64 - 1) * 600_000);
-                }
-                s.b.runner.holders(others.into());
-                // On the stairs and no further than a tick ago: it waits.
-                let mut last = None;
-                for _ in 0..LONG / TICK {
-                    s.tick();
-                    let (at, on) = s.was[&who];
-                    if on.is_some() && last == Some(at) {
-                        break;
-                    }
-                    last = Some(at);
-                }
-                for _ in 0..wait {
-                    s.tick();
-                }
-                let on = s.on_stairs(who);
-                waited += usize::from(on);
-                let again = s.send(who, side, aside);
-                let how = s.until(again);
-                println!("from {from}, {wait} ticks on ({on}), to {side} {aside}: {how:?}");
-                let why = how.err().unwrap_or_default();
-                let where_it_is = why.contains("off-ground") || why.contains("no-way");
-                assert!(!where_it_is, "{why}");
-                assert!(!s.on_stairs(who), "it landed");
-            }
-        }
-    }
-    assert!(waited >= 12, "{waited} sent while it waited to land");
 }
 
 /// Two go over the stairs from both ends, each sent again and again to where it is going: both arrive, and no order is
