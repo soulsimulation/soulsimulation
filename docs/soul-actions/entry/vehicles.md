@@ -21,7 +21,8 @@ water at least 120 mm deep. Whoever sits in the drive seat steers it to a point 
 width and length clear of the shore, of a pier, of what stands in the water or begins less than 1 m over it, and of other
 boats where they lie; it ends short of what is in its way. How much room there is under a bridge is not looked at, nor a boat
 that is under way: that one counts where it is moored. With less than 2 m to go the steer is refused `no-water-route`, naming
-what is in its way. It holds there for two minutes, or is sent back at once (`carrier:land`), and returns to its mooring. A
+what is in its way. It holds there for two minutes, or is sent back at once (`carrier:land`), and returns to its mooring. Its riders get off at its
+mooring alone: a rise before that is refused `boarding-frame-away`, naming `carrier:land`. A
 restart changes none of this.
 **The form that `steer` names drives** ([#11276](https://github.com/soulsimulation/soulsimulation/issues/11276)), on
 the ground and on the water alike. When its `move` step is made `toward` a thing the form takes, an act of it is the
