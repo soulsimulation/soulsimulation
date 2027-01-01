@@ -59,7 +59,7 @@ go on, the same as the channels' (`scene-channels.ts`: every Soul is in exactly 
 | How it is left | After the line that is being said and read, at most 12 s (`finish`) |
 | What comes next | Whoever was shown in the last 3 minutes weighs less (`again`), and so does a place shown in the last 10 (`seen`); the same scene only when there is no other |
 
-Inside it the sequences below cut between the group, who speaks and who listens, a little slower (`SEQUENCES.followed`), and a face comes back after
+A scene that begins somewhere else (20 m and more) opens on one wide picture (`opens`, 8 s). Then the sequences below cut between the group, who speaks and who listens, a little slower (`SEQUENCES.followed`), and a face comes back after
 14 s. Who has the floor of what they do is filmed as [such](#an-activity-that-one-has-the-floor-of). A scene that cannot be filmed as asked is tried with
 another of its people, then shown plainly (`plainShot`); it is not left for that. A page keeps what was followed, for how long, why it was left and
 how many others there were in `window.__soulsScenes`.
@@ -186,7 +186,7 @@ Broadcast is on and somebody first has a floor; until it is there the table film
   `channels.goTo(people)` goes to the scene with most of them and holds it past its end, until automatic.
 - **Subtitles** (`subtitles.ts`, `Subtitles.tsx`). One line at a time, 12 letters a second and 2.5 s at least, 1 s between two (`READ_PER_S`,
   `PART_MIN_MS`, `REST_MS`). With a scene followed or stayed on, only its people's words, and none after it. What cannot begin within 5 s or be read
-  within 8 s of being said is left out whole; the conversation's panel holds it. Automatic shows them while Broadcast or Follow has the camera and
+  within 8 s of being said is left out whole, and who answers it with it (`addInExchange`; an answer to a line shown is waited for longer); the conversation's panel holds it. Automatic shows them while Broadcast or Follow has the camera and
   bubbles in the free one; the choice is in the camera menu.
 - **Taking over.** A drag, a zoom or any other move key gives the viewer the camera where it stands (`WorldRtsCamera.ts`).
   Its lens goes back to 45° in 0.8 s (`camera/free-lens.ts`). What a press meets is what a drag turns round; a double click

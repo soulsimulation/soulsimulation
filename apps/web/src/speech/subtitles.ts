@@ -122,12 +122,14 @@ const whole:Cut=l=>cutLine(l.text);
 /** Between two lines nothing stands for this long. A line waits at most WAIT_MS for the one before it, and is read to its end at most
  *  BEHIND_MS after it was said: else the whole line is left out (the log of the conversation holds it). */
 export const REST_MS=1_000,WAIT_MS=5_000,BEHIND_MS=8_000;
+/** Who says something within this long after another in the same conversation answers them, or goes on. */
+export const ANSWER_MS=10_000;
 const partsFrom=(texts:readonly string[],from:number,until:number)=>{const all=texts.reduce((n,x)=>n+partMs(x),0);let t=from;return texts.map(text=>{const p={text,from:t};t+=partMs(text)/all*(until-from);return p;});};
 /** Finds `line` its time after the lines of `out`, which keep theirs: one line at a time, each read to its end; false: it is left out.
  *  `since`: nothing begins before it (the moment last drawn), so what has been on the screen never changes afterwards. */
-export function addLine(out:Timed[],line:Spoken,tickMs:number,cut:Cut=whole,since=-Infinity):boolean{
+export function addLine(out:Timed[],line:Spoken,tickMs:number,cut:Cut=whole,since=-Infinity,wait=WAIT_MS):boolean{
  const at=line.tick*tickMs,last=out.at(-1),from=Math.max(at,since,last?last.until+REST_MS:-Infinity);
- if(from-at>WAIT_MS)return false;
+ if(from-at>wait)return false;
  const texts=cut(line),until=from+texts.reduce((n,x)=>n+partMs(x),0);
  if(!texts.length||until-at-voiceMs(line.text)>BEHIND_MS&&from>at+PART_MIN_MS)return false;
  out.push({line,from,until,parts:partsFrom(texts,from,until)});return true;
@@ -135,6 +137,15 @@ export function addLine(out:Timed[],line:Spoken,tickMs:number,cut:Cut=whole,sinc
 /** `lines`, in the order they were said, each with its time and place. */
 export function timeLines(lines:readonly Spoken[],tickMs:number,cut:Cut=whole):Timed[]{const out:Timed[]=[];for(const l of lines)addLine(out,l,tickMs,cut);return out;}
 export type Up={key:string;soulId:string;name:string;text:string;whole:string;part:number;from:number;until:number;private:boolean;thread:string};
+/** Whole exchanges are left out, not single lines of them. An answer to a line that is shown is waited for longer (still at most
+ *  BEHIND_MS behind); what is said to a line that was left out goes with it, and after that answer another exchange may begin.
+ *  `last`: each conversation's last line. */
+export type Exchange=Map<string,{soul:string;at:number;shown:boolean;/** An answer, or what goes on after one. */answer:boolean}>;
+export function addInExchange(last:Exchange,out:Timed[],line:Spoken,tickMs:number,cut:Cut=whole,since=-Infinity):boolean{
+ const at=line.tick*tickMs,id=line.thread??'',b=last.get(id),to=b&&at-b.at<ANSWER_MS?b:null,same=to?.soul===line.soulId;
+ const lost=!!to&&!to.shown&&(same||!to.answer),shown=!lost&&addLine(out,line,tickMs,cut,since,to?.shown?BEHIND_MS:WAIT_MS);
+ last.set(id,{soul:line.soulId,at,shown,answer:!!to&&(same?to.answer:lost||to.shown&&shown)});return shown;
+}
 /** What stands at world time `now` (ms). */
 export const upAt=(timed:readonly Timed[],now:number):Up[]=>timed.filter(t=>t.from<=now&&now<t.until).map(t=>{
  const part=t.parts.filter(p=>p.from<=now).length-1;
@@ -253,10 +264,10 @@ export class SubtitleStage{
  }
 
  /** One queue for all that the scene's people say, in whatever conversation; gone with the scene. While it is left nothing new begins. */
- private scene:{id:string;out:Timed[];from:number;spoke:Map<string,number>}|null=null;
+ private scene:{id:string;out:Timed[];from:number;spoke:Map<string,number>;last:Exchange}|null=null;
  private ofScene(by:Look,scene:SceneOnAir,now:number,since:number):Shown{
   const {threads,places,tickMs,past}=by,cut=by.cut??whole;
-  if(this.scene?.id!==scene.id){this.scene={id:scene.id,out:[],from:now,spoke:new Map()};this.talks=[];this.onAir=[];this.shown=null;}
+  if(this.scene?.id!==scene.id){this.scene={id:scene.id,out:[],from:now,spoke:new Map(),last:new Map()};this.talks=[];this.onAir=[];this.shown=null;}
   const s=this.scene!,news:Spoken[]=[];
   for(const t of threads){
    const sealed=!!t.sealed;
@@ -270,7 +281,7 @@ export class SubtitleStage{
     news.push({key:l.key,tick:l.tick,soulId:l.soulId,name:l.name,text:l.text,thread:t.id,...(sealed?{private:true}:{})});
    }
   }
-  for(const l of news.sort((a,b)=>a.tick-b.tick))told(l,!scene.leaving&&addLine(s.out,l,tickMs,cut,since));
+  for(const l of news.sort((a,b)=>a.tick-b.tick))told(l,!scene.leaving&&addInExchange(s.last,s.out,l,tickMs,cut,since));
   if(scene.leaving)s.out=s.out.filter(t=>t.from<=now);
   s.out=s.out.filter(t=>t.until>now-PAUSE_MS);for(const [id,at] of s.spoke)if(now-at>=RECENT_MS)s.spoke.delete(id);
   const up=s.out.filter(t=>t.from<=now&&now<t.until&&(!t.line.private||places.get(t.line.soulId)?.seen));

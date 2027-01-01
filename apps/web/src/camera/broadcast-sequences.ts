@@ -39,7 +39,7 @@ import type { UsedPlaces } from './used-places.ts';
 /** `returning` (#6507): these Souls were on screen in the director's memory and are back. */
 export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true;
   /** One scene followed for a minute or two: `followed` below. */
-  followed?: true;
+  followed?: true; opens?: true;
   /** 1: Souls together (a conversation, a pair, an activity): it is never spent (#6883). */
   tier?: number | null;
   /** #6510: the story it films; `things`, the things it is about (a Soul and a thing: tier 2). */
@@ -147,7 +147,9 @@ export const SEQUENCES = {
   repeat: 180,
   /** Within one scene that is followed (one-scene.ts) the same few faces and the group come back after so long (seconds), and the steps
    *  are longer by `slower`. */
-  followed: { again: 14, repeat: 24, slower: 1.3 },
+  followed: { again: 14, repeat: 24, slower: 1.3,
+    /** A scene that begins somewhere else opens wide, so that one sees where it is (`opens`), whatever wides there were. */
+    opening: { why: 'establish', scale: 'W', move: 'pull-out', on: 'group', len: [6, 7] } as Step },
 };
 
 
@@ -393,7 +395,7 @@ export class Sequences {
   /** A beat made from a step. */
   private held(t: number, choice: ProgrammeChoice, step: Step, i: number, n: number, kind: Beat['kind'], lead: string, scene: string | null, order: readonly string[], seq: Held['seq']): Held {
     // (#6513: a wide step over the wides' cap, broadcast-wides.ts, is taken at M; a move round the story as a pan)
-    if (step.scale === 'W' && overWide()) step = { ...step, scale: 'M', move: step.move === 'round' ? 'pan' : step.move };
+    if (step.scale === 'W' && !choice.opens && overWide()) step = { ...step, scale: 'M', move: step.move === 'round' ? 'pan' : step.move };
     return { kind, lead, wide: false, scene, why: step.why, scale: step.scale, move: step.move, on: step.on, ...(step.fresh ? { fresh: true as const } : {}),
       key: choice.key, until: t + this.length(step.len, scene ?? lead, n), n, step: i, at: t, order, seq, ...(step.line ? { line: true as const } : {}) };
   }
@@ -402,6 +404,9 @@ export class Sequences {
     const cur = this.cur;
     const isScene = !!group && choice.members.length > 1 && group.age >= SEQUENCES.age && choice.members.filter((id) => group.members.includes(id)).length >= 2;
     if (!isScene || !group) {
+      if (choice.opens && cur?.key !== choice.key) return this.held(t, choice, SEQUENCES.followed.opening, 0, 0, 'soul', choice.focus, null, [], 'event');
+      // (the opening of a scene of one: then the Soul from near)
+      if (this.followed && cur?.key === choice.key && cur.kind === 'soul' && cur.why === 'establish' && !(t < cur.until && cur.lead === choice.focus)) return this.held(t, choice, SEQUENCES.event[0], 0, cur.n + 1, 'soul', choice.focus, null, [], 'event');
       if (cur && cur.kind === 'soul' && cur.lead === choice.focus) { cur.key = choice.key; return this.event(t, cur, choice); }
       // (#7010, the bands: a Soul acting when it is chosen opens on its close where its medium would be the third in a
       // row (#6507 bound 3): each choice of one Soul began on a medium, six in a row on the reel)
@@ -420,7 +425,7 @@ export class Sequences {
       const first = group.members.includes(choice.focus) ? choice.focus : group.cast[0] ?? group.members[0];
       const rest = group.cast.filter((id) => id !== first), k = rest.length ? Math.floor(unit(this.seed, group.id + '@order') * rest.length) : 0;
       const order = [first, ...rest.slice(k), ...rest.slice(0, k)];
-      const wide = this.lastShown(group, t) === -Infinity;
+      const wide = !!choice.opens || this.lastShown(group, t) === -Infinity;
       this.sceneMembers.set(group.id, group.members);
       // (#6577: a move round the story, when `rounds` holds)
       const step = this.rounds(choice) ? { ...SEQUENCES.sequence[0], move: 'round' as const, len: SEQUENCES.round.len } : SEQUENCES.sequence[0];
