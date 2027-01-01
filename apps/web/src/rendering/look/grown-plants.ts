@@ -212,9 +212,17 @@ class Kind {
     });
     this.coarse = [];
   }
+  private copies = false;
+  /** Once the arrival card is gone: the far ones become copies. Until then all are in the big draw, for copies need a program of their own, and behind
+   *  the card each takes a tenth of a second and more. It is linked beside the page, and no plant changes its look with the change. */
+  letCopies() {
+    if (this.copies || !this.plain || !this.ready || !this.mesh?.visible || !this.placed.size) return;
+    this.copies = true; this.waits = true; this.roomAfar(this.placed.size); void compileObject(this.afar[0]).finally(() => { this.waits = false; this.eye.x = Infinity; });
+  }
+  private waits = false;
   /** Which plants are drawn as copies, after places or levels have changed. */
   private drawFar() {
-    const { mesh, afar } = this; if (!mesh || !afar.length) return;
+    const { mesh, afar } = this; if (!mesh || !afar.length || this.waits) return;
     this.lying = afar.map(() => []); this.front = []; for (const forget of this.counted) forget();
     for (const p of this.placed.values()) {
       const far = p.level.every((l) => l === COARSEST); if (far !== p.far) { p.far = far; for (const i of p.ids) mesh.setVisibleAt(i, !far && p.scale > 1e-4); }
@@ -238,12 +246,8 @@ class Kind {
       lying[v] = [...first, ...rest]; front[v] = first.length; this.lay(v);
     });
   }
-  /** Programs still being linked. Near and far are shown together, after the last of them: until then the published plants stand. */
-  private linking = 0;
-  linkFirst(mesh: THREE.Object3D) {
-    const show = (on: boolean) => { for (const m of [this.mesh, ...this.afar]) if (m) m.visible = on; };
-    this.linking++; show(false); void compileObject(mesh).finally(() => { if (--this.linking === 0) show(true); });
-  }
+  /** Its program is linked first: until then the published plants stand. */
+  linkFirst(mesh: THREE.BatchedMesh) { mesh.visible = false; void compileObject(mesh).finally(() => { mesh.visible = true; }); }
   private start(points: number, corners: number, material: THREE.Material) {
     const mesh = new THREE.BatchedMesh(Math.max(16, (this.pool.slots.size + this.stands.size) * 2), points, corners, material);
     (mesh as unknown as { _initColorsTexture(): void })._initColorsTexture();   // each plant has its shade: with it from the first, only one program is linked
@@ -324,9 +328,7 @@ class Kind {
     }
     // where the plants stand, for whoever asks the geometry (what the glass mirrors)
     const all = (mesh.geometry.boundingSphere = new THREE.Sphere()); for (const p of this.placed.values()) for (const s of p.spheres) all.union(s);
-    const first = !this.afar.length; this.roomAfar(this.placed.size);
-    // their own program is linked before anything of the kind is shown, so that no picture waits for it
-    if (first && this.afar.length && !atOnce) this.linkFirst(this.afar[0]);
+    if (atOnce) this.copies = true; if (this.copies) this.roomAfar(this.placed.size);
     this.eye.x = Infinity;   // their levels, and who of them is far, anew
   }
   /** Each group's level for this eye, the coarsest at one distance for all of a plant, as only then it is drawn as a copy; `ppu`: pixels a metre fills
@@ -433,7 +435,7 @@ export function grownPlants(): LookFrame {
       // placed first: that may begin a wait for a program, and the published ones go only when there is none
       for (const k of kinds.values()) { if (moved || fresh) k.place(instancer, shot); if (k.cover((shared?.children ?? []) as THREE.InstancedMesh[])) shown = true; }
       const within = nearest.reach(kinds.values(), camera.position, plants.leafy, moved || fresh || shown);
-      for (const k of kinds.values()) { k.levels(camera.position, ppu, plants.strayPx, within); k.look(); }
+      for (const k of kinds.values()) { if (arrivalOver()) k.letCopies(); k.levels(camera.position, ppu, plants.strayPx, within); k.look(); }
       if (fresh || shown) instancer.revision++;   // shown: they were placed while their program was linked, so the kept shadows are still the published plants'
       if (arrivalOver()) away?.forget();
       seen = instancer.revision;

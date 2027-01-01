@@ -1,3 +1,4 @@
+import { arrivalMark } from '../../start/arrival-marks.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -214,38 +215,29 @@ void test('of the far ones the page draws those it can see, and every other eye 
   v.undo();
 });
 
-void test('while programs are linked the published plants stand; near and far come together after the last, whichever is first', async () => {
-  for (const order of [['grown, plain', 'grown, far'], ['grown, far', 'grown, plain']]) {
-    const asked = new Set<boolean>(), v = view(30), linked = new Set<string>(), wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms)); (v.ctx as { shot: boolean }).shot = false;
-    (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, woods: true }];
-    const release = setTextureRenderer({ compile: (o: THREE.Object3D) => { const m = o as unknown as { isBatchedMesh?: boolean; _colorsTexture: unknown }; if (m.isBatchedMesh) asked.add(!!m._colorsTexture); return new Set(); }, properties: { get: (m: THREE.Material) => ({ currentProgram: { isReady: () => linked.has(m.name) } }) } } as unknown as THREE.WebGLRenderer, v.scene, v.ctx.camera);
-    const shown = () => { v.run(0); const own = v.instancer.group.children.filter((o) => o.name.startsWith('grown forms')); return { published: copies(v.clay), near: own.filter((o) => o.name === 'grown forms').map((o) => o.visible), far: own.filter((o) => o.name === 'grown forms, far').map((o) => o.visible) }; };
-    try {
-      for (let i = 0; i < 2000 && !shown().far.length; i++) await wait(0);
-      const none = { published: 30, near: [false], far: [false, false] }; assert.deepEqual(shown(), none);
-      linked.add(order[0]); await wait(80); assert.deepEqual(shown(), none, `only "${order[0]}" is linked`);
-      assert.deepEqual([...asked], [true], 'its shades are there when its program is asked for');
-      const kept = v.instancer.revision; linked.add(order[1]); await wait(80); assert.deepEqual(shown(), { published: 0, near: [true], far: [true, true] });
-      assert.ok(v.instancer.revision > kept, 'the kept shadows are told'); shown(); const calm = v.instancer.revision; for (let i = 0; i < 30; i++) shown(); assert.equal(v.instancer.revision, calm);
-    } finally { release(); v.undo(); }
-  }
-});
-
-void test('no picture is without the plants when the near program is linked long before, for the first kind and a second', async () => {
-  const v = view(30), linked = new Set(['grown, plain']), wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms)), second = { ...def, name: 'later one' }; (v.ctx as { shot: boolean }).shot = false;
+void test('the published plants stand until the program is linked; the far ones become copies only after the arrival card, and no picture lacks a plant', async () => {
+  const asked: string[] = [], v = view(30), linked = new Set<string>(), wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms)), second = { ...def, name: 'later one' }; (v.ctx as { shot: boolean }).shot = false;
   (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, woods: true }, { ...kind, of: 'later*', woods: true }];
-  const release = setTextureRenderer({ compile: () => new Set(), properties: { get: (m: THREE.Material) => ({ currentProgram: { isReady: () => linked.has(m.name) } }) } } as unknown as THREE.WebGLRenderer, v.scene, v.ctx.camera);
-  /** One picture: each kind is drawn, by its published part or by near and far together. */
-  const picture = (published: THREE.InstancedMesh[]) => { v.run(0); const own = v.instancer.group.children.filter((o) => o.name.startsWith('grown forms')), near = own.filter((o) => o.name === 'grown forms') as THREE.BatchedMesh[], far = own.filter((o) => o.name === 'grown forms, far'), gone = published.filter((m) => copies(m) === 0).length;
-    const shown = near.filter((m) => m.visible && m.instanceCount > 0).length, all = far.length / 2; assert.equal(shown, gone, 'as many kinds shown as published ones gone'); assert.equal(far.filter((m) => m.visible).length / 2, gone, 'and their far ones with them'); return all; };
+  const release = setTextureRenderer({ compile: (o: THREE.Object3D) => { o.traverse((x) => { const m = x as unknown as THREE.BatchedMesh & { _colorsTexture: unknown }; if (m.isBatchedMesh) assert.ok(m._colorsTexture, 'its shades are there when its program is asked for'); if (x.name) asked.push(x.name); }); return new Set(); }, properties: { get: (m: THREE.Material) => ({ currentProgram: { isReady: () => linked.has(m.name) } }) } } as unknown as THREE.WebGLRenderer, v.scene, v.ctx.camera);
+  /** One picture: how many of each kind are drawn, by the published part, near, and as copies. */
+  const picture = (published: THREE.InstancedMesh) => {
+    v.run(0); const own = v.instancer.group.children.filter((o) => o.name.startsWith('grown forms') && o.visible), at = published === v.clay ? 0 : 1, near = own.filter((o) => o.name === 'grown forms')[at] as THREE.BatchedMesh | undefined;
+    const far = own.filter((o): o is THREE.InstancedMesh => o.name === 'grown forms, far').slice(at * 2, at * 2 + 2).reduce((n, m) => n + m.count, 0), many = near?.instanceCount ?? 0; let here = 0; for (let i = 0; i < many; i++) if (near!.getVisibleAt(i)) here++;
+    return [copies(published), many && here / (many / (at ? 20 : 30)), far];
+  };
+  const whole = (p: readonly number[], n: number) => assert.equal(p[0] + p[1] + p[2], n, `each plant once: ${p}`);
   try {
-    for (let i = 0; i < 2000 && picture([v.clay]) < 1; i++) await wait(1);
-    assert.equal(copies(v.clay), 30, 'the far program is not linked'); for (let i = 0; i < 5; i++) { await wait(10); picture([v.clay]); }
-    linked.add('grown, far'); await wait(80); picture([v.clay]); assert.equal(copies(v.clay), 0);
+    for (let i = 0; i < 2000 && !asked.length; i++) { await wait(0); assert.deepEqual(picture(v.clay), [30, 0, 0]); }
+    await wait(60); assert.deepEqual(picture(v.clay), [30, 0, 0], 'not linked yet');
+    const kept = v.instancer.revision; linked.add('grown, plain'); await wait(80); assert.deepEqual(picture(v.clay), [0, 30, 0], 'all in the one draw'); assert.ok(v.instancer.revision > kept, 'the kept shadows are told');
+    picture(v.clay); const calm = v.instancer.revision; for (let i = 0; i < 30; i++) whole(picture(v.clay), 30); assert.equal(v.instancer.revision, calm); assert.deepEqual([...new Set(asked)], ['grown forms'], 'behind the card no program is asked for but this one');
+    arrivalMark('first-live-frame'); for (let i = 0; i < 5; i++) { assert.deepEqual(picture(v.clay), [0, 30, 0], 'the program for copies is not linked'); await wait(10); } assert.ok(asked.includes('grown forms, far'));
+    linked.add('grown, far'); await wait(80); const then = picture(v.clay); whole(then, 30); assert.ok(then[2] > 0, 'far ones are copies now');
+    // a kind that comes later
     const proto = new THREE.Group(), m = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshStandardMaterial()); m.name = 'kit:ceramic:0 foliage'; proto.add(m); const had = new Set(v.instancer.group.children);
     v.instancer.ensure('l', proto, second); for (let i = 0; i < 20; i++) v.instancer.set('l', `l_${i}`, new THREE.Vector3(i * 10, 0, 30), 0.3, 1);
-    const clay = v.instancer.group.children.find((o) => !had.has(o)) as THREE.InstancedMesh; assert.equal(copies(clay), 20);
-    for (let i = 0; i < 2000 && picture([v.clay, clay]) < 2; i++) await wait(1); await wait(80); picture([v.clay, clay]); assert.equal(copies(clay), 0);
+    const clay = v.instancer.group.children.find((o) => !had.has(o)) as THREE.InstancedMesh; whole(picture(clay), 20);
+    for (let i = 0; i < 2000 && copies(clay); i++) { whole(picture(clay), 20); whole(picture(v.clay), 30); await wait(1); } await wait(80); const late = picture(clay); whole(late, 20); assert.ok(late[2] > 0);
   } finally { release(); v.undo(); }
 });
 
