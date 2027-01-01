@@ -88,7 +88,7 @@ export class SceneStay {
   scenesAt = -Infinity;
   /** Where the scene on screen is, or the last one was. */
   private place: V3 | null = null;
-  staying: { /** Until when its opening picture is a wide one (s): it began somewhere else. */ opens: number; /** Broadcast's own choice (one-scene.ts), not the viewer's: the planner cuts as it does for any scene. */ auto: boolean; id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
+  staying: { /** Until when it is of one who spoke beside what goes on (s). */ aside: number; /** Until when its opening picture is a wide one (s): it began somewhere else. */ opens: number; /** Broadcast's own choice (one-scene.ts), not the viewer's: the planner cuts as it does for any scene. */ auto: boolean; id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
     /** Since when it is shown plainly; the planner's own shot came soon after; how long each of its Souls was the one shown, s. */
     plainAt: number; settled: boolean; /** When a plain view was last looked for; another one is wanted; since when it is bad. */ sought: number; again: boolean; badAt: number | null; room: Place | null; search: Search | null; /** No place in their room: asked again then. */ roomless: number; seen: Map<string, number>; /** When the planner was last asked for another framing of them. */ anew: number;
     /** The Soul shown, where it was a frame ago, and how fast it goes, m/s. */ went?: { id: string; p: number[]; v: number; fast: boolean } } | null = null;
@@ -191,7 +191,7 @@ export class SceneStay {
     if (!on) {
       // a press (or the scene its people joined): the picture goes there at once, whatever was cut to a moment ago
       if (came && !auto) { this.b.stage?.leave(); this.b.cutClock = -Infinity; this.b.blank = null; this.b.refused = null; this.b.round = null; this.b.tracker.reset(); }
-      on = this.staying = { auto, id: 'scene:' + id, focus: auto && this.b.subject !== null && here.includes(this.b.subject) ? this.b.subject : here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, sought: -Infinity, again: false, badAt: null, room: null, search: null, roomless: -Infinity, seen: new Map(), anew: -Infinity,
+      on = this.staying = { auto, id: 'scene:' + id, focus: auto && this.b.subject !== null && here.includes(this.b.subject) ? this.b.subject : here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, sought: -Infinity, again: false, badAt: null, room: null, search: null, roomless: -Infinity, seen: new Map(), anew: -Infinity, aside: -Infinity,
         opens: auto && !(this.place ? off(this.place, scene.place as V3) < ELSEWHERE : this.b.subject !== null && here.includes(this.b.subject)) ? now + OPENING : -Infinity };
     }
     this.place = [...scene.place] as unknown as V3;
@@ -218,6 +218,13 @@ export class SceneStay {
   private leader(here: readonly string[], on: string, now: number): string {
     const speaks = this.speaker(here); if (speaks) return speaks;
     return now - this.last(on) < 12 ? on : [...here].sort((a, b) => this.last(b) - this.last(a))[0]!;
+  }
+  /** Who of the scene speaks beside those who do something together (`of`), while nobody of these does: the picture is theirs for a turn. */
+  beside(of: readonly string[], here: readonly string[], now: number): string | null {
+    const on = this.staying; if (!on) return null;
+    const who = this.speaker(here);
+    if (who && !of.includes(who) && !of.some(m => this.b.speaking.has(m)) && now >= on.aside && now - this.b.cutClock >= SETTLED) { on.focus = who; on.since = now; on.aside = now + TURN; }
+    return now < on.aside && here.includes(on.focus) ? on.focus : null;
   }
   /** Broadcast's own scene, asked as often as the scenes are worked out. */
   private follow(live: readonly Scene[], input: DirectorInput, tick: number, dt: number): void {

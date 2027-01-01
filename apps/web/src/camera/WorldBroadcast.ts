@@ -787,7 +787,9 @@ export class WorldBroadcast {
       const floors = to || own && !own.followed ? null : this.stage?.floors?.(withSouls(frame, records, this.souls), speaking, wallSeconds, !!hints?.past, asleep).filter(x => !x.members.some(id => wait.has(id)));
       // (who has the floor of what they do together is filmed as such, within the scene)
       const floor = own?.followed && !own.opens && floors?.find(f => own.members.includes(f.focus) && f.members.filter(id => own.members.includes(id)).length > 1);
-      const stay = floor ? { ...own!, key: 'floor:' + floor.id, label: 'floor', focus: floor.focus, members: [...floor.members].filter(id => frame[id]).slice(0, 6), phase: 'presenting', twoShot: false } : own;
+      // (somebody beside them speaks: that one, for a turn)
+      const who = floor ? scenes!.beside(floor.members, own!.members, wallSeconds) : null;
+      const stay = who ? { ...own!, focus: who, members: [who, ...own!.members.filter(id => id !== who)] } : floor ? { ...own!, key: 'floor:' + floor.id, label: 'floor', focus: floor.focus, members: [...floor.members].filter(id => frame[id]).slice(0, 6), phase: 'presenting', twoShot: false } : own;
       const go = wallSeconds < this.owed && here.some(id => awake(frame[id]));
       for (const [id, until] of this.shut) if (until <= wallSeconds) this.shut.delete(id);
       const pick = (landmarks: readonly TourView[]) => this.picker.choose({ ...(floors?.length ? { floors } : {}), mine: this.mine, shut: new Set(this.shut.keys()), waited: this.waiting.waited, asleep, awakeUnseen: [...wait].some(id => !asleep?.has(id)), bodies: to ? film.filter(b => to.has(b.id)) : film, speaking, saying: this.speaking, now: wallSeconds, landmarks, ...(to ? { behind: true } : {}), daylight: hints?.daylight ?? null, stories, ...(stay ? { stay } : {}),

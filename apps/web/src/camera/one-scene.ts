@@ -21,6 +21,9 @@ export const SCENE = {
   again: 180, less: 3.5,
   /** So does a place (`near` m round it) for so long after, by up to `stale` once it has been on screen for a minute: one table is not the whole world. */
   seen: 600, stale: 3, near: 8,
+  /** One alone is gone to once it has been at it for so long (s), and not while it only walks by: a visit of a few seconds is none. What is on
+   *  screen goes on meanwhile, up to twice its time. */
+  steady: 15,
   /** Who stands no further apart than this (m) has not parted, whatever they do in between: before `least` such a pause does not end a scene. */
   beside: 25,
   /** The one thing a scene is left for before its time: so many who do something together, `times` as many as in the scene on screen, begun
@@ -58,9 +61,11 @@ export class OneScene {
   private since = 0; private length = 0; private rank = 0; private several = false;
   private quietAt: number | null = null; private wish: { at: number; why: string } | null = null;
   private readonly shown = new Map<string, number>(); private readonly heard = new Map<string, number[]>();
-  reset(): void { this.on = null; this.leaving = false; this.quietAt = this.wish = null; this.shown.clear(); this.heard.clear(); this.places = []; }
+  reset(): void { this.on = null; this.leaving = false; this.quietAt = this.wish = null; this.shown.clear(); this.heard.clear(); this.steady.clear(); this.places = []; }
   /** These were on screen now, by whatever choice. */
   saw(ids: readonly string[], now: number): void { for (const id of ids) this.shown.set(id, now); }
+  /** Since when each scene has somebody at something who does not only walk. */
+  private readonly steady = new Map<string, number>();
   /** Where the camera was, until when, and for how long in all (s). */
   private places: { p: readonly number[]; at: number; s: number }[] = [];
   private placeOf(p: readonly number[], now: number) { return this.places.filter(x => now - x.at < SCENE.seen && Math.hypot(x.p[0]! - p[0]!, x.p[2]! - p[2]!) < SCENE.near).sort((a, b) => b.at - a.at)[0] ?? null; }
@@ -90,7 +95,10 @@ export class OneScene {
     const busy = all.filter(x => x.e.rank >= 1), choose = (busy.length ? busy : all.filter(x => x.e.rank > 0)).filter(x => now - x.s.born >= SCENE.settled);
     const worth = (x: typeof all[number]) => x.e.rank + x.e.heat - this.known(x.s, now);
     const best = (from: typeof all) => from.reduce<typeof all[number] | null>((a, b) => a && (worth(a) > worth(b) || worth(a) === worth(b) && a.s.born <= b.s.born) ? a : b, null);
+    for (const x of all) if (x.e.rank < 1 || x.s.members.every(id => people(id)?.walks)) this.steady.delete(x.s.id); else if (!this.steady.has(x.s.id)) this.steady.set(x.s.id, now);
+    for (const id of this.steady.keys()) if (!all.some(x => x.s.id === id)) this.steady.delete(id);
     const cur = this.on === null ? null : all.find(x => x.s.id === this.on) ?? null, others = choose.filter(x => x.s.id !== this.on);
+    const worthy = others.filter(x => x.e.rank >= 2 || busy.length === 0 || now - (this.steady.get(x.s.id) ?? now) >= SCENE.steady);
     if (this.on !== null) {
       if (cur) {
         this.sawPlace(cur.s.place, now);
@@ -105,14 +113,14 @@ export class OneScene {
       const over = !beside && (!cur || !stillOn(cur.s, now) || this.several && !near || cur.e.rank < (this.rank < 1 ? .2 : near ? .5 : 1));
       this.quietAt = over ? this.quietAt ?? now : null;
       const large = others.find(x => x.e.rank >= 3 && x.e.of.length >= SCENE.big && x.e.of.length >= SCENE.times * (cur?.e.of.length ?? 0) && now - x.s.born < SCENE.fresh);
-      const why = this.quietAt !== null && now - this.quietAt >= SCENE.after ? cur && near ? 'over' : 'gone' : large ? 'big' : age >= this.length ? 'time' : this.rank < 1 && busy.length ? 'somebody busy' : null;
+      const why = this.quietAt !== null && now - this.quietAt >= SCENE.after ? cur && near ? 'over' : 'gone' : large ? 'big' : age >= this.length * (worthy.length ? 1 : 2) ? 'time' : this.rank < 1 && busy.length && worthy.length ? 'somebody busy' : null;
       // (nothing else goes on: it is followed on, and with nothing left of it the director has the camera)
       if (!why || !others.length && !(this.quietAt !== null && why !== 'time' && (!cur || cur.e.rank === 0))) { this.wish = null; this.leaving = false; if (cur) this.saw(cur.s.members, now); return this.on; }
       this.wish ??= { at: now, why }; this.leaving = true; if (cur) this.saw(cur.s.members, now);
       if (now - this.wish.at < SCENE.finish && talking(this.wish.at)) return this.on;
       this.end(now, this.wish.why);
     }
-    const next = (first !== null ? choose.find(x => x.s.members.includes(first) && !others.some(o => o.e.rank > x.e.rank + 1)) : null) ?? best(others);
+    const next = (first !== null ? choose.find(x => x.s.members.includes(first) && !others.some(o => o.e.rank > x.e.rank + 1)) : null) ?? best(worthy.length ? worthy : others);
     if (next) {
       this.on = next.s.id; this.since = now; this.length = lengthOf(next.e, next.lines); this.rank = next.e.rank; this.several = next.s.members.length > 1;
       this.log.push({ id: next.s.id, from: now, to: null, rank: next.e.rank, people: [...next.e.of], key: next.s.key, why: '', others: others.length - 1 }); if (this.log.length > 400) this.log.shift();

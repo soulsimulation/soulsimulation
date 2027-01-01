@@ -57,10 +57,10 @@ go on, the same as the channels' (`scene-channels.ts`: every Soul is in exactly 
 | When it ends sooner | Nobody of it took part for 5 s more than that (`after`), or all but one have gone. Who goes on together, on foot or in a boat, is the same scene |
 | The one interruption | Five or more, twice as many as on screen, have just begun to do something together (`big`). Never because others begin to talk |
 | How it is left | After the line that is being said and read, at most 12 s (`finish`) |
-| What comes next | Whoever was shown in the last 3 minutes weighs less (`again`), and so does a place shown in the last 10 (`seen`); the same scene only when there is no other |
+| What comes next | Whoever was shown in the last 3 minutes weighs less (`again`), and so does a place shown in the last 10 (`seen`); the same scene only when there is no other. One alone is gone to after 15 s at something (`steady`), not while it only walks by: what is on screen goes on, up to twice its time |
 
 A scene that begins somewhere else (20 m and more) opens on one wide picture (`opens`, 8 s). Then the sequences below cut between the group, who speaks and who listens, a little slower (`SEQUENCES.followed`), and a face comes back after
-14 s. Who has the floor of what they do is filmed as [such](#an-activity-that-one-has-the-floor-of). A scene that cannot be filmed as asked is tried with
+14 s. Who has the floor of what they do is filmed as [such](#an-activity-that-one-has-the-floor-of). Who of the scene speaks beside them has the picture for a turn (`beside`). A scene that cannot be filmed as asked is tried with
 another of its people, then shown plainly (`plainShot`); it is not left for that. A page keeps what was followed, for how long, why it was left and
 how many others there were in `window.__soulsScenes`.
 
