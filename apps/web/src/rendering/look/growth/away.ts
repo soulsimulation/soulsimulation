@@ -19,12 +19,14 @@ export class GrowAway {
   /** What was begun and nobody took is let go. */
   forget() { this.begun.clear(); }
   private send(args: unknown, rule: GrownKind, levels: readonly number[]): Promise<Packed[][] | null> {
+    ((globalThis as { __grow?: unknown[] }).__grow ??= []).push([Math.round(performance.now()), 'asked', rule.of]);
     return new Promise((done) => {
       let end = () => {}; const over = (plants: Packed[][] | null) => { this.ends.delete(stop); end(); done(plants); }, stop = () => { giveUp(); end(); }; this.ends.add(stop);
       const giveUp = seat((leave) => {
+        ((globalThis as { __grow?: unknown[] }).__grow ??= []).push([Math.round(performance.now()), 'seat', rule.of]);
         if (this.gone) { leave(); return; } let worker: Worker; try { worker = this.make(); } catch { leave(); over(null); return; }
         end = () => { worker.terminate(); leave(); };
-        worker.onmessage = (ev: MessageEvent<{ plants: Packed[][] | null }>) => over(ev.data.plants); worker.onerror = worker.onmessageerror = () => over(null);
+        worker.onmessage = (ev: MessageEvent<{ plants: Packed[][] | null; at?: number[] }>) => { ((globalThis as { __grow?: unknown[] }).__grow ??= []).push([Math.round(performance.now()), 'here', rule.of, ...(ev.data.at ?? []).map((t) => Math.round(t - performance.timeOrigin))]); over(ev.data.plants); }; worker.onerror = worker.onmessageerror = () => over(null);
         try { worker.postMessage({ args, rule, levels }); } catch { over(null); }
       });
     });

@@ -265,7 +265,7 @@ class Kind {
   step(until: number): boolean {
     if (!this.steps) return false;
     const from = performance.now(); let done = false;
-    do { const n = this.steps.next(); if (n.done) { this.steps = null; done = this.ready = !!n.value; break; } } while (performance.now() < until);
+    do { const n = this.steps.next(); if (n.done) { this.steps = null; done = this.ready = !!n.value; ((globalThis as { __grow?: unknown[] }).__grow ??= []).push([Math.round(performance.now()), 'gathered', this.rule.of]); break; } } while (performance.now() < until);
     const ms = performance.now() - from; this.took += ms; this.longest = Math.max(this.longest, ms);
     return done;
   }
@@ -290,7 +290,7 @@ class Kind {
   /** The published parts: not drawn while this is (it waits for its shader). A pool that grew has new meshes. True: this kind shows from now on. */
   cover(shared: readonly THREE.InstancedMesh[]): boolean {
     if (!this.ready || !this.mesh?.visible) return false;
-    const had = this.hidden.size;
+    const had = this.hidden.size; if (!had) ((globalThis as { __grow?: unknown[] }).__grow ??= []).push([Math.round(performance.now()), 'shown', this.rule.of]);
     for (const m of this.pool.meshes) if (!this.hidden.has(m) && this.replaces(m)) this.hidden.set(m, undrawn(m));
     for (const m of this.over) if (!this.hidden.has(m)) this.hidden.set(m, undrawn(m));
     for (const m of shared) if (!this.hidden.has(m) && this.shares(m)) this.hidden.set(m, undrawn(m));
@@ -393,6 +393,7 @@ export function grownPlants(): LookFrame {
   let foreseen = false;
   const foresee = (instancer: EntityInstancer) => {
     if (foreseen || !instancer.coming || !GrowAway.able) return; foreseen = true;
+    ((globalThis as { __grow?: unknown[] }).__grow ??= []).push([Math.round(performance.now()), 'foreseen']);
     for (const def of instancer.coming() as (Def | null)[]) { const rule = ruleOf(def), args = rule && painted(def!.make?.args, coloursOf(def)); if (rule && shapesOf(args)) (away ??= new GrowAway()).begin(args, rule, LEVELS); }
     for (const rule of wanted!) if (rule.shapes) (away ??= new GrowAway()).begin(ownPool(rule).def.make.args, rule, LEVELS);
   };
