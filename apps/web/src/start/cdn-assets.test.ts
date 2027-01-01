@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { cdnFetch, cdnOrigin, installCdnAssets, manifestAsset, pageWorld, readCdnManifest } from './cdn-assets.ts';
+import { cdnFetch, cdnOrigin, cdnRoute, installCdnAssets, setCdnRouteForTest, manifestAsset, pageWorld, readCdnManifest } from './cdn-assets.ts';
 
 const bytes = new TextEncoder().encode('approved fixture bytes');
 const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -28,6 +28,24 @@ test('only explicit local manifest paths opt in, retaining query version pins an
   assert.equal(cdnOrigin('http://127.0.0.1:5811'), 'http://127.0.0.1:5811');
   assert.equal(cdnOrigin('https://cdn.soul.game'), 'https://cdn.soul.game');
   assert.equal(cdnOrigin('https://assets.eden.art'), 'https://assets.eden.art', 'the former CDN stays accepted for a rollback build');
+});
+
+test('a list that comes late does not hold the files asked for first, and counts for what is asked for after it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const asked: string[] = [], file = `/assets/${sha256}.glb`; let send!: (r: Response) => void, stopped: AbortSignal | undefined;
+  const site = (async (input: string, init?: RequestInit) => { asked.push(input); if (input !== '/list.json') return new Response(bytes); stopped = init!.signal!; return new Promise<Response>((ok, no) => { send = ok; stopped!.addEventListener('abort', () => no(stopped!.reason), { once: true }); }); }) as unknown as typeof fetch;
+  const had = ['window', 'location', '__SIM_ASSETS_CDN_ENABLED__', '__SIM_ASSETS_CDN_ORIGIN__'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const), settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+  const put = (k: string, value: unknown) => Object.defineProperty(globalThis, k, { configurable: true, writable: true, value });
+  put('window', { fetch: site }); put('location', new URL('https://soul.game/w/eden/')); put('__SIM_ASSETS_CDN_ENABLED__', true); put('__SIM_ASSETS_CDN_ORIGIN__', 'https://cdn.soul.game');
+  try {
+    installCdnAssets('/list.json'); const first = cdnRoute(file), picture = window.fetch(file); let over = false; void first.then(() => { over = true; });
+    t.mock.timers.tick(2_999); await settle(); assert.equal(over, false); assert.deepEqual(asked, ['/list.json']);
+    t.mock.timers.tick(1); assert.equal(await first, null, 'three seconds are over: from the site itself'); await picture; assert.deepEqual(asked, ['/list.json', file]);
+    assert.equal(stopped!.aborted, false, 'the list goes on coming');
+    send(Response.json({ version: 1, assets: { [file]: entry } })); await new Promise((ok) => setImmediate(ok)); await settle();
+    assert.equal((await cdnRoute(file))?.url, `https://cdn.soul.game/${entry.key}`);
+    assert.equal((await window.fetch(file)).status, 200); assert.equal(asked.at(-1), `https://cdn.soul.game/${entry.key}`);
+  } finally { setCdnRouteForTest(null); for (const [k, d] of had) if (d) Object.defineProperty(globalThis, k, d); else delete (globalThis as Record<string, unknown>)[k]; }
 });
 
 test('default-off never asks for a manifest; dynamic world slugs use explicit immutable aliases only', async () => {

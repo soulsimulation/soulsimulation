@@ -304,19 +304,20 @@ export function cdnRoute(url: string): Promise<CdnRoute | null> {
 /** Tests: install a parsed manifest for cdnRoute without the build-time switch. */
 export function setCdnRouteForTest(manifest: CdnManifest | null, origin = 'https://cdn.soul.game') { published = Promise.resolve(manifest ? { manifest, origin: cdnOrigin(origin) } : null); }
 
+/** How long asset files wait for the list of what the CDN has, and how long the list itself may take. */
+const LIST_WAIT_MS = 3_000, LIST_GIVEN_UP_MS = 60_000;
 export function installCdnAssets(manifestPath: string, onProgress?: CdnProgress): void {
   if (typeof __SIM_ASSETS_CDN_ENABLED__ === 'undefined' || !__SIM_ASSETS_CDN_ENABLED__) return;
   const original = window.fetch.bind(window);
-  let found: (v: { manifest: CdnManifest; origin: string } | null) => void = () => {};
-  published = new Promise((r) => { found = r; });
-  const transport: Promise<Fetch | null> = original(manifestPath, { signal: AbortSignal.timeout(3000) }).then(async (response) => {
-    if (!response.ok) return null;
-    const manifest = readCdnManifest(await response.json());
-    found({ manifest, origin: cdnOrigin(__SIM_ASSETS_CDN_ORIGIN__) });
-    installCdnImages(manifest);
-    return cdnFetch(original, manifest, __SIM_ASSETS_CDN_ORIGIN__, location.href, undefined, onProgress);
-  }).catch(() => null);
-  void transport.then((t) => { if (!t) found(null); });
+  type Found = { manifest: CdnManifest; origin: string };
+  const list: Promise<Found | null> = original(manifestPath, { signal: AbortSignal.timeout(LIST_GIVEN_UP_MS) }).then(async (response) =>
+    response.ok ? { manifest: readCdnManifest(await response.json()), origin: cdnOrigin(__SIM_ASSETS_CDN_ORIGIN__) } : null).catch(() => null);
+  const use = (f: Found | null): Fetch | null => { if (!f) return null; installCdnImages(f.manifest); return cdnFetch(original, f.manifest, __SIM_ASSETS_CDN_ORIGIN__, location.href, undefined, onProgress); };
+  const ready = list.then(use).catch(() => null);
+  // What is asked for first waits LIST_WAIT_MS for the list; on a slow line it may come later, and counts from then on for all that is asked for after it
+  const late = new Promise<null>((r) => { setTimeout(r, LIST_WAIT_MS, null); });
+  published = Promise.race([list, late]); let transport: Promise<Fetch | null> = Promise.race([ready, late]);
+  void ready.then((t) => { if (t) { published = list; transport = ready; } });
   window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     let path = '';
     try { path = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href).pathname; } catch { /* not a URL: origin */ }
