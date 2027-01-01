@@ -151,7 +151,7 @@ export function newSoulWords(name: string | null, world: string | null): PairWor
 export function seeHref(world: unknown, grant?: unknown): string | null {
   if (typeof world !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(world)) return null;
   const m = typeof grant === 'string' ? /^soul-([0-9a-f]+-\d+)$/.exec(grant) : null;
-  return `/w/${world}/${m ? `#soul/s_${m[1]}` : ''}`;
+  return `/w/${world}/${m ? `?follow=1#soul/s_${m[1]}` : ''}`;   // as the world page's own card goes to it (V2PairDialog.tsx)
 }
 
 /** What an account's approval of a computer's login lets it do (`/pair?request=`). An operator's login (`login --operator`)

@@ -76,7 +76,7 @@ test('#7750: the pairing card renders and approves chat apps without exposing th
             await el('approve').onclick();
             assert.match(el('said').textContent, /^Approved\. Wren arrives in Hamlet/);
             assert.equal(el('card').hidden, true);
-            assert.deepEqual([el('see').hidden, el('see').textContent, el('see').href], [false, 'See Wren in Hamlet', `/w/hamlet/#soul/s_${'ab'.repeat(16)}-0`]);
+            assert.deepEqual([el('see').hidden, el('see').textContent, el('see').href], [false, 'See Wren in Hamlet', `/w/hamlet/?follow=1#soul/s_${'ab'.repeat(16)}-0`]);
           }
           if (mode === 'device') {
             // A fault of the directory's, no answer, or no room for a Soul (#9902) leaves the button to be pressed again; a refusal does not

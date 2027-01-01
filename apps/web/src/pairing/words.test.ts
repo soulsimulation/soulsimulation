@@ -82,7 +82,7 @@ test('a new Soul\'s request names the Soul and its world, says what Approve allo
   assert.equal(bare.heading, 'A new Soul for you in its world');
   assert.doesNotMatch(`${bare.heading} ${bare.warn} ${bare.approved}`, /null|undefined/);
   const hex = 'ab'.repeat(16);
-  assert.equal(seeHref('eden', `soul-${hex}-0`), `/w/eden/#soul/s_${hex}-0`);
+  assert.equal(seeHref('eden', `soul-${hex}-0`), `/w/eden/?follow=1#soul/s_${hex}-0`);
   assert.equal(seeHref('eden'), '/w/eden/');
   assert.equal(seeHref('eden', 'creator-00-0'), '/w/eden/');
   for (const world of [null, '', '../x', 'https://elsewhere.example', 'a/b']) assert.equal(seeHref(world, `soul-${hex}-0`), null);
