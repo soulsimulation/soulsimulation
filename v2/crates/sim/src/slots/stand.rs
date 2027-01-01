@@ -106,7 +106,7 @@ impl Slots {
         let at = self.places.get(&seat_of(key))?.clone();
         // Most get up with nobody about: no way is looked for.
         let reach = 2 * crate::controller::LANDING_ROOM + CLIMB_BOUND;
-        on_floor_near(c, at.floor, body, at.point, reach).next()?;
+        on_floor_near(c, &at, body, at.point, reach).next()?;
         self.passed = None;
         self.stand_spaced(c, &at, floors, body, 0, now, true, Look::Passes)
             .ok()?;
@@ -478,7 +478,7 @@ impl Slots {
         // though it ends nearer to them: two bodies' room is enough there.
         let passed = |to: Vec3| -> Vec<Id> {
             let reach = crate::spots::flat(here.point, to) + crate::controller::LANDING_ROOM;
-            let mut by: Vec<(i64, Id)> = on_floor_near(c, at.floor, body, here.point, reach)
+            let mut by: Vec<(i64, Id)> = on_floor_near(c, at, body, here.point, reach)
                 .map(|(o, p)| (crate::spots::to_segment(p, here.point, to), o))
                 .filter(|&(d, _)| d < crate::controller::LANDING_ROOM)
                 .collect();
@@ -688,17 +688,20 @@ impl Slots {
     }
 }
 
-/// Every body but `body` that stands on floor `node` itself, in no place, within `reach` of `p`, and where.
+/// Every body but `body` that stands on the floor of seat `at` itself, in no place, on the level under the seat and within
+/// `reach` of `p`, and where.
 fn on_floor_near(
     c: &Controller,
-    node: Id,
+    at: &PlaceAt,
     body: Id,
     p: Vec3,
     reach: i64,
-) -> impl Iterator<Item = (Id, Vec3)> + '_ {
+) -> impl Iterator<Item = (Id, Vec3)> {
+    let (node, level) = (at.floor, at.point.y - at.place.height);
     (c.near().bodies_within(node, [p.x, p.z], reach).into_iter())
         .filter(move |(o, _)| *o != body)
         .filter_map(|(o, _)| c.body(o))
         .filter(move |b| b.pose.frame.slot.is_none() && b.pose.frame.node == node)
+        .filter(move |b| (b.pose.position.y - level).abs() < skills::route::LEVEL)
         .map(|b| (b.id, b.pose.position))
 }
