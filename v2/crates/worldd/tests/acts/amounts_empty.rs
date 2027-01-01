@@ -56,6 +56,9 @@ fn entry_of(kind: &str) -> Json {
         "eden:cup" => include_str!("../../../../../content/kinds/kitchen/cup.json"),
         "eden:kettle" => include_str!("../../../../../content/kinds/kitchen/kettle.json"),
         "eden:tap" => include_str!("../../../../../content/kinds/kitchen/tap.json"),
+        "eden:rain_collector" => {
+            include_str!("../../../../../content/kinds/water/rain_collector.json")
+        }
         "eden:hand_spindle" => include_str!("../../../../../content/kinds/fibre/hand_spindle.json"),
         ask_first::POST => ask_first::POST_ENTRY,
         "eden:notice_board" => {
@@ -586,6 +589,45 @@ fn a_bed_is_watered_with_what_is_in_the_can_and_an_empty_can_is_refused() {
             "take: yes",
             "water: yes",
             "water: field_differs"
+        ]
+    );
+    r.world.stop();
+}
+
+/// #10165: a can filled at a rain barrel with nothing in it is not filled, and is not told so: it says the barrel is
+/// dry and which one has water, whether the barrel was named or picked as the nearest; filled there, it holds more.
+#[test]
+fn i10165_a_can_is_not_filled_at_a_dry_barrel() {
+    let (can, dry, wet) = (it(), beside(), id(133));
+    let wet_at = Vec3::new(at1().x + 1_000_000, 0, at1().z + 1_500_000);
+    let mut r = Round::new(vec![
+        (can, "eden:watering_can", it_at(), count(28, 0), None),
+        (dry, "eden:rain_collector", beside_at(), BTreeMap::new(), None),
+        (wet, "eden:rain_collector", wet_at, count(28, 3_000), None),
+    ]);
+    r.act(can, "take", &[], 10).act(can, "fill", &[], 20);
+    let said = r.why.clone();
+    r.act(can, "fill", &[("from", dry.to_value())], 20);
+    assert_eq!(r.why, said, "named or picked, the same");
+    let [can_id, dry_id, wet_id] = [can, dry, wet].map(replica::world_model::show);
+    assert_eq!(
+        said,
+        format!(
+            "{dry_id} has no water to give, so nothing would change; the nearest that has some is {wet_id}, 2 m away; \
+             next: fill on {can_id} with from {wet_id}"
+        )
+    );
+    assert_eq!(r.field(can, 28), Some(Value::Uint(0)), "still empty");
+    r.act(can, "fill", &[("from", wet.to_value())], 20);
+    assert_eq!(r.field(can, 28), Some(Value::Uint(3_000)), "what was there");
+    assert_eq!(r.field(wet, 28), Some(Value::Uint(0)));
+    assert_eq!(
+        r.ends(),
+        [
+            "take: yes",
+            "fill: nothing-to-move",
+            "fill: nothing-to-move",
+            "fill: yes"
         ]
     );
     r.world.stop();
