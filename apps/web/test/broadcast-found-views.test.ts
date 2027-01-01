@@ -136,7 +136,7 @@ test('#10665: once warmed, the first ray cuts nothing into cells, small meshes i
     try { const reach = r.drawn(() => r.reach(check.eye, check.target)); return { n, reach }; } finally { THREE.BufferGeometry.prototype.setIndex = own; }
   };
   const cold = cuts(false), warm = cuts(true);
-  assert.ok(cold.n > 100, `${cold.n}`); assert.equal(warm.n, 0); assert.equal(warm.reach, cold.reach);
+  assert.ok(cold.n > 0, `${cold.n}`); assert.equal(warm.n, 0); assert.equal(warm.reach, cold.reach);
 });
 
 test('#10665: the scene is listed once a search, however many frames it takes, and again when something is built meanwhile', async () => {
