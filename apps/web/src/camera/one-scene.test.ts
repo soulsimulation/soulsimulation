@@ -68,6 +68,11 @@ test('a place shown a while ago counts for less: others elsewhere come before ne
   const { log } = run(330, t => [t < 130 ? table('1', ['a', 'b', 'c']) : table('7', ['x', 'y', 'z']), B, { ...C, members: ['f', 'g'] }], (id, t) => 'fg'.includes(id) ? { said: Math.floor(t / 7) * 7 } : lively(id, t));
   assert.deepEqual(log.slice(0, 4).map(l => l.id), ['1', '2', '3', '7'], JSON.stringify(log));
 });
+test('who only walks by, or has just begun, is no reason to leave those who talk together', () => {
+  const walker = (id: string, t: number) => id === 'd' ? { did: t, walks: true } : lively(id, t), A3 = { id: '1', key: 'k', members: ['a', 'b', 'c'] }, one = { id: '4', key: 'soul:d', members: ['d'] };
+  assert.equal(run(180, () => [A3, one], walker).log.length, 1, 'a walker');
+  const busy = (id: string, t: number) => id === 'd' ? { did: t } : lively(id, t); assert.equal(run(180, () => [A3, one], busy).log[1]!.id, '4', 'one who has been at it');
+});
 test('they part for a moment, still beside each other, and go on together: the same scene; far apart it is over', () => {
   const two = (apart: number) => (t: number) => t < 15 || t > 35 ? [{ id: '1', key: 'k', members: ['a', 'b'], place: [0, 0, 0] }, B]
     : [{ id: '1', key: 'k', members: ['a'], place: [0, 0, 0] }, { id: '8', key: 'soul:b', members: ['b'], place: [apart, 0, 0] }, B];

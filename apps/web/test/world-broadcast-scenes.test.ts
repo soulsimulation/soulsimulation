@@ -301,3 +301,11 @@ test('a channel pressed while the page stands on its overview, travels from it, 
     channels.automatic(); assert.ok(w.play(60).every(r => on(r) === 'scene'), `${is}: automatic goes on from there`); w.close();
   }
 });
+test('within a scene followed: who speaks beside those who do something together has the picture for a turn, never while one of these speaks', async () => {
+  const w = await open(); w.play(30); const b = w.b as unknown as { speaking: Map<string, number>; cutClock: number }, s = stayOf(w) as SceneStay, on = ['ada', 'bo'], now = w.now();
+  assert.ok(s.staying?.auto, 'it follows one by itself'); b.cutClock = -Infinity; s.staying!.aside = -Infinity;
+  b.speaking = new Map([['ada', now], ['bo', now]]); assert.equal(s.beside(['ada'], on, now), null, 'one of these speaks');
+  b.speaking = new Map([['bo', now]]); b.cutClock = now - 1; assert.equal(s.beside(['ada'], on, now), null, 'the picture has just come');
+  b.cutClock = now - 9; assert.equal(s.beside(['ada'], on, now), 'bo'); b.speaking = new Map(); assert.equal(s.beside(['ada'], on, now + 8), 'bo', 'a whole turn'); assert.equal(s.beside(['ada'], on, now + 12), null);
+  w.close();
+});
