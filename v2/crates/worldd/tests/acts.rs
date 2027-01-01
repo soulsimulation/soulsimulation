@@ -2132,6 +2132,8 @@ fn i4575_two_souls_asking_for_a_place_at_once_are_given_different_places() {
 
 #[path = "acts/arm_reach.rs"]
 mod arm_reach;
+#[path = "acts/asked_on_stairs.rs"]
+mod asked_on_stairs;
 #[path = "acts/attend.rs"]
 mod attend;
 #[path = "acts/blocked_by_whom.rs"]

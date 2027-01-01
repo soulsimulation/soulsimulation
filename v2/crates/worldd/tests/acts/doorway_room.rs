@@ -12,14 +12,19 @@ const TICK: i64 = 50_000;
 const LONG: i64 = 40_000_000;
 
 /// A way between two floors: the two, its end on each, and a point straight off each.
-struct Way {
-    nodes: [Id; 2],
+pub(super) struct Way {
+    pub(super) nodes: [Id; 2],
     ends: [Vec3; 2],
-    off: [Vec3; 2],
+    pub(super) off: [Vec3; 2],
 }
 
 /// The only way of `kind` between `one` and `other`, with the points off it so many mm away.
-fn way(town: &Town, kind: sim::links::Kind, [one, other]: [Id; 2], off: [i64; 2]) -> Way {
+pub(super) fn way(
+    town: &Town,
+    kind: sim::links::Kind,
+    [one, other]: [Id; 2],
+    off: [i64; 2],
+) -> Way {
     let on = |e: &Option<sim::links::End>, n: Id| e.is_some_and(|e| e.floor == n);
     let link = (town.buildings.iter())
         .flat_map(|b| b.links.iter())

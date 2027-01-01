@@ -6,6 +6,7 @@ import { TICK_US } from './takes.ts';
 
 test('X3: a moment link names the world time and opens a day later at that moment while the history keeps it', () => {
   const hour = 3600e6 / TICK_US, day = 24 * hour, shown = 1_000 * day + 1234;
+  assert.equal(momentLink('https://soul.example/w/eden?x=1&onair=1#old', shown), momentLink('https://soul.example/w/eden?x=1', shown), 'the mark of a live stream is not passed on');
   const link = momentLink('https://soul.example/w/eden?x=1#old', shown);
   assert.equal(link, `https://soul.example/w/eden?x=1#t=${shown * TICK_US}`);
   const at = momentTick(new URL(link).hash);

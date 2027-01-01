@@ -140,8 +140,10 @@ async function main() {
   let job = null;
   try {
     // 1. on: the real job is installed and the scheduler holds it.
-    const on = await cli(home, ['away', 'on', '--harness', 'claude'], env);
-    job = JSON.parse(readFileSync(join(home, 'away', 'state.json'), 'utf8')).job ?? null;
+    // With no model named, `away on` installs nothing: it answers with the price, for the owner to agree to first (#11829).
+    const on = await cli(home, ['away', 'on', '--harness', 'claude', '--model', 'default'], env);
+    // No such file is no job: the check below then says what `away on` answered.
+    try { job = JSON.parse(readFileSync(join(home, 'away', 'state.json'), 'utf8')).job ?? null; } catch (e) { if (e.code !== 'ENOENT') throw e; }
     check('on', on.json?.ok === true && on.json?.job?.installed === true, { status: on.status, answer: on.json, stderr: on.stderr });
     if (on.json?.code === 'away-job-refused') { result.refusedBecause = await whyRefused(home); console.log('refused because', JSON.stringify(result.refusedBecause)); }
     if (on.json?.ok !== true) throw Object.assign(new Error('away on failed: nothing else can be proved'), { code: 'away-on-failed' });

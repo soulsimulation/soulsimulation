@@ -13,9 +13,9 @@ function terrainLike(n: number, indexed: boolean, seed: number) {
   g.rotateX(-Math.PI / 2); g.computeBoundingSphere(); g.computeBoundingBox();
   return g;
 }
-type Cells = { cells: { box: THREE.Box3; geometry: THREE.BufferGeometry }[] } | null;
+type Cells = { laid: { boxes: Float64Array; first: Uint32Array; list: Uint32Array | Uint16Array }; geometryOfAll: THREE.BufferGeometry } | null;
 const cellsOf = (v: WorldVisibilityInstances, m: THREE.Mesh) => (v as unknown as { cellsOf(m: THREE.Mesh): Cells }).cellsOf(m);
-const dump = (c: Cells) => c && c.cells.map((x) => ({ box: [...x.box.min.toArray(), ...x.box.max.toArray()], index: Array.from(x.geometry.index!.array) }));
+const dump = (c: Cells) => c && Array.from({ length: c.laid.first.length - 1 }, (_, k) => ({ box: [...c.laid.boxes.slice(k * 6, k * 6 + 6)], index: [...c.laid.list.slice(c.laid.first[k], c.laid.first[k + 1])] }));
 
 test('typed-array cells equal the Vector3 path (indexed, non-indexed, draw ranges) and rays hit the same', () => {
   for (const [n, indexed, seed] of [[40, true, 1], [37, false, 2], [64, true, 3]] as const) {
@@ -37,4 +37,14 @@ test('typed-array cells equal the Vector3 path (indexed, non-indexed, draw range
       assert.deepEqual(hits.map((h) => [h.distance, ...h.point.toArray()]).sort((a, b) => a[0] - b[0]), stock.map((h) => [h.distance, ...h.point.toArray()]).sort((a, b) => a[0] - b[0]));   // (a cell's faceIndex counts within the cell)
     }
   }
+});
+
+test('#8120: a mesh of many cells holds one geometry and three arrays for them, and a hit names its triangle within the cell', () => {
+  const g = terrainLike(64, true, 5), mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial()), set = THREE.BufferGeometry.prototype.setIndex; mesh.updateMatrixWorld(true);
+  let made = 0; THREE.BufferGeometry.prototype.setIndex = function (this: THREE.BufferGeometry, ...a: Parameters<typeof set>) { made++; return set.apply(this, a); } as typeof set;
+  const v = new WorldVisibilityInstances(), hits: THREE.Intersection[] = [], ray = new THREE.Raycaster(new THREE.Vector3(5.13, 20, 3.07), new THREE.Vector3(0, -1, 0));
+  try { v.intersect(mesh, ray, hits); } finally { THREE.BufferGeometry.prototype.setIndex = set; }
+  const { first, list } = cellsOf(v, mesh)!.laid; assert.ok(first.length > 50, `${first.length}`); assert.equal(made, 1);
+  assert.equal(list.length, g.index!.count); assert.equal(hits.length, 1); const { a, b, c } = hits[0]!.face!;
+  assert.ok([...first.slice(0, -1)].some((at) => { const t = at + hits[0]!.faceIndex! * 3; return list[t] === a && list[t + 1] === b && list[t + 2] === c; }));
 });
