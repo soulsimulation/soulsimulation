@@ -222,8 +222,8 @@ fn i8136_a_grid_fills_wide_first_then_between() {
     assert_eq!((all.len(), all[0]), (24, Vec3::ZERO));
     assert!(least(&all[..6]) >= 1_599_000, "six stand wide");
     assert!(least(&all) >= 799_000, "and all 24 have a place");
-    let seats = floor([1_900_000, 2_300_000], None)(6);
-    let rings: Vec<i128> = seats.iter().map(|s| gap(*s, Vec3::ZERO)).collect();
+    let cabin = floor([1_900_000, 2_300_000], None)(6);
+    let rings: Vec<i128> = cabin.iter().map(|s| gap(*s, Vec3::ZERO)).collect();
     assert!(
         rings[1..].iter().all(|d| *d <= 560_001),
         "a cabin's: {rings:?}"
