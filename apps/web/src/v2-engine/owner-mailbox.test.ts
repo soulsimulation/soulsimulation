@@ -375,7 +375,7 @@ test('#9885: what a tab keeps of the messages goes with its time, and is no othe
     kept.set(key, JSON.stringify({ ...value, who: 'somebody else' }));
     assert.equal((await (await dropping()).mb.read()).latest, null, 'another account in this tab');
     assert.equal(kept.size, 0, 'and its words leave the tab');
-    value.sent[0].at -= 31 * 60_000;
+    value.sent[0].at -= 8 * 86_400_000;
     kept.set(key, JSON.stringify(value));
     assert.equal((await (await dropping()).mb.read()).latest, null, 'too long ago');
     kept.set(key, '{"broken');
@@ -490,7 +490,6 @@ test('first-day 27 Nov: a client connected with nobody reading is asleep, never 
   sock.onText!(JSON.stringify({ mail: { id: 'm7', state: 'picked' } }));
   const given = await mb.read();
   assert.equal(given.latest?.state, 'sent'); assert.equal(given.doing, undefined);
-  assert.equal(given.waitsMs, 15 * 60_000, 'the directory keeps it open 15 min');
   sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true, listening: true } }));
   assert.equal(((await mb.read()).link as { reason?: string }).reason, 'listening');
   sock.onText!(JSON.stringify({ mail: { id: 'm7', state: 'read' } }));
@@ -678,4 +677,50 @@ test('V13b A3: a token near expiry is renewed on the open socket, with no new so
     assert.deepEqual(signIns(FakeWs.made[1]), ['renewed-2']);
     again.stop();
   } finally { Object.assign(globalThis, { WebSocket: was }); }
+});
+
+/** A Soul's box whose gateway answers as `said` names, and the frames sent to it. */
+function soulBox(said: (f: string) => object | null): { mb: InstanceType<typeof V2OwnerMailbox>; sock: ReturnType<typeof fakeSocket> } {
+  const sock = fakeSocket(said);
+  return { mb: new V2OwnerMailbox(async (self) => self.attach(new OwnerBox(), sock, GRANT)), sock };
+}
+
+test('#2753: the owner takes a message back; one answered already says so, and no answer says to try again', async () => {
+  let take: object | null = { take: { id: 'm20', refused: 'over' } };
+  const { mb } = soulBox((f) => (f.startsWith('put ') ? { sent: { id: 'm20' } } : f === `take ${GRANT}\nm20` ? take : null));
+  const sent = await mb.send('come to the library');
+  await assert.rejects(sent.takeBack!(), /It was answered, or it ended/);
+  take = null;
+  await assert.rejects(mb.takeBack('m20', 5), /Try again/);
+  assert.equal((await mb.read()).latest?.state, 'sent', 'it waits still');
+  take = { close: { id: 'm20', state: 'failed', outcome: 'taken-back' } };
+  await sent.takeBack!();
+  const after = await mb.read();
+  assert.equal(after.latest?.outcome, 'withdrawn'); assert.match(after.latest?.result ?? '', /not given it again/);
+  assert.equal(after.takeBack, undefined); assert.equal(after.queued, 0);
+});
+
+test('#2753: a full mailbox says what to do', async () => {
+  const { mb } = soulBox(() => ({ sent: { refused: 'mail-full' } }));
+  await assert.rejects(mb.send('one more'), /Too many messages are waiting for your Soul already\. Take one back/);
+});
+
+test('#2753: a message left at night is there after a reload in the morning, and waits still', async () => {
+  const store = new Map<string, string>(), was = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage'), clock = Date.now;
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) } });
+  try {
+    await soulBox(() => ({ sent: { id: 'm21' } })).mb.send('come to the library');
+    const evening = clock();
+    Date.now = () => evening + 9 * 3_600_000;
+    const { mb, sock } = soulBox(() => null);
+    await mb.ready;
+    sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: false } }));
+    assert.equal((await mb.read()).latest?.missed, true, 'not known until the gateway says so');
+    sock.onText!(JSON.stringify({ kept: ['m21'] }));
+    const inbox = await mb.read();
+    assert.deepEqual([inbox.latest?.text, inbox.latest?.state, inbox.latest?.missed, inbox.queued], ['come to the library', 'sent', undefined, 1]);
+  } finally {
+    Date.now = clock;
+    if (was) Object.defineProperty(globalThis, 'sessionStorage', was); else delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+  }
 });

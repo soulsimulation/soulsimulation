@@ -189,20 +189,20 @@ test('#3378 a message unanswered past 10 s suggests "check your messages", whate
   assert.equal(render(h(AgentMessageBoxView, {...props, kind: 'god', inbox: sent(), now: at + 60_000})).includes('data-check-messages'), false);
 });
 
-test('first-day 27 Nov: a Soul\'s unread message says plainly when its agent is not connected or not listening, and until when it waits', () => {
+test('first-day 27 Nov: a Soul\'s unread message says plainly when its agent is not connected or not listening, and that it waits until the Soul can answer', () => {
   const at = new Date(2026, 10, 27, 14, 2).getTime(), sent = {id: 'm', text: 'Hi! Could you walk Juniper over to the pond?', state: 'sent', sentAt: at};
   const link = (state, reason) => ({state, reason, since: null, holder: null});
   const box = (inbox, now = at + 90_000) => render(h(AgentMessageBoxView, {...props, kind: 'soul', name: 'Juniper', inbox: {connected: true, lastSeenAt: null, queued: 1, latest: sent, ...inbox}, now}));
-  const asleep = box({link: link('connected', 'asleep'), waitsMs: 15 * 60_000});
+  const asleep = box({link: link('connected', 'asleep')});
   assert.match(asleep, /data-not-reading="asleep"/); assert.match(asleep, />Waiting</);
-  assert.match(asleep, /Your agent is connected but not listening now \(asleep\)\. Your message waits for it until 14:17\./);
+  assert.match(asleep, /Your agent is connected but not listening now \(asleep\)\. It waits until Juniper can answer\./);
   assert.doesNotMatch(asleep, /Thinking|Not picked up|listening now</);
-  const away = box({connected: false, link: link('disconnected', 'stopped-listening'), waitsMs: 15 * 60_000});
-  assert.match(away, /data-not-reading="disconnected"/); assert.match(away, /Your agent isn&#x27;t connected\. Your message waits for it until 14:17\./);
-  assert.match(box({link: link('disconnected', 'stopped-listening')}), /Your agent isn&#x27;t connected\. Your message waits until it is back\./, 'no known lapse: no time');
-  assert.match(box({link: link('connected', 'asleep'), waitsMs: 15 * 60_000}, at + 16 * 60_000), /waited until 14:17 and was not read: send it again when your agent is back/);
+  const away = box({connected: false, link: link('disconnected', 'stopped-listening')});
+  assert.match(away, /data-not-reading="disconnected"/); assert.match(away, /Your agent isn&#x27;t connected\. It waits until Juniper can answer\./);
+  const morning = box({connected: false, link: link('disconnected', 'stopped-listening')}, at + 9 * 3_600_000);
+  assert.match(morning, />Waiting</); assert.match(morning, /It waits until Juniper can answer\./); assert.doesNotMatch(morning, /Expired|send it again/, '#2753: hours later it waits still');
   // Listening, unknown, read, or the world down: no such line (the receipt says Sent, Thinking… or the outage)
-  const listening = box({link: link('connected', 'listening'), waitsMs: 15 * 60_000});
+  const listening = box({link: link('connected', 'listening')});
   assert.doesNotMatch(listening, /data-not-reading/); assert.match(listening, /Not picked up yet/);
   assert.doesNotMatch(box({}), /data-not-reading/, 'not told: no claim');
   const read = box({link: link('connected', 'asleep'), latest: {...sent, state: 'delivered'}, doing: {phase: 'thinking'}});
@@ -211,43 +211,48 @@ test('first-day 27 Nov: a Soul\'s unread message says plainly when its agent is 
   assert.doesNotMatch(render(h(AgentMessageBoxView, {...props, kind: 'god', inbox: {connected: false, lastSeenAt: null, latest: sent, link: link('disconnected', 'never')}, now: at + 90_000})), /data-not-reading/, 'the god box is unchanged');
 });
 
-test('first-day 27 Nov: Thinking… lasts only while connected and a few minutes after the read, then says when it was read, then that it expired', () => {
+test('first-day 27 Nov: Thinking… lasts only while connected and a few minutes after the read, then says when it was read', () => {
   const at = new Date(2026, 10, 27, 14, 2).getTime(), readAt = at + 30_000;
   const latest = {id: 'm', text: 'wave', state: 'delivered', sentAt: at, readAt};
   const link = (state, reason) => ({state, reason, since: null, holder: null});
   const box = (now, l = link('connected', 'listening')) => render(h(AgentMessageBoxView, {...props, kind: 'soul', name: 'Juniper', now,
-    inbox: {connected: true, lastSeenAt: null, queued: 1, latest, doing: {phase: 'thinking'}, link: l, waitsMs: 15 * 60_000}}));
+    inbox: {connected: true, lastSeenAt: null, queued: 1, latest, doing: {phase: 'thinking'}, link: l}}));
   assert.match(box(readAt + 60_000), />Thinking…</);
   assert.match(box(readAt + 60_000, link('disconnected', 'stopped-listening')), />Read 14:02, no answer yet</, 'gone: not thinking');
   const stale = box(readAt + 3 * 60_000);
   assert.match(stale, />Read 14:02, no answer yet</); assert.doesNotMatch(stale, /data-thinking/);
-  assert.match(box(at + 15 * 60_000), />Expired 14:17, not answered</);
+  assert.match(box(at + 16 * 60_000), />Read 14:02, no answer yet</);
 });
 
-test('first-day 27 Nov: a message the directory let lapse unread while the agent counted as listening says so', () => {
-  const at = new Date(2026, 10, 27, 14, 2).getTime();
-  const html = render(h(AgentMessageBoxView, {...props, kind: 'soul', name: 'Juniper', now: at + 16 * 60_000,
-    inbox: {connected: true, lastSeenAt: null, queued: 1, latest: {id: 'm', text: 'wave', state: 'sent', sentAt: at}, link: {state: 'connected', reason: 'listening', since: null, holder: null}, waitsMs: 15 * 60_000}}));
-  assert.match(html, /data-not-reading="expired"/); assert.match(html, />Expired</);
-  assert.match(html, /waited until 14:17 and was not read: send it again\./);
-  assert.doesNotMatch(html, /Not picked up yet/);
+test('#2753: a message nobody works on can be taken back, and one taken back says so', () => {
+  const at = new Date(2026, 10, 27, 14, 2).getTime(), link = (state, reason) => ({state, reason, since: null, holder: null});
+  const box = (latest, more = {}, now = at + 60_000) => render(h(AgentMessageBoxView, {...props, kind: 'soul', name: 'Juniper', now, onTakeBack() {},
+    inbox: {connected: true, lastSeenAt: null, queued: 1, latest: {id: 'm', text: 'wave', state: 'sent', sentAt: at, ...latest}, link: link('connected', 'listening'), takeBack: async () => {}, ...more}}));
+  const button = /data-take-back="1"[^>]*>Take back</;
+  assert.match(box({}), button); assert.match(box({}, {connected: false, link: link('disconnected', 'never')}, at + 1000), button);
+  assert.match(box({missed: true}), button);
+  const read = {state: 'delivered', readAt: at + 1000}, thinking = {doing: {phase: 'thinking'}};
+  assert.match(box(read, thinking, at + 10 * 60_000), button, 'read, and no answer came');
+  for (const [what, html] of [['sent just now', box({}, {}, at + 1000)], ['its agent is on it', box(read, thinking)], ['answered', box({state: 'acknowledged', result: 'arrived', outcome: 'done'})],
+    ['the world down', box({}, {unavailable: true})], ['a page that cannot', box({}, {takeBack: undefined})]]) assert.doesNotMatch(html, button, what);
+  assert.match(box({state: 'acknowledged', outcome: 'withdrawn', result: 'x'}), />Taken back</);
 });
 
 test('#9885: after a break in the connection the card says it does not know whether the message was read, and never "not read: send it again"', () => {
   const at = new Date(2026, 10, 27, 14, 2).getTime(), min = 60_000;
   const link = (state, reason) => ({state, reason, since: null, holder: null});
   const box = (now, latest = {}, more = {}) => render(h(AgentMessageBoxView, {...props, kind: 'soul', name: 'Juniper', now,
-    inbox: {connected: true, lastSeenAt: null, queued: 0, latest: {id: 'm', text: 'wave', state: 'sent', sentAt: at, missed: true, ...latest}, link: link('connected', 'listening'), waitsMs: 15 * min, ...more}}));
+    inbox: {connected: true, lastSeenAt: null, queued: 0, latest: {id: 'm', text: 'wave', state: 'sent', sentAt: at, missed: true, ...latest}, link: link('connected', 'listening'), ...more}}));
   const wrong = /Not picked up|Expired|not read|not answered|no answer yet|Waiting|Thinking|check your messages/;
   const unread = box(at + 14 * min);
   assert.match(unread, /data-not-known="1"/); assert.match(unread, />Sent</);
-  assert.match(unread, /can&#x27;t tell whether your agent read it\. If not, it waits until 14:17\./); assert.doesNotMatch(unread, wrong);
+  assert.match(unread, /can&#x27;t tell whether your agent read it\. If not, it waits until Juniper can answer\./); assert.doesNotMatch(unread, wrong);
   for (const l of [link('connected', 'listening'), link('connected', 'asleep'), link('disconnected', 'stopped-listening')]) {
-    const late = box(at + 16 * min, {}, {link: l});
-    assert.match(late, /can&#x27;t tell whether your agent read it\. See what your Soul did before you send it again\./); assert.doesNotMatch(late, wrong);
+    const late = box(at + 600 * min, {}, {link: l});
+    assert.match(late, /can&#x27;t tell whether your agent read it\. If not, it waits until Juniper can answer\./); assert.doesNotMatch(late, wrong);
   }
   const read = {state: 'delivered', readAt: at + min};
-  assert.match(box(at + 5 * min, read), />Read 14:03</); assert.match(box(at + 5 * min, read), /can&#x27;t tell whether it answered\.</); assert.doesNotMatch(box(at + 5 * min, read), wrong);
+  assert.match(box(at + 5 * min, read), />Read 14:03</); assert.match(box(at + 5 * min, read), /can&#x27;t tell whether it answered\. See what your Soul did/); assert.doesNotMatch(box(at + 5 * min, read), wrong);
   assert.match(box(at + 16 * min, read), /can&#x27;t tell whether it answered\. See what your Soul did/); assert.doesNotMatch(box(at + 16 * min, read), wrong);
   // the world down: the outage's line alone; an answered message: its answer alone
   assert.doesNotMatch(box(at + min, {}, {unavailable: true, link: undefined}), /data-not-known/);
