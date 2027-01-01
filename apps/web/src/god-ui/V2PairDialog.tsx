@@ -1,8 +1,6 @@
 // A Soul pairing request on a world the new engine runs, shown on the world page itself (Gene, 24 Nov: "the approval card
-// used to come up on the world page I was signed in to"). The old page's window approvals (window-approvals.ts) ask the
-// world's own /v1/account/approvals, which on a moved world is the old launcher's and never holds the new client's
-// request: `node eden.mjs pair <world>` asks the directory (/v1/pair/request). So on such a world the page asks the
-// directory instead, every 2 s while it is visible and someone is signed in: `/v1/pair/waiting` lists this world's
+// used to come up on the world page I was signed in to"). `node eden.mjs pair <world>` asks the directory
+// (/v1/pair/request), so the page asks the directory too, every 2 s while it is visible and someone is signed in: `/v1/pair/waiting` lists this world's
 // requests asked from the same network as this page in the last ten minutes (a new Soul, or one of the person's own).
 // The card shows the request's code to compare with the code the person's own terminal shows (RFC 8628 §5.4, as the
 // linked /pair card does); Approve is one click (#6304: no box to tick). Decline answers it (`/v1/pair/decline`): the

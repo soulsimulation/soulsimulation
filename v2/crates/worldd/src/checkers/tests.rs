@@ -1,4 +1,4 @@
-//! I3 (#2686): each `aN_` test is one acceptance box (A1 and A2 are the `commit-cost` bench).
+//! I3 (#2686): each `aN_` test is one acceptance box (A1 and A2 were measured once, on the issue).
 
 use super::toggles::{World, rules, toggle};
 use super::{Act, Candidate, check, start};

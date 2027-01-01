@@ -1,5 +1,5 @@
-//! Checkpoints (K5, #2669). Each `aN_` test is one acceptance box; A1's and A5's timings are the `restart` bench
-//! (`v2/tools/bench`). Run with `cargo test -p sim checkpoint -- --nocapture` to see what each saw.
+//! Checkpoints (K5, #2669). Each `aN_` test is one acceptance box; A1's and A5's timings were measured once,
+//! on the issue. Run with `cargo test -p sim checkpoint -- --nocapture` to see what each saw.
 
 use super::{Blobs, Checkpoints, First, replay, restore};
 use crate::log::crc32c;

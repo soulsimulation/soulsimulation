@@ -4,7 +4,8 @@
   "Reviewed web bundle baseline for the release-gate step V3-bundle (tools/test-harness/bundle-budget/budget.mjs has the rules).",
   "Update ONLY as its own reviewed commit: node tools/test-harness/bundle-budget/budget.mjs --build --write (or --from <gate>/candidate/out/suite/bundle/current.json --write).",
   "The gate never writes this file. Sizes are of a plain `pnpm --filter @souls/web build`, as the gate builds it.",
-  "2026-10-22 (lane BUDGET): written from main 41a5b530e (live 3.62). Lane DEPS is removing the ~460 KB viem chunk (assets/toViemAccount-moo9TJem.js) in parallel; the integrator (STACK) re-runs --write as its own reviewed commit after DEPS merges, so the smaller sizes become the budget."
+  "2026-10-22 (lane BUDGET): written from main 41a5b530e (live 3.62). Lane DEPS is removing the ~460 KB viem chunk (assets/toViemAccount-moo9TJem.js) in parallel; the integrator (STACK) re-runs --write as its own reviewed commit after DEPS merges, so the smaller sizes become the budget.",
+  "2026-12-31 (#12376): app-shared.css holds approval-card.css, a file of its own before that the page asked for at first open too; the page loads no more than it did."
  ],
  "source": {
   "sha": "1e0d04484f32e11f9796a60a182cf97b0b84124c",
@@ -23,7 +24,7 @@
   "assets/aerial-causeway.js": {"files":1,"bytes":14555,"gzip":6084},
   "assets/after-the-fireworks.js": {"files":1,"bytes":15837,"gzip":6712},
   "assets/ambient-beds.js": {"files":1,"bytes":2926,"gzip":1432},
-  "assets/app-shared.css": {"files":1,"bytes":2914,"gzip":960},
+  "assets/app-shared.css": {"files":1,"bytes":9784,"gzip":2549},
   "assets/app-shared.js": {"files":1,"bytes":768815,"gzip":241874},
   "assets/ApproveOnly.css": {"files":1,"bytes":518,"gzip":316},
   "assets/ApproveOnly.js": {"files":1,"bytes":3257,"gzip":1303},

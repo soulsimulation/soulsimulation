@@ -3,7 +3,7 @@
 //! interface ([`replica::read::Read`]) as the live one, each node's version stamp included, and carries its version.
 //!
 //! - **The clock thread hands over the tick's parts** ([`Publisher::publish`]): a channel send, nothing copied. A
-//!   whole copy of K2's bench world measured 1.3 to 2.6 ms (the `frozen` bench, `v2/tools/bench/src/frozen.rs`),
+//!   whole copy of K2's bench world measured 1.3 to 2.6 ms (#2671),
 //!   over Step 0's 0.5 ms, so the clock never copies.
 //! - **A publishing thread of its own applies them to a spare copy** and publishes it: spares are the copies earlier
 //!   publishes replaced, reused once no reader holds them, and caught up from the parts kept since. The newest free

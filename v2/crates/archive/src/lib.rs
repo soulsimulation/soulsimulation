@@ -2749,7 +2749,7 @@ pub fn restore(f: &Fetched) -> R<Tree> {
     Ok(tree)
 }
 
-/// A tree's state hashes, each audience's, joined (the public one first), as K5's restart bench prints them.
+/// A tree's state hashes, each audience's, joined (the public one first).
 pub fn state_hash(tree: &mut Tree) -> R<String> {
     Ok(tree
         .seal()?

@@ -1,5 +1,5 @@
 //! K8's acceptance (#2671): A3, a held copy never changes; A4, one query test runs unchanged on the frozen copy and on
-//! the replica itself. A1 and A2 are the `frozen` bench's.
+//! the replica itself. A1 and A2 were measured once, on the issue.
 
 use super::Publisher;
 use replica::apply::Replica;
