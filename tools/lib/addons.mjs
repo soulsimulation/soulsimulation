@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 export const TESTS = Object.freeze({ weather: 'days.json', pace: 'paces.json', act: 'acts.json' });
 export const ADDON_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 /** The address of the official repository, as a remote or a clone has it: on GitHub, and no folder or host that ends alike. */
-export const OFFICIAL = /^(?:https:\/\/(?:[^/@]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])soulsimulation\/soulsimulation(?:\.git)?\/?$/i;
+export const OFFICIAL = /^(?:https:\/\/(?:[^/@]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])soulsimulation\/soulsimulation(?:\.git)?\/?$/i; // GitHub's public address, no private one. scrub-guard: allow
 /** Where the ones stand that others handed in and nobody accepted yet: open pull requests that name the folder. */
 export const HANDED_IN = 'https://github.com/soulsimulation/soulsimulation/pulls?q=is%3Apr+is%3Aopen+%22v2%2Faddons%22';
 /** More than anybody reads of a rule.rs. */
