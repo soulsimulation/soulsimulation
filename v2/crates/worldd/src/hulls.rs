@@ -3,6 +3,8 @@
 //! boat by what its entry says ([`crate::courses::boat_speed`]), a library's or a creator's own; how large it is, its own
 //! boxes say. The way itself is [`sim::courses::punts::reach_whole`]. Anything else on a course is steered as before.
 
+use std::cell::Cell;
+
 use replica::effects::Refusal;
 use replica::ids::Id;
 use replica::pose::{Quat, Vec3};
@@ -12,7 +14,7 @@ use replica::schedule::course::{Course, place_at};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
-use sim::courses::punts::{Hull, Shut, reach, reach_whole};
+use sim::courses::punts::{Hull, LARGEST, LOOKS, Shut, reach, reach_whole};
 use sim::ground::Terrain;
 use sim::ground::scene::{Solid, solids_there, solids_under};
 use sim::walk::town::Town;
@@ -30,7 +32,7 @@ pub struct About<'a> {
 }
 
 /// The hull of `thing`, a boat: as large as its own boxes, its origin in the middle. `None` for what is no boat.
-pub(crate) fn hull(live: &Tree, entries: &Json, thing: Id) -> Option<Hull> {
+pub fn hull(live: &Tree, entries: &Json, thing: Id) -> Option<Hull> {
     let h = live.handle(thing)?;
     let n = live.node(h)?;
     let entry = crate::edit_places::entry_of(live, entries, n.kind().as_str(), n.fields())?;
@@ -49,6 +51,24 @@ pub(crate) fn hull(live: &Tree, entries: &Json, thing: Id) -> Option<Hull> {
     };
     Some(Hull {
         half: [far(0).or_else(|| bounds(0))?, far(1).or_else(|| bounds(2))?],
+    })
+}
+
+/// Why `thing`, whose hull it is, goes nowhere when it is larger than any that is steered ([`LARGEST`]).
+pub(crate) fn too_large(thing: Id, hull: Hull) -> Option<Refusal> {
+    let m = |um: i64| um as f64 / 1e6;
+    let [wide, long] = hull.half.map(|half| half.saturating_mul(2));
+    (wide.max(long) > LARGEST).then(|| Refusal {
+        name: "no-water-route",
+        detail: format!(
+            "{} is {:.1} m wide and {:.1} m long, and a boat is steered only up to {:.0} m long and {:.0} m wide, as all of \
+             it is kept clear of the shore on its way; next: rise; whoever made it can make it smaller",
+            show(thing),
+            m(wide),
+            m(long),
+            m(LARGEST),
+            m(LARGEST)
+        ),
     })
 }
 
@@ -99,8 +119,14 @@ fn boxes(
 }
 
 /// A point the hull that `goes` all the way there can set off to, in the direction nearest to the one asked for (`to`), by
-/// turns of 15 degrees to either side: told whoever steers it when that one is shut. Whole tenths of a metre, as told.
-fn instead(here: Vec3, to: [i64; 2], goes: impl Fn([i64; 2]) -> bool) -> Option<[i64; 2]> {
+/// turns of 15 degrees to either side, for as long as there are looks `left` ([`LOOKS`]): told whoever steers it when that
+/// one is shut. Whole tenths of a metre, as told.
+fn instead(
+    here: Vec3,
+    to: [i64; 2],
+    left: impl Fn() -> bool,
+    goes: impl Fn([i64; 2]) -> bool,
+) -> Option<[i64; 2]> {
     let (dx, dz) = (i128::from(to[0] - here.x), i128::from(to[1] - here.z));
     let len = (dx * dx + dz * dz).isqrt().max(1);
     let ahead = |far: i64| {
@@ -113,6 +139,7 @@ fn instead(here: Vec3, to: [i64; 2], goes: impl Fn([i64; 2]) -> bool) -> Option<
         .flat_map(|turn| [(turn, NEAR), (turn, NEAR / 2)])
         .filter_map(|(turn, far)| Quat::from_yaw_mdeg(turn).ok()?.rotate(ahead(far)).ok())
         .map(|p| [tenth(here.x + p.x), tenth(here.z + p.z)])
+        .take_while(|_| left())
         .find(|to| goes(*to))
 }
 
@@ -132,13 +159,18 @@ pub fn way(
     let Some(hull) = hull(live, about.entries, thing) else {
         return reach(waters, terrain, here, to).ok_or(None);
     };
+    if let Some(why) = too_large(thing, hull) {
+        return Err(Some(why));
+    }
+    // One measure for all of this steer, the other ways it is told when it is refused too.
+    let looks = Cell::new(LOOKS);
     let tops = about.town.open_ground().and_then(|(_, tops)| tops);
     let tops: Option<&Terrain> = tops.as_deref().or(terrain);
     let more = 2 * (hull.half[0] + hull.half[1]);
     let near = |bb| boxes(live, about.town, (thing, ground), bb, now);
     let go = |to, near: &[(Id, Solid)]| {
         let solids: Vec<&Solid> = near.iter().map(|(_, b)| b).collect();
-        reach_whole((waters, terrain, tops), here, to, hull, &solids)
+        reach_whole((waters, terrain, tops), here, to, hull, &solids, &looks)
     };
     let there = near([
         here.x.min(to[0]) - more,
@@ -152,6 +184,7 @@ pub fn way(
     };
     let what = match shut {
         Shut::Land => "the shore or a pier".to_owned(),
+        Shut::Looks => "more shore than one steer looks at for a boat so large".to_owned(),
         Shut::Box(n) => {
             let closed = crate::closed::Closed::of(about.entries.obj().unwrap_or(&[]));
             let id = there[n].0;
@@ -165,14 +198,17 @@ pub fn way(
     let round = near([here.x - far, here.z - far, here.x + far, here.z + far]);
     let m = |um: i64| um as f64 / 1e6;
     let open = |to: [i64; 2]| go(to, &round).is_ok_and(|end| [end.x, end.z] == to);
-    let next = match instead(here, to, open) {
+    let next = match instead(here, to, || looks.get() > 0, open) {
         Some(p) => format!(
             "steer it to ({:.1}, {:.1}) first: that way is open",
             m(p[0]),
             m(p[1])
         ),
-        None => "rise: no way of 5 m from here is open to it until what lies about it is moved"
-            .to_owned(),
+        None if looks.get() > 0 => {
+            "rise: no way of 5 m from here is open to it until what lies about it is moved"
+                .to_owned()
+        }
+        None => "steer it another way: not every way from here was looked at".to_owned(),
     };
     Err(Some(Refusal {
         name: "no-water-route",

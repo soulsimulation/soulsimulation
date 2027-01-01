@@ -37,7 +37,7 @@ drew wrongly. Finding out which is the first step of a fix. More in [architectur
 | A command's answer, help text, or advice after a refusal | the client: `src/cli`, `src/help`, `skill/` | no |
 | The client loses messages, wakes late or not at all | the client: `src/daemon`, `src/wake` | no |
 | The world refused or allowed something wrongly, or its reason is unclear | `v2/crates/worldd/src` (`acts`, `answers`, `needs.rs`) | yes |
-| A Soul walks badly, gets stuck or stands too near | `v2/crates/sim/src/walk`, `mover` and `controller`, `v2/crates/skills/src/route.rs`; the way is chosen in `v2/crates/sim/src/planner` | yes |
+| A Soul walks badly, gets stuck or stands too near | moved by `v2/crates/sim/src/controller` (the only way a body moves) and `mover`; the way is chosen in `walk` and `planner` beside them and walked by `v2/crates/skills/src/route.rs` | yes |
 | Words, a colour or a part of a thing are not shown | its entry's `looks.shape` in `content/kinds` ([format](soul-actions/entry-format.md)) | no |
 | Seats, places in a queue, carrying together | `v2/crates/sim/src/slots`, `v2/crates/sim/src/activity` | yes |
 | A thing lacks an action, or its seat, size or grip is wrong | its entry, a JSON file in `content/kinds` ([format](soul-actions/entry-format.md)) | no |

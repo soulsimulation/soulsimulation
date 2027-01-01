@@ -2,7 +2,7 @@
 // shared key is put into another checkout's target without building, and a dead builder's lock is taken over.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,6 +46,8 @@ test('an add-on of one\'s own does not count, loose or committed; a shipped one 
   const released = engineKey(co);
   addon('sunday storm*', '// storm\n'); addon('fog', '// fog\n');
   assert.deepEqual([ownAddons(co).sort(), engineKey(co)], [['fog', 'sunday storm*'], released], 'loose');
+  const has = (text) => spawnSync('git', ['cat-file', '-e', execFileSync('git', ['hash-object', '--stdin'], { cwd: co, input: text, encoding: 'utf8' }).trim()], { cwd: co }).status === 0;
+  engineTrees(co, { whole: true }); assert.deepEqual([has('// rain\n'), has('// fog\n'), has('// storm\n')], [true, false, false], 'git\'s store gets nothing of one\'s own by it');
   commit('mine');
   assert.deepEqual([ownAddons(co).sort(), engineKey(co)], [['fog', 'sunday storm*'], released], 'committed, on top of the release');
   assert.equal(engineTrees(co, { whole: true }).v2, git(co, 'rev-parse', 'HEAD:v2'), 'whole, as a kit names them');
@@ -125,7 +127,7 @@ const cargoLike = (calls) => (co, target) => {
 test('#6691: a target another checkout built last is not published as this checkout\'s version', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'engine-build-')); t.after(() => rmSync(root, { recursive: true, force: true }));
   const saved = { ...process.env }; t.after(() => { process.env = saved; });
-  process.env.SOULS_ENGINE_BUILDS = join(root, 'shared'); process.env.CARGO_TARGET_DIR = join(root, 'one-target');
+  process.env.SOULS_ENGINE_BUILDS = join(root, 'shared'); process.env.CARGO_TARGET_DIR = join(root, 'one-target'); delete process.env.CARGO_BUILD_BUILD_DIR;
   const main = checkout(root, 'main'), branch = checkout(root, 'branch'), calls = [];
   // main's files are older than anything built; a branch edits v2/ and builds first, into the same target
   const past = new Date('2026-01-01T00:00:00Z'); utimesSync(join(main, 'v2/crates/a.rs'), past, past);

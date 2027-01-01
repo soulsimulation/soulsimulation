@@ -2132,6 +2132,8 @@ fn i4575_two_souls_asking_for_a_place_at_once_are_given_different_places() {
 
 #[path = "acts/arm_reach.rs"]
 mod arm_reach;
+#[path = "acts/asked_on_stairs.rs"]
+mod asked_on_stairs;
 #[path = "acts/attend.rs"]
 mod attend;
 #[path = "acts/blocked_by_whom.rs"]
@@ -2235,6 +2237,8 @@ mod small_room;
 mod source_text;
 #[path = "acts/spoken_as_one_rises.rs"]
 mod spoken_as_one_rises;
+#[path = "acts/stair_end_blocked.rs"]
+mod stair_end_blocked;
 #[path = "acts/stand_covered.rs"]
 mod stand_covered;
 #[path = "acts/timer_world_form.rs"]

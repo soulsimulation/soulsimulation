@@ -7,12 +7,15 @@ import { channels, type SceneList, type SceneRow } from './scene-channels.ts';
 import { onSceneKeys, onSceneSwipe } from './scene-press.ts';
 import './scene-line.css';
 import { local } from '../start/browser-storage.ts';
+import { onAir } from '../start/on-air.ts';
 import { buildTakesClicks } from '../v2-engine/creator-build.ts';
 
 /** The list is shown this long after the last press; a press is told to a screen reader once it has settled. */
 const SHOWN_MS = 3_000, TOLD_MS = 500;
 /** The newcomer's hint: after a quiet moment, for a while, once in a browser. */
 const HINT_AFTER_MS = 2_000, HINT_MS = 9_000, HINT_KEY = 'souls:scenes-hint', SHOWS = 7;
+/** Not in a live stream, where nobody watching has a key to press; and not without a store, rather than at each visit. */
+export const hintDue = (store: Pick<Storage, 'getItem'> | null | undefined, search: string): boolean => !!store && !store.getItem(HINT_KEY) && !onAir(search);
 
 const Arrow = ({ back }: { back?: boolean }) => <svg viewBox="0 0 16 16" aria-hidden="true"><path d={back ? 'M10 3 5 8l5 5' : 'm6 3 5 5-5 5'} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 const Again = () => <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 6.2A5.2 5.2 0 1 1 2.9 9.4M3 2.8v3.6h3.6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
@@ -74,8 +77,8 @@ export function SceneLine({ phone }: { phone: boolean }) {
   const shown = !!s.on || s.count > 1;
   useEffect(() => {
     if (!shown || s.on) return;
-    const store = local(), seen = !store || !!store.getItem(HINT_KEY); // (no storage: no hint, rather than one at each visit)
-    if (seen) return;
+    const store = local();
+    if (!hintDue(store, location.search)) return;
     // (one thing is said at a time in this place)
     const id = setInterval(() => { if (document.querySelector('.viewer-follow-hint')) return; clearInterval(id); setHint(true); try { store?.setItem(HINT_KEY, '1'); } catch { /* a full store: the hint comes once more */ } }, HINT_AFTER_MS);
     return () => clearInterval(id);

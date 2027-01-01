@@ -2179,11 +2179,13 @@ impl Runner {
         self.controller.ids().filter_map(on).collect()
     }
 
-    /// Whether a running walk on `who` still waits for its place: none granted, and not carried by the world's own rule
-    /// (a rise's step off its seat, a climb out), from where no walk can start until it has landed.
+    /// Whether a running walk on `who` still waits for its place: none granted, and not carried, by the world's own rule
+    /// (a rise's step off its seat, a climb out) or over a link, from where no walk can start until it has landed. One
+    /// sent again to the place it was going to keeps that place, so asked on a staircase it was planned from the middle
+    /// of the flight, on no floor, and refused `off-ground`.
     fn waits_for_place(&self, who: Id) -> bool {
-        let world_carried = self.controller.carried(who) && self.controller.carrying(who).is_none();
-        !(self.granted.contains_key(&who) || world_carried || self.controller.returning(who))
+        let c = &self.controller;
+        !(self.granted.contains_key(&who) || c.carried(who) || c.returning(who))
     }
 
     /// The place questions of walks sent in this tick, asked now rather than with the next tick's wants (#4974): for

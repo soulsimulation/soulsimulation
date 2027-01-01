@@ -4,9 +4,13 @@
 // the style), loads the sites when the first site is published or fetched, and from then on passes everything to them.
 import * as THREE from 'three';
 import type { PublicSite, SiteModel, WorldBuildSites } from './WorldBuildSites.ts';
+import { picturePart } from '../start/drawn-part.ts';
 
 /** A thing that is part of a site eases in at this scale and time, and a removed one leaves after this delay. */
 export const SITE_REFINEMENT = { scale: 0.9, seconds: 1.2, removalDelaySeconds: 2.5 * 0.6 } as const;
+
+/** So many messages are kept for the sites while their code is missing. Of more the oldest go: the sites see the gap in the revisions and fetch them all. */
+export const KEPT = 200;
 
 type Options = ConstructorParameters<typeof WorldBuildSites>[0];
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object';
@@ -46,7 +50,7 @@ export class LateBuildSites {
 
   /** Loads the sites' code once, and hands them what the layer said before. */
   load(): Promise<void> {
-    this.ready ??= import('./WorldBuildSites.ts').then(({ WorldBuildSites }) => {
+    this.ready ??= picturePart('Building sites', () => import('./WorldBuildSites.ts')).then(({ WorldBuildSites }) => {
       if (this.disposed) return;
       const s = new WorldBuildSites(this.options);
       if (this.style !== null) s.siteStyle(this.style);
@@ -55,7 +59,7 @@ export class LateBuildSites {
       for (const [input, now] of this.waiting) s.apply(input, now);
       this.waiting = []; this.snapshot = null;
       this.group.add(s.group); this.sites = s;
-    });
+    }, () => { this.ready = null; });   // what was said is kept, and the next word of a site asks again
     return this.ready;
   }
 
@@ -69,7 +73,8 @@ export class LateBuildSites {
     if (!namesSite(input)) return;
     // (the layer passes its edge buffer every frame: each message is kept once)
     if (record(input)) { if (this.seen.has(input)) return; this.seen.add(input); }
-    this.waiting.push([input, now]); void this.load();
+    this.waiting.push([input, now]); if (this.waiting.length > KEPT) this.waiting.shift();
+    void this.load();
   }
   /** The seq poll's builds revision: one newer than ours is a site this page has not seen, fetched once loaded. */
   checkRevision(rev: unknown) {

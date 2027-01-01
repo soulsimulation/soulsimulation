@@ -3122,8 +3122,8 @@ fn r15_a_store_stall_delays_only_the_backup_never_a_viewer_and_it_catches_up() {
 /// 25 Nov 2026 (Eden on 0.135.0): a store that holds every call, reads, writes and deletes, 30 s each while the world
 /// runs, never stops the public stream. Through 45 s of it, still and then walking, the pointer a page polls keeps
 /// moving at its usual pace (a still world's quiet time, a walking one's parts), a walk is answered and its parts are
-/// on the disk, and the stream never stands still in its own time as long as the page's 15 s (#7399: bounded in world
-/// time and counts, not against the wall, so a loaded runner does not fail it).
+/// on the disk. The pointer names a part only once it is on the disk, so a slow disk slows the stream, rightly: the time
+/// here is counted in looks, each with one sync of the test's own on the same disk (#12300), never on the wall.
 // A real process on the real clock: the stall and the pointer's times are real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
@@ -3174,11 +3174,9 @@ fn a_store_that_holds_every_call_never_stops_the_public_stream() {
     let mut c = connect(&socket);
     walk(&mut c, body, root.scope(), ground, 1, -34, 30);
     assert_eq!(answer(&mut c).0, 1, "a walk before the stall");
-    // A viewer reads the pointer every 100 ms. What the test bounds is the stream's own time, not the wall's: each read
-    // the pointer shows (its newest part's end or its quiet time, world µs) is counted when it moved on, and the most it
-    // moved in one step is kept. A stream that waited on the store would stand still through a held call (30 s) and
-    // then move on by about that much at once; one that never waits moves on in small steps all through the stall. How
-    // far behind the wall a viewer was is printed only: on a loaded runner that is the runner's, not the world's.
+    // A viewer reads the pointer every 100 ms. Each read the pointer shows (its newest part's end or its quiet time,
+    // world µs) is counted when it moved on. How far it moved in one step, and how far behind the wall a viewer was,
+    // are printed only: they are the disk's and the runner's.
     #[derive(Default)]
     struct Seen {
         last: Option<i64>,
@@ -3226,31 +3224,46 @@ fn a_store_that_holds_every_call_never_stops_the_public_stream() {
             }
         })
     };
+    // One look: a tenth of a second and one sync on the world's disk. What the stream needs for a part is a sync or two
+    // there, so on a slow disk a look takes as much longer as a part does.
+    let own = d.join("looks");
+    let look = || {
+        std::thread::sleep(Duration::from_millis(100));
+        let mut f = std::fs::File::create(&own).expect("a file beside the world");
+        f.write_all(b"look").expect("written");
+        f.sync_all().expect("synced");
+    };
+    // Looks for half the stall, and on until the pointer moved on 10 times, 225 looks at most (half the stall, on a
+    // disk that costs nothing): the moves seen, the looks, and the most looks in a row without one.
+    let watch = || {
+        let began = Instant::now();
+        let (mut looks, mut last, mut still, mut most) = (0_u32, 0_u32, 0_u32, 0_u32);
+        while looks < 225 && (began.elapsed() < STALL / 2 || last < 10) {
+            look();
+            looks += 1;
+            let moves = seen.lock().unwrap().moves;
+            still = if moves > last { 0 } else { still + 1 };
+            (last, most) = (moves, most.max(still));
+        }
+        (seen.lock().unwrap().take(), looks, most)
+    };
     std::thread::sleep(Duration::from_secs(3));
     let before = seen.lock().unwrap().take();
     s.stall_calls(usize::MAX, Duration::from_secs(30), "");
-    let began = Instant::now();
     // Still for half the stall, then a walk: answered, and its parts on the disk while the store holds every call.
-    std::thread::sleep(STALL / 2);
-    let still = seen.lock().unwrap().take();
+    let (still, still_looks, still_most) = watch();
     let newest = pointer().and_then(|p| p.newest);
     walk(&mut c, body, root.scope(), ground, 2, -40, 30);
     assert_eq!(answer(&mut c).0, 1, "a walk during the stall is answered");
-    let end = Instant::now() + Duration::from_secs(10);
-    while pointer()
-        .and_then(|p| p.newest)
-        .is_none_or(|n| newest.is_some_and(|f| n <= f))
-    {
-        assert!(
-            Instant::now() < end,
-            "the walk's parts are on the disk during the stall"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    std::thread::sleep(STALL.saturating_sub(began.elapsed()));
+    let (walking, walking_looks, walking_most) = watch();
+    assert!(
+        pointer()
+            .and_then(|p| p.newest)
+            .is_some_and(|n| newest.is_none_or(|f| n > f)),
+        "the walk's parts are on the disk during the stall"
+    );
     looking.store(false, Ordering::Relaxed);
     viewer.join().expect("the viewer");
-    let walking = seen.lock().unwrap().take();
     println!(
         "a viewer behind the world: at most {} ms before the stall, {} ms still in it, {} ms walking in it; the \
          pointer moved on {} times still and {} walking, at most {} ms of world time in one step",
@@ -3261,24 +3274,27 @@ fn a_store_that_holds_every_call_never_stops_the_public_stream() {
         walking.moves,
         still.most_step.max(walking.most_step) / 1000
     );
+    println!(
+        "looks: {still_looks} still, {still_most} in a row without a move; {walking_looks} walking, {walking_most}"
+    );
     assert!(
         !before.back && !still.back && !walking.back,
         "the pointer never goes back"
     );
-    // A part is cut each 0.5 s and a still world's quiet time moves on as often: through each half of the stall (22 s)
-    // the pointer moves on many times, where a stream waiting on 30 s calls could move on once or not at all.
+    // A part is cut each 0.5 s and a still world's quiet time moves on as often. A stream waiting on 30 s calls moves on
+    // once in half the stall, or not at all.
     assert!(
         still.moves >= 10 && walking.moves >= 10,
-        "the pointer moved on {} times still and {} walking while the store held every call",
+        "the pointer moved on {} times in {still_looks} looks still and {} in {walking_looks} walking while the store \
+         held every call",
         still.moves,
         walking.moves
     );
-    // The page says the stream is not available after 15 s with nothing new: the stream never stands still that long
-    // in its own time, while the store holds each call for twice that.
+    // The page says the stream is not available after 15 s with nothing new: as many looks, on a disk that costs nothing.
     assert!(
-        still.most_step.max(walking.most_step) < 15_000_000,
-        "the pointer stood still for {} ms of world time while the store held every call",
-        still.most_step.max(walking.most_step) / 1000
+        still_most.max(walking_most) < 150,
+        "the pointer stood still for {} looks while the store held every call",
+        still_most.max(walking_most)
     );
     assert!(w.child.try_wait().expect("its state").is_none(), "still up");
     let h = std::fs::read_to_string(&health).unwrap_or_default();

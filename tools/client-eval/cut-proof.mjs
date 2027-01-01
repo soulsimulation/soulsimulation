@@ -85,6 +85,12 @@ function candidatePin(rel) {
   return { ...now, version: rel.version, sha256: rel.sha256, bytes: rel.bytes, minVersion: rel.version, supported: [] };
 }
 
+/** What the step after the upgrade says: the Soul answers, and in the body it had (`status` names it by id). */
+export function stillThere(before, now, look) {
+  const kept = before !== null && before === now;
+  return [kept && !look.code, `connected, ${kept ? 'body kept' : '**another body**'}; look ${look.code ?? 'ok'}`];
+}
+
 export async function run({ dir, release, log = console.log }) {
   const { startWorld, stopWorld } = await import('../playtest/arena/new-engine/world.mjs');
   const { mailboxSoul } = await import('../playtest/arena/new-engine/director.mjs');
@@ -224,10 +230,11 @@ export async function run({ dir, release, log = console.log }) {
 
     // B: a home of the release pinned now, upgraded in place.
     serving = sets.now;
-    let b = null;
+    let b = null, body = null;
     await step('B', `install ${before.version} and New Soul`, async () => {
       b = await install(site, join(dir, 'homes', 'b'));
       const s = await pair(b, { site, directory: world.directory, name: 'Otto', owner: 'cut-otto' });
+      body = s.body;
       return [true, `client ${before.version}, in the world as ${s.name ?? 'Otto'}`];
     });
     serving = sets.candidate;
@@ -239,7 +246,7 @@ export async function run({ dir, release, log = console.log }) {
     await step('B', 'the upgraded Soul answers, still in the world', async () => {
       const s = await arrived(b, 60_000);
       const l = await b.cli('look');
-      return [!l.code, `connected, body kept; look ${l.code ?? 'ok'}`];
+      return stillThere(body, s.body, l);
     });
     await b.cli('quit');
   } finally {

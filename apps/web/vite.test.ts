@@ -17,6 +17,7 @@ import { readsAt } from './src/people/at-a-thing.ts';
 import { rideFacts, turningParts } from './src/v2-engine/seat-turns.ts';
 import { slowestKind } from './src/v2-engine/things-then.ts';
 import { sidesOf } from './src/v2-engine/rally-turns.ts';
+import { floorRule } from './src/camera/floor.ts';
 import { sampleTake } from './src/replay/take/replay.ts';
 import type { Take } from './src/replay/take/types.ts';
 import { WorldGames } from './src/things/WorldGames.ts';
@@ -193,7 +194,7 @@ test('what the page reads of an entry is the same in the build\'s copy of it', (
   };
   const readers: Record<string, (e: Entry) => unknown> = { drawn, strikes: (e) => strikesOf(e as never), front: (e) => thingFront(e as never, 0), ride: (e) => rideFacts(e as never),
     turning: (e) => { const t = turningParts(e as never); return t && { ...t, parts: [...t.parts] }; },
-    drive: (e) => typeof e.vehicle?.drive === 'string', moved: (e) => movedLook(e.kind, new TextEncoder().encode(JSON.stringify(e))).size_mm, grips: (e) => points(e, 'grip'), contacts: (e) => points(e, 'contact'), rally: (e) => sidesOf(new TextEncoder().encode(JSON.stringify(e))), slowest: (e) => slowestKind([{ kind: '', defines: e.kind, entry: new TextEncoder().encode(JSON.stringify(e)) } as never]), outlets: (e) => points(e, 'outlet'),
+    drive: (e) => typeof e.vehicle?.drive === 'string', moved: (e) => movedLook(e.kind, new TextEncoder().encode(JSON.stringify(e))).size_mm, grips: (e) => points(e, 'grip'), contacts: (e) => points(e, 'contact'), rally: (e) => sidesOf(new TextEncoder().encode(JSON.stringify(e))), floor: (e) => floorRule(e) ?? null, slowest: (e) => slowestKind([{ kind: '', defines: e.kind, entry: new TextEncoder().encode(JSON.stringify(e)) } as never]), outlets: (e) => points(e, 'outlet'),
     reads: (e) => Object.keys(e.points ?? {}).map((contact) => readsAt({ name: 'souls:look@1', contact }, () => JSON.parse(JSON.stringify(e)), propOf)).filter(Boolean).length > 0 };
   const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, Entry>, lost: Record<string, string[]> = {};
   for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as Entry, copy = looks[e.kind]; if (!copy) continue;
@@ -216,7 +217,7 @@ test('whatever reads the build\'s copy of an entry is among the readers asked ab
   const src = new URL('./src/', import.meta.url), found: Record<string, number> = {};
   for (const f of readdirSync(src, { recursive: true }) as string[]) { if (!/(?<!\.test)\.tsx?$/.test(f)) continue;
     const n = readFileSync(new URL(f, src), 'utf8').match(/\bkindEntry\(/g)?.length; if (n) found[f] = n; }
-  assert.deepEqual(found, { 'world/LiveWorld.tsx': 1 /* front */, 'camera/world-facts.ts': 2 /* tune, strikes */, 'v2-engine/bridge.ts': 3 /* contacts, outlets and grips, ride, drive, reads by one line; moved; whether there is one (#11542) */, 'v2-engine/creator-kinds.ts': 5 /* drawn, three times (its own; a stand without its thing, #11483; for a scene's own copy, #12009); whether there is one (#11542); whether there is one (#12109) */, 'v2-engine/rally-turns.ts': 1 /* rally */, 'v2-engine/struck-then.ts': 1 /* strikes */, 'v2-engine/things-then.ts': 1 /* slowest */ },
+  assert.deepEqual(found, { 'world/LiveWorld.tsx': 1 /* front */, 'camera/world-facts.ts': 3 /* tune, strikes, floor */, 'v2-engine/bridge.ts': 3 /* contacts, outlets and grips, ride, drive, reads by one line; moved; whether there is one (#11542) */, 'v2-engine/creator-kinds.ts': 5 /* drawn, three times (its own; a stand without its thing, #11483; for a scene's own copy, #12009); whether there is one (#11542); whether there is one (#12109) */, 'v2-engine/rally-turns.ts': 1 /* rally */, 'v2-engine/struck-then.ts': 1 /* strikes */, 'v2-engine/things-then.ts': 1 /* slowest */ },
     'a new one goes into `readers` of the test above, then here');
 });
 
