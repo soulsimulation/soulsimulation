@@ -67,6 +67,7 @@ struct Eden {
     facts: String,
     nodes: std::collections::BTreeMap<String, Id>,
     ground: Id,
+    header: replica::effects::Header,
     town: Town,
     waters: worldd::courses::Waters,
 }
@@ -97,7 +98,7 @@ impl Eden {
         let im = import_eden::load(&facts).expect("Eden loads");
         let ground = im.nodes["ground"];
         let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
-        let doors = sim::links::Doors::new(header, im.rules, im.tree.to_state().next);
+        let doors = sim::links::Doors::new(header.clone(), im.rules, im.tree.to_state().next);
         let town = sim::walk::town::Town::new(im.tree, ground, doors).expect("the town");
         let waters = sim::courses::punts::waters_of(&town.tree, ground).unwrap();
         Eden {
@@ -105,6 +106,7 @@ impl Eden {
             facts,
             nodes: im.nodes,
             ground,
+            header,
             town,
             waters,
         }
@@ -176,6 +178,7 @@ fn eden_boats_and_the_ways_they_have() {
         ground,
         town,
         waters,
+        ..
     } = Eden::read();
     let tree = &town.tree;
     let kinds = Json::Obj(entries.clone());
@@ -459,5 +462,185 @@ fn eden_what_a_steer_costs_by_its_size() {
     let t = std::time::Instant::now();
     sim::courses::punts::waters_of(tree, ground).unwrap();
     println!("the waters, read at every steer: {} us", t.elapsed().as_micros());
+    assert!(dear.is_empty(), "over 10 ms: {dear:?}");
+}
+
+/// #11169: what 50 boats more, all under way at once, cost each tick of Eden, and a steer among them: no hull is looked at
+/// on the way, so a tick's part is far under the steer's. The dearest of 200 ticks, over their whole way and after it.
+#[test]
+#[ignore = "a measure: needs the generated Eden 2026 facts file; release build"]
+#[allow(clippy::disallowed_methods)] // It times an answer; no world reads it (K7).
+fn eden_what_fifty_boats_under_way_cost_a_tick() {
+    use replica::effects::{Actor, Audience, Body, Cause, Change, ChangeRec, Effect, Envelope};
+    use replica::effects::{Part, Rest};
+    use replica::encode::{Value, encode};
+    use replica::ids::Scope;
+    use replica::pose::{Frame, Pose};
+    use replica::schedule::{F_COURSE, F_STEER, course::Course};
+    use sim::courses::punts::{Steer, once_through};
+    use std::collections::BTreeMap;
+    let eden = Eden::read();
+    let mut tree = eden.town.tree.frozen();
+    let kinds = Json::Obj(eden.entries.clone());
+    let about = hulls::About {
+        entries: &kinds,
+        town: &eden.town,
+    };
+    let ground = eden.ground;
+    let way = |tree: &replica::tree::Tree, id: Id, here: Vec3, k: i64| {
+        let turn = Quat::from_yaw_mdeg(k * 15_000).unwrap();
+        let p = here.plus(turn.rotate(Vec3::new(40_000_000, 0, 0)).unwrap()).unwrap();
+        hulls::way(tree, about, id, (id, ground), &eden.waters, (here, [p.x, p.z]), 0)
+    };
+    // A rowing boat of Eden, and a way it takes.
+    let (like, here, end) = (tree.children(tree.handle(ground).unwrap()).unwrap().iter())
+        .filter_map(|&h| {
+            let n = tree.node(h).unwrap();
+            let name = import_eden::entry_name(n.kind().as_str(), n.fields());
+            let here = worldd::carrier::home_of(n.fields())?;
+            (name == "eden:rowing_boat").then_some((n.id(), here))
+        })
+        .find_map(|(id, here)| {
+            let end = (0..24).find_map(|k| way(&tree, id, here, k).ok())?;
+            Some((id, here, end))
+        })
+        .expect("one sets off");
+    let (kind, place, mut fields) = {
+        let n = tree.node(tree.handle(like).unwrap()).unwrap();
+        (n.kind().clone(), n.place().unwrap(), n.fields().clone())
+    };
+    let own = Course::read(&fields[&F_COURSE]).unwrap();
+    let going = once_through(here, &[(end, 0)], 0, own.speed).unwrap();
+    let steer = Steer {
+        by: like,
+        own,
+        left: 0,
+        wake: vec![here],
+    };
+    fields.insert(F_COURSE, going.to_value());
+    fields.insert(F_STEER, steer.to_value());
+    let audience = Audience::Everyone;
+    let put = (1..=50).map(|n| ChangeRec {
+        change: Change::Create {
+            node: Id::new(Scope([0x5e; 16]), n).unwrap(),
+            kind: kind.clone(),
+            pose: Pose {
+                frame: Frame {
+                    node: ground,
+                    slot: None,
+                },
+                position: place.position,
+                orientation: place.orientation,
+                support: place.support,
+            },
+            audience,
+            fields: fields.clone(),
+        },
+        rest: Rest::new(),
+    });
+    let made = Effect {
+        envelope: Envelope {
+            sequence: tree.next(),
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience,
+            node: ground,
+        },
+        body: Body::Changes(put.collect()),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = Value::Map(BTreeMap::from([
+        (1, Value::Bytes(eden.header.hash().to_bytes())),
+        (2, Value::Array(vec![made.to_value()])),
+    ]));
+    let part = Part::read(&encode(&part).unwrap()).unwrap();
+    tree.apply(&eden.header, &part).unwrap();
+
+    let mut slots = sim::slots::Slots::new();
+    let mut steered = worldd::carrier::restore(&tree, &mut slots).unwrap();
+    assert_eq!(steered.len(), 50, "all of them under way");
+    let (mut dearest, mut home) = (0, 0);
+    for n in 0..200 {
+        let now = n * 1_000_000;
+        let t = std::time::Instant::now();
+        home += worldd::carrier::settle(&tree, &mut slots, &mut steered, now).len();
+        dearest = dearest.max(t.elapsed().as_micros());
+    }
+    let mut steered_at = 0;
+    for k in 0..24 {
+        let mut best = u128::MAX;
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            let _ = way(&tree, like, here, k);
+            best = best.min(t.elapsed().as_micros());
+        }
+        steered_at = steered_at.max(best);
+    }
+    println!(
+        "steer: 50 boats under way: {dearest} us a tick at most ({home} sent home); one steer among them {steered_at} us"
+    );
+    assert!(dearest <= 1_000 && steered_at <= 10_000, "{dearest} {steered_at}");
+}
+
+/// #11169: what one look costs, by the shore it is taken against: a hull of 100 m by 25 m on a plain sea, in a lake with
+/// 4,000 points to its shore and on a river of 400 pieces. That each is bounded by the count, not by the shore, is asked.
+#[test]
+#[ignore = "a measure: release build"]
+#[allow(clippy::disallowed_methods)] // It times an answer; no world reads it (K7).
+fn what_a_look_costs_by_its_shore() {
+    use sim::courses::punts::{LOOKS, reach_whole};
+    use sim::ground::scene::Water;
+    let m = 1_000_000;
+    let place = Id::new(replica::ids::Scope([0x36; 16]), 1).unwrap();
+    let round = |n: i64, far: i64| -> Vec<[i64; 2]> {
+        (0..n)
+            .map(|k| {
+                let turn = Quat::from_yaw_mdeg(k * 360_000 / n).unwrap();
+                let far = (far - k % 2 * 3) * m;
+                let p = turn.rotate(Vec3::new(far, 0, 0)).unwrap();
+                [p.x, p.z]
+            })
+            .collect()
+    };
+    let water = |ring: Vec<[i64; 2]>, line: Vec<[i64; 2]>| Water {
+        place,
+        ring,
+        line,
+        width: 400 * m,
+        level: m,
+    };
+    let river = (0..=400).map(|k| [(k - 200) * 4 * m, k % 2 * m]).collect();
+    let mut dear = Vec::new();
+    for (name, water) in [
+        ("a sea of 8 points", water(round(8, 900), Vec::new())),
+        ("a lake of 4000 points", water(round(4_000, 900), Vec::new())),
+        ("a small lake of 4000 points", water(round(4_000, 120), Vec::new())),
+        ("a river of 400 pieces", water(Vec::new(), river)),
+    ] {
+        for [wide, long] in [[2, 4], [25, 100], [100, 100], [200, 200]] {
+            let hull = Hull {
+                half: [wide * m / 2, long * m / 2],
+            };
+            let (mut best, mut took, mut off) = (u128::MAX, 0, 0);
+            for _ in 0..5 {
+                let looks = std::cell::Cell::new(LOOKS);
+                let t = std::time::Instant::now();
+                let on = (std::slice::from_ref(&water), None, None);
+                let end = reach_whole(on, Vec3::new(0, m, 0), [1_100 * m, 0], hull, &[], &looks);
+                best = best.min(t.elapsed().as_micros());
+                took = LOOKS - looks.get();
+                off = end.map_or(0, |p| p.x / m);
+            }
+            println!(
+                "look {name}, {long} m by {wide} m: {off} m, {took} looks, {best} us, {} ns a look",
+                best * 1_000 / u128::from(took.max(1).unsigned_abs())
+            );
+            if best > 10_000 {
+                dear.push((name, long, wide));
+            }
+        }
+    }
     assert!(dear.is_empty(), "over 10 ms: {dear:?}");
 }

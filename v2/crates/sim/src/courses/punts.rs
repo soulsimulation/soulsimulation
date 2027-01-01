@@ -1064,15 +1064,15 @@ mod tests {
     fn a_steer_looks_at_no_more_than_it_may_whatever_its_size() {
         let m = 1_000_000;
         let place = Id::new(replica::ids::Scope([0x36; 16]), 1).unwrap();
-        // A sea 3 km by 2 km with a spit 2 m wide across all but 100 m of it, 900 m ahead.
+        // A sea 3 km by 2 km with a spit 1 m wide, as thin as rows 1 m apart never miss, across all but 100 m of it, 900 m ahead.
         let sea = Water {
             place,
             ring: vec![
                 [0, 0],
                 [1_200 * m, 0],
                 [1_200 * m, 1_900 * m],
-                [1_202 * m, 1_900 * m],
-                [1_202 * m, 0],
+                [1_201 * m + 300_000, 1_900 * m],
+                [1_201 * m + 300_000, 0],
                 [3_000 * m, 0],
                 [3_000 * m, 2_000 * m],
                 [0, 2_000 * m],
