@@ -440,6 +440,10 @@ fn i12168_what_lies_before_the_latest_minutes_is_not_told_as_still() {
     let mut before = usize::MAX;
     for (n, p) in w.parts.iter().enumerate() {
         a.push(n as u64, p.clone()).unwrap();
+        // The indexes are written when the history is published, now and then as a served world does.
+        if n % 7 == 0 || n + 1 == w.parts.len() {
+            a.publish_open().unwrap();
+        }
         let unsure = says(&index(&store), &truth);
         assert!(unsure <= before, "ever fewer: part {n}");
         before = unsure;
