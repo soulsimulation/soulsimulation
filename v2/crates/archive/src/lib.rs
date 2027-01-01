@@ -2365,6 +2365,8 @@ impl<S: Store> Archiver<S> {
         // after it (the log's tail, past the last closed object, which a restart feeds again) have not been fed yet:
         // their windows stay, listed, until the feed passes them (`publish_open`, `flush`).
         self.reached = self.reached.max(reached);
+        // An edge's minutes from before it, taken after this, would count as not made again, and go (`live.rs`).
+        self.shelf.reached = self.reached;
         self.shelf.drop_stale(self.reached, self.bundler.left_out)
     }
     /// A start whose log is cut (#6761): the log feeds parts from `from`, the cut's note, and the public history (the

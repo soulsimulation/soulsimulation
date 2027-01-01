@@ -214,17 +214,19 @@ impl<S: Store> Archiver<S> {
         if !self.shelf.catching || self.following.said.is_some() {
             return Ok(None);
         }
-        let newest = self.shelf.newest_named()?;
-        Ok(newest.map(|newest| Found { newest, base: None }))
+        let Some(newest) = self.shelf.newest_named()? else {
+            return Ok(None);
+        };
+        let base = self.based.as_ref().map(|(_, base)| base.bytes());
+        let base = base.transpose()?.map(|b| sha256(&b));
+        Ok(Some(Found { newest, base }))
     }
 
     /// An open that makes its history again follows an edge from there on ([`Starts`]).
     pub(super) fn starts(&mut self, starts: Starts<'_, S>) -> R<()> {
         self.shelf.catching_up()?;
-        let base = self.based.as_ref().map(|(_, base)| base.bytes());
-        let base = base.transpose()?.map(|b| sha256(&b));
-        if let Some(Found { newest, .. }) = self.found()?
-            && let Some(said) = starts(&self.shelf.store, Found { newest, base })?
+        if let Some(found) = self.found()?
+            && let Some(said) = starts(&self.shelf.store, found)?
         {
             self.follow(said);
         }
