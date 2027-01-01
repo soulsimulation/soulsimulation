@@ -47,6 +47,9 @@ export function contextLocation(t: Target, revision: number | string): WorldLoca
         p: camera?.eye ?? [t.point[0] + t.radius * 1.5, t.point[1] + t.radius, t.point[2] + t.radius * 1.5] as [number, number, number],
         radius: t.radius, ...(t.enclosed && camera ? { inside: { p: camera.eye, target: camera.at } } : {}) };
 }
+/** One place's picture, asked for by one card or more: who is told, and whether any of them still shows it. */
+type Asked = { done: (url: string | null) => void; wanted: () => boolean };
+type Draw = (location: WorldLocation, wanted: () => boolean) => Promise<string | null>;
 /** Explore and Soul clients use the same server records. Work exists only for a visible request. */
 export class WorldContextViews {
     locations: readonly WorldLocation[] = [];
@@ -58,7 +61,7 @@ export class WorldContextViews {
     private revision: number | string = 0;
     private generation = 0;
     private requestController: AbortController | null = null;
-    private pending = new Map<string, (url: string | null) => void>();
+    private pending = new Map<string, Asked>();
     /** #2192: settled pictures by ref for the world revision they came from (a URL, or null when the server could not
      * make one); a reopened Explore asks the server nothing. Pictures still pending are asked for again. */
     private ready = new Map<string, { url: string | null }>();
@@ -69,10 +72,10 @@ export class WorldContextViews {
     private signal: AbortSignal;
     private changed: () => void;
     private supported: boolean;
-    private draw: ((location: WorldLocation) => Promise<string | null>) | null;
+    private draw: Draw | null;
     /** `draw`: the page's own picture of a place, for a place whose server answers `unavailable` with `draw: 'page'` (a
      *  moved world, whose old process never runs: tools/world-launcher/place-shots.mjs keeps the ones published). */
-    constructor(api: (path: string) => string, signal: AbortSignal, changed: () => void = () => { }, supported = true, draw: ((location: WorldLocation) => Promise<string | null>) | null = null) { this.api = api; this.signal = signal; this.changed = changed; this.supported = supported; this.draw = draw; }
+    constructor(api: (path: string) => string, signal: AbortSignal, changed: () => void = () => { }, supported = true, draw: Draw | null = null) { this.api = api; this.signal = signal; this.changed = changed; this.supported = supported; this.draw = draw; }
     page(): WorldLocationPage {
         return { total: this.total, more: !!this.nextCursor, loading: this.loading, query: this.query, error: this.error };
     }
@@ -150,16 +153,17 @@ export class WorldContextViews {
     cancelPictures() {
         this.pictureController.abort();
         this.pictureController = new AbortController();
-        for (const resolve of this.pending.values()) resolve(null);
+        for (const asked of this.pending.values()) asked.done(null);
         this.pending.clear();
     }
-    picture(id: string): Promise<string | null> {
+    /** `wanted`: whether the card is still on the screen. A picture nobody shows any more is neither asked for nor drawn. */
+    picture(id: string, wanted: () => boolean = () => true): Promise<string | null> {
         if (!this.supported || this.signal.aborted || !id.startsWith('context:'))
             return Promise.resolve(null);
         const known = this.ready.get(id.slice(8));
         if (known)
             return Promise.resolve(known.url);
-        return new Promise(resolve => { const ref = id.slice(8), previous = this.pending.get(ref); this.pending.set(ref, url => { previous?.(url); resolve(url); }); if (!this.scheduled) {
+        return new Promise(resolve => { const ref = id.slice(8), previous = this.pending.get(ref); this.pending.set(ref, { done: url => { previous?.done(url); resolve(url); }, wanted: () => wanted() || !!previous?.wanted() }); if (!this.scheduled) {
             this.scheduled = true;
             queueMicrotask(() => void this.drain());
         } });
@@ -167,7 +171,9 @@ export class WorldContextViews {
     private async drain() {
         const signal = eitherSignal(this.signal, this.pictureController.signal);
         while (this.pending.size && !signal.aborted) {
+            for (const [ref, asked] of this.pending) if (!asked.wanted()) { this.pending.delete(ref); asked.done(null); }
             const batch = [...this.pending.entries()].slice(0, 6);
+            if (!batch.length) break;
             for (const [ref] of batch)
                 this.pending.delete(ref);
             const waiting = new Map(batch);
@@ -183,16 +189,16 @@ export class WorldContextViews {
                             continue;
                         const location = view.status === 'unavailable' && view.draw === 'page' && this.draw ? this.locations.find(l => l.id === 'context:' + view.ref) : undefined;
                         if (location && this.draw) {
-                            const resolve = waiting.get(view.ref), draw = this.draw;
+                            const asked = waiting.get(view.ref), draw = this.draw;
                             waiting.delete(view.ref);
                             // drawn here, one at a time (WorldPlacePreviews paces them); kept only while this listing stands
-                            void draw(location).catch(() => null).then(url => { if (signal.aborted) { resolve?.(null); return; } if (url) this.ready.set(view.ref, { url }); resolve?.(url); });
+                            void draw(location, () => !signal.aborted && !!asked?.wanted()).catch(() => null).then(url => { if (signal.aborted) { asked?.done(null); return; } if (url) this.ready.set(view.ref, { url }); asked?.done(url); });
                             continue;
                         }
                         // #2192: the compact WebP when the server has one; both URLs are content-keyed and cached immutable
                         const url = view.status === 'ready' && (view.thumb || view.url) ? this.api(view.thumb || view.url) : null;
                         if (view.status === 'ready' || view.status === 'unavailable') this.ready.set(view.ref, { url });
-                        waiting.get(view.ref)?.(url);
+                        waiting.get(view.ref)?.done(url);
                         waiting.delete(view.ref);
                     }
                     if (waiting.size)
@@ -201,13 +207,13 @@ export class WorldContextViews {
             }
             catch { /* An expired/revoked or unavailable view stays text-only. */ }
             finally {
-                for (const resolve of waiting.values())
-                    resolve(null);
+                for (const asked of waiting.values())
+                    asked.done(null);
             }
         }
         this.scheduled = false;
         if (this.signal.aborted) {
-            for (const resolve of this.pending.values()) resolve(null);
+            for (const asked of this.pending.values()) asked.done(null);
             this.pending.clear();
         } else if (this.pending.size) {
             this.scheduled = true;

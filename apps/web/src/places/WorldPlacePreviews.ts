@@ -19,17 +19,20 @@ export function fitPlacePreviewCamera(box:THREE.Box3,direction:THREE.Vector3,asp
  * Work runs only for visible Explore cards, caches at most24 images and never loads a second model. An empty capture
  * (the place not drawn yet, e.g. a god world still streaming its things in) is not cached: the next opening retries. */
 export class WorldPlacePreviews{
- private images=new Map<string,string|null>();private pending=new Map<string,Promise<string|null>>();private closed=false;private revision=0;private tail:Promise<unknown>=Promise.resolve();
+ private images=new Map<string,string|null>();private pending=new Map<string,{job:Promise<string|null>;wanted:(()=>boolean)[]}>();private closed=false;private revision=0;private tail:Promise<unknown>=Promise.resolve();
  /** Every shot step waits for the visitor to be still and the browser idle (3.74 rollback: back-to-back shots starved clicks). */
  private pacer=new ShotPacer();private maxHidden=.4;
  /** The drawn objects of a place that is one thing (LiveWorld: the entity layer's, for `context:<id>`); none: its region is sliced. */
  owner:(id:string)=>readonly THREE.Object3D[]=()=>[];private stopListening:()=>void;private warmed=false;
+ /** What the first picture has asked the card's programs for so far (materials; 0 and 1: the black and the white set), and their linking. */
+ private asked=new Set<unknown>();private linked:Promise<unknown>[]=[];
  private renderer:THREE.WebGLRenderer;private live:()=>THREE.Scene|null;private roots:()=>readonly THREE.Object3D[];private pose:()=>()=>void;
  /** `pose` puts the live world in the shot light (PLACE_SHOT_MINUTES, clear, dry, still) and returns the undo; it wraps only
   * the one offscreen render, so the main view never draws it. */
  constructor(renderer:THREE.WebGLRenderer,roots:()=>readonly THREE.Object3D[],live:()=>THREE.Scene|null=()=>null,pose:()=>()=>void=()=>()=>{}){this.renderer=renderer;this.roots=roots;this.live=live;this.pose=pose;this.stopListening=typeof window!=='undefined'?this.pacer.listen(window):()=>{};}
- capture(id:WorldPlaceId):Promise<string|null>{return this.request(id,alive=>this.render(id,id,alive));}
- captureLocation(location:WorldLocation,sceneKey:string):Promise<string|null>{const key=sceneKey+':'+location.id;return this.request(key,alive=>this.render(location.id,key,alive,location));}
+ /** `wanted`: whether the card that asks is still on the screen; once none that asked is, the drawing ends at its next step. */
+ capture(id:WorldPlaceId,wanted?:()=>boolean):Promise<string|null>{return this.request(id,alive=>this.render(id,id,alive),wanted);}
+ captureLocation(location:WorldLocation,sceneKey:string,wanted?:()=>boolean):Promise<string|null>{const key=sceneKey+':'+location.id;return this.request(key,alive=>this.render(location.id,key,alive,location),wanted);}
  /** Frozen server-owned scene: exact bound geometry, no browser/CDN pixel cache and no live simulation. */
  async captureContext(target: ContextPhotoTarget, entries: readonly ContextMesh[], detail = false, ground?: ContextGround): Promise<{ url?: string; thumb?: string; photo?: PhotoChoice; reason?: string }> {
   const selection = contextPhotoScene(target, entries);
@@ -98,10 +101,12 @@ export class WorldPlacePreviews{
   * and keeps the clearest of the 8 views of a place mostly hidden (a house among trees) rather than none. */
  forShots(){this.pacer=new ShotPacer({now:()=>performance.now(),wait:()=>Promise.resolve(),idle:()=>Promise.resolve()},0,0);this.maxHidden=.85;}
  invalidate(){this.revision++;this.images.clear();this.pending.clear();}
- private request(key:string,render:(alive:()=>boolean)=>Promise<string|null>):Promise<string|null>{
-  if(this.closed)return Promise.resolve(null);if(this.images.has(key))return Promise.resolve(this.images.get(key)!);const pending=this.pending.get(key);if(pending)return pending;const revision=this.revision;
-  const alive=()=>!this.closed&&revision===this.revision;
-  const job=this.tail.then(()=>alive()?render(alive):null).catch(()=>null).then(image=>{if(this.closed||revision!==this.revision)return null;this.pending.delete(key);if(image)this.images.set(key,image);if(this.images.size>24)this.images.delete(this.images.keys().next().value!);return image;});this.pending.set(key,job);this.tail=job;return job;
+ private request(key:string,render:(alive:()=>boolean)=>Promise<string|null>,wanted:()=>boolean=()=>true):Promise<string|null>{
+  if(this.closed)return Promise.resolve(null);if(this.images.has(key))return Promise.resolve(this.images.get(key)!);const shared=this.pending.get(key);if(shared){shared.wanted.push(wanted);return shared.job;}const revision=this.revision;
+  // given up for good at the first look that finds nobody waiting: who asks after that gets a drawing of its own
+  const entry={job:Promise.resolve<string|null>(null),wanted:[wanted]},end=()=>{if(this.pending.get(key)===entry)this.pending.delete(key);};let dropped=false;
+  const alive=()=>{if(dropped)return false;if(!this.closed&&revision===this.revision&&entry.wanted.some(w=>w()))return true;dropped=true;end();return false;};
+  const job=this.tail.then(()=>alive()?render(alive):null).catch(()=>null).then(image=>{end();if(this.closed||revision!==this.revision)return null;if(image)this.images.set(key,image);if(this.images.size>24)this.images.delete(this.images.keys().next().value!);return image;});entry.job=job;this.pending.set(key,entry);this.tail=job;return job;
  }
  private async render(id:string,key:string,alive:()=>boolean,location?:WorldLocation,whole=true):Promise<string|null>{
   const served=await cdnRoute(placeShotPath(key)).catch(()=>null);if(served)return served.url;  // published per build by the release (perf owns CDN): every visitor sees the same picture
@@ -157,16 +162,22 @@ export class WorldPlacePreviews{
   const az0=Math.atan2(from[0]-aim.x,from[2]-aim.z),el=35*Math.PI/180,W=size[0],H=size[1],CW=80,CH=56,renderer=this.renderer;
   const white=new THREE.MeshBasicMaterial({color:0xffffff,fog:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-8}),black=new THREE.MeshBasicMaterial({color:0,fog:false});
   const check=new THREE.WebGLRenderTarget(CW,CH,{depthBuffer:true}),target=new THREE.WebGLRenderTarget(W,H,{depthBuffer:true});target.texture.colorSpace=THREE.SRGBColorSpace;
-  const small=new Uint8Array(CW*CH*4),count=()=>{renderer.readRenderTargetPixels(check,0,0,CW,CH,small);let n=0;for(let i=0;i<small.length;i+=4)if(small[i]>127)n++;return n;};
+  // the pixels are copied on the card, in order, and come back when it is done: the page never waits for the card (a busy or a
+  // small one kept it for seconds: clicks in the open window waited)
+  const back=async(from:THREE.WebGLRenderTarget,w:number,h:number)=>{const pixels=new Uint8Array(w*h*4);await renderer.readRenderTargetPixelsAsync(from,0,0,w,h,pixels);return pixels;};
+  const count=async()=>{const small=await back(check,CW,CH);let n=0;for(let i=0;i<small.length;i+=4)if(small[i]>127)n++;return n;};
+  /** The drawn world without a new shadow map: the main view's stays as it is. */
+  const unshadowed=(draw:()=>void)=>{const map=renderer.shadowMap,auto=map.autoUpdate,due=map.needsUpdate;map.autoUpdate=false;map.needsUpdate=false;try{draw();}finally{map.autoUpdate=auto;map.needsUpdate=due;}};
   let work=0;
-  /** One paced synchronous step (one or two renders): the renderer state and the live world's hidden markers are back before
-   * the main view draws its next frame. Null when the job was dropped while waiting. */
-  const step=async<T>(label:string,fn:()=>T):Promise<{v:T}|null>=>{
+  /** One paced step (one or two renders, sent in one go): the renderer state and the live world's hidden markers are back before
+   * the main view draws its next frame. What the card gives back is waited for outside it. Null when the job was dropped while waiting. */
+  const step=async<T>(label:string,fn:()=>T):Promise<{v:Awaited<T>}|null>=>{
    if(!await this.pacer.turn(alive))return null;
-   const s0=performance.now(),previous=renderer.getRenderTarget(),viewport=renderer.getViewport(new THREE.Vector4()),scissor=renderer.getScissor(new THREE.Vector4()),scissorTest=renderer.getScissorTest(),clear=renderer.getClearColor(new THREE.Color()),alpha=renderer.getClearAlpha(),autoClear=renderer.autoClear,gradeStrength=GRADE_A.x;
+   const s0=performance.now();let sent:T;const previous=renderer.getRenderTarget(),viewport=renderer.getViewport(new THREE.Vector4()),scissor=renderer.getScissor(new THREE.Vector4()),scissorTest=renderer.getScissorTest(),clear=renderer.getClearColor(new THREE.Color()),alpha=renderer.getClearAlpha(),autoClear=renderer.autoClear,gradeStrength=GRADE_A.x;
    const hidden:THREE.Object3D[]=[];live.traverse(o=>{if(o.visible&&/marker|label/i.test(o.name)){o.visible=false;hidden.push(o);}});
-   try{renderer.setScissorTest(false);return{v:fn()};}
-   finally{for(const o of hidden)o.visible=true;renderer.setRenderTarget(previous);renderer.setViewport(viewport);renderer.setScissor(scissor);renderer.setScissorTest(scissorTest);renderer.setClearColor(clear,alpha);renderer.autoClear=autoClear;GRADE_A.x=gradeStrength;const ms=performance.now()-s0;work+=ms;STEPS.push([label,Math.round(ms)]);if(STEPS.length>200)STEPS.shift();this.pacer.done();}
+   try{renderer.setScissorTest(false);sent=fn();}
+   finally{for(const o of hidden)o.visible=true;renderer.setRenderTarget(previous);renderer.setViewport(viewport);renderer.setScissor(scissor);renderer.setScissorTest(scissorTest);renderer.setClearColor(clear,alpha);renderer.autoClear=autoClear;GRADE_A.x=gradeStrength;const ms=performance.now()-s0;work+=ms;STEPS.push([label,Math.round(ms)]);if(STEPS.length>200)STEPS.shift();this.pacer.done(ms);}
+   const v=await sent;this.pacer.done(performance.now()-s0);return{v};
   };
   try{
    // the programs these renders need (the black/white occlusion variants of every live material kind, the shot light's
@@ -174,46 +185,48 @@ export class WorldPlacePreviews{
    // the first shot for 0.7-1.6 s on a cold context
    if(world&&!this.warmed){
     const eye=fitPlacePreviewCamera(extent,new THREE.Vector3(Math.sin(az0)*Math.cos(el),Math.sin(el),Math.cos(az0)*Math.cos(el)),W/H);
-    const warm=await step('warm',()=>{
-     const swapped:[THREE.Object3D&{material:unknown},unknown][]=[];
-     renderer.setRenderTarget(check);let occlusion:Promise<unknown>,masks:Promise<unknown>;
-     try{live.traverse(o=>{const m=o as THREE.Object3D&{material?:unknown};if(m.material){swapped.push([m as THREE.Object3D&{material:unknown},m.material]);m.material=black;}});occlusion=renderer.compileAsync(live,eye);
-      for(const [o] of swapped)o.material=white;masks=renderer.compileAsync(live,eye);}
+    // the programs are asked for in several steps (together they kept the page 0.25 s), and what was asked for stays so when the
+    // card is scrolled past meanwhile: the next card goes on from there
+    const sets:{of:unknown[];ask:()=>Promise<unknown>}[]=[black,white].map((one,i)=>({of:[i],ask:()=>{
+     const swapped:[THREE.Object3D&{material:unknown},unknown][]=[];renderer.setRenderTarget(check);
+     try{live.traverse(o=>{const m=o as THREE.Object3D&{material?:unknown};if(m.material){swapped.push([m as THREE.Object3D&{material:unknown},m.material]);m.material=one;}});return renderer.compileAsync(live,eye);}
      finally{for(const [o,m] of swapped)o.material=m;}
-     renderer.setRenderTarget(target);const undo=this.pose();let lit:Promise<unknown>;try{lit=renderer.compileAsync(live,eye);}finally{undo();}
-     return Promise.all([occlusion,masks,lit]);
-    });
-    if(!warm)return null;await warm.v.catch(()=>{});this.warmed=true;
+    }})).filter(set=>!this.asked.has(set.of[0]));
+    // the shot light's programs, for some materials at a time
+    const kinds=new Map<unknown,THREE.Object3D[]>();live.traverse(o=>{const m=(o as THREE.Mesh).material;if(m){const one=Array.isArray(m)?m[0]:m,of=kinds.get(one);if(of)of.push(o);else if(!this.asked.has(one))kinds.set(one,[o]);}});
+    const all=[...kinds];
+    for(let i=0;i<all.length;i+=WARM_MATERIALS){const some=all.slice(i,i+WARM_MATERIALS),meshes=some.flatMap(([,of])=>of),part=new THREE.Object3D();part.traverse=visit=>{for(const m of meshes)visit(m);};part.traverseVisible=()=>{};  // the lights are the world's own, counted once
+     sets.push({of:some.map(([m])=>m),ask:()=>{renderer.setRenderTarget(target);const undo=this.pose();try{return renderer.compileAsync(part,eye,live);}finally{undo();}}});}
+    for(const {of,ask} of sets){const sent=await step('warm',()=>({linked:ask()}));if(!sent)return null;for(const one of of)this.asked.add(one);this.linked.push(sent.v.linked.catch(()=>{}));}  // linked beside the page: not a part of a step
+    await Promise.all(this.linked);this.linked=[];this.asked.clear();this.warmed=true;
    }
    mask.overrideMaterial=white;let best:THREE.PerspectiveCamera|null=null,bestHidden=2,turn=0;
    // a room ("Inside: …") is pictured from its own tour eye, standing inside it: from above it would be the roof
    for(let k=0;k<(insideWorld?1:8)&&bestHidden>.4;k++){
     const az=az0+k*Math.PI/4,camera=insideWorld?new THREE.PerspectiveCamera(64,W/H,.05,3000):fitPlacePreviewCamera(extent,new THREE.Vector3(Math.sin(az)*Math.cos(el),Math.sin(el),Math.cos(az)*Math.cos(el)),W/H);
     if(insideWorld){camera.position.fromArray(from);camera.lookAt(new THREE.Vector3().fromArray(view.target));camera.updateMatrixWorld(true);}
-    const d=camera.position.distanceTo(aim);camera.near=Math.max(.05,d/400);camera.far=Math.max(3000,d*20);camera.updateProjectionMatrix();
-    const seen=await step('check'+k,()=>{
-     renderer.setRenderTarget(check);renderer.setClearColor(0,1);renderer.autoClear=true;renderer.render(mask,camera);const all=count();if(!all||!world)return{all,blocked:0};
+    const d=camera.position.distanceTo(aim);camera.near=Math.max(.05,d/400);camera.far=d+extent.getSize(new THREE.Vector3()).length();camera.updateProjectionMatrix();  // only what stands before the place can hide it
+    const seen=await step('check'+k,async()=>{
+     renderer.setRenderTarget(check);renderer.setClearColor(0,1);renderer.autoClear=true;renderer.render(mask,camera);const whole=count();if(!world)return{all:await whole,blocked:0};
      const seeThrough:THREE.Object3D[]=[];live.traverse(o=>{const m=(o as THREE.Mesh).material;if(o.visible&&(/water|sea|sky|cloud|rain|fog/i.test(o.name)||(!!m&&!Array.isArray(m)&&m.transparent&&m.opacity<.95))&&!/marker|label/i.test(o.name))seeThrough.push(o);});  // glass (Verdelis's dome) hides nothing under it
      const background=live.background,override=live.overrideMaterial;for(const o of seeThrough)o.visible=false;live.background=null;live.overrideMaterial=black;
-     try{renderer.render(live,camera);renderer.autoClear=false;renderer.render(mask,camera);}finally{for(const o of seeThrough)o.visible=true;live.background=background;live.overrideMaterial=override;}
-     return{all,blocked:1-Math.min(1,count()/all)};
+     let left:Promise<number>;try{unshadowed(()=>renderer.render(live,camera));renderer.autoClear=false;renderer.render(mask,camera);left=count();}finally{for(const o of seeThrough)o.visible=true;live.background=background;live.overrideMaterial=override;}
+     const [all,clear]=await Promise.all([whole,left]);return{all,blocked:all?1-Math.min(1,clear/all):0};
     });
     if(!seen)return null;
     if(!seen.v.all){if(bare){best=camera;bestHidden=0;break;}continue;}if(!world){best=camera;bestHidden=0;break;}
     if(seen.v.blocked<bestHidden){bestHidden=seen.v.blocked;best=camera;turn=k;}
    }
-   if(!best||bestHidden>this.maxHidden)return null;const shotCamera=best;
+   if(!best||bestHidden>this.maxHidden)return null;const shotCamera=best;shotCamera.far=Math.max(3000,shotCamera.position.distanceTo(aim)*20);shotCamera.updateProjectionMatrix();
    const rendered=await step('shot',()=>{
-    const pixels=new Uint8Array(W*H*4);renderer.setRenderTarget(target);if(!world)GRADE_A.x=0;  // the bare place-only picture stays ungraded
+    renderer.setRenderTarget(target);if(!world)GRADE_A.x=0;  // the bare place-only picture stays ungraded
     // the live world in the shot light (Gene #13: never the visitor's night or storm); the shadow map is the main view's, left as it is
-    const undo=world?this.pose():null,shadows=renderer.shadowMap.autoUpdate,shadowsDue=renderer.shadowMap.needsUpdate;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=false;
-    try{renderer.render(live,shotCamera);}finally{renderer.shadowMap.autoUpdate=shadows;renderer.shadowMap.needsUpdate=shadowsDue;undo?.();}
-    return pixels;
+    const undo=world?this.pose():null;try{unshadowed(()=>renderer.render(live,shotCamera));}finally{undo?.();}
+    return back(target,W,H);
    });
-   // the read-back is its own paced step: reading the shot in the task that drew it waits for the GPU, and on a cold context that
-   // blocked the main thread for 1.4 s (explore-shots2: 1 of 1 cold runs before, 0 of 4 after; every step <= 150 ms)
+   // making the picture of its pixels is a step of its own
    const shot=rendered&&await step('read',()=>{
-    const pixels=rendered.v;renderer.readRenderTargetPixels(target,0,0,W,H,pixels);
+    const pixels=rendered.v;
     const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;const ctx=canvas.getContext('2d');if(!ctx)return null;const image=ctx.createImageData(W,H);for(let y=0;y<H;y++)image.data.set(pixels.subarray((H-1-y)*W*4,(H-y)*W*4),y*W*4);ctx.putImageData(image,0,0);
     const webp=canvas.toDataURL('image/webp',.82);return webp.startsWith('data:image/webp')?webp:canvas.toDataURL('image/jpeg',.85);
    });
@@ -226,6 +239,8 @@ export class WorldPlacePreviews{
 declare const __BUILD__:string;
 /** Minutes after midnight of the light every place shot is taken in: late morning. */
 export const PLACE_SHOT_MINUTES=10*60+30;
+/** How many materials' programs one step asks for. */
+const WARM_MATERIALS=24;
 const BUILD=typeof __BUILD__==='string'?__BUILD__:'dev',SHOT_W=320,SHOT_H=224,KEPT='sim.placeShot.';
 /** The last framing per place (turns of 45° from the tour side, share of the place hidden): read by the shot export script. */
 /** The last paced shot steps and their main-thread ms (diagnostics, read by the Explore repro). */

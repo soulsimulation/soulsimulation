@@ -66,7 +66,8 @@ void test('live interior previews retain the authored room eye and refuse an occ
   getClearColor: (v: THREE.Color) => v, getClearAlpha: () => 1, setClearColor() {},
   async compileAsync() { compiled++; },
   render(_scene: THREE.Scene, camera: THREE.PerspectiveCamera) { cameras.push(camera.clone()); },
-  readRenderTargetPixels(_target: unknown, _x: number, _y: number, _w: number, _h: number, pixels: Uint8Array) {
+  shadowMap: { autoUpdate: true, needsUpdate: false },
+  async readRenderTargetPixelsAsync(_target: unknown, _x: number, _y: number, _w: number, _h: number, pixels: Uint8Array) {
    // The isolated subject exists, but the live scene fully occludes it.
    pixels.fill(reads++ === 0 ? 255 : 0);
   },
