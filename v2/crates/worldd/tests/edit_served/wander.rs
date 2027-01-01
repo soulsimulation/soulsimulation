@@ -62,7 +62,14 @@ fn world_with(tag: &str, g: &Ground, souls: u64) -> (Seeded, PathBuf, Served, Id
     );
     let area = format!(
         "[[{}, {}], [{}, {}], [{}, {}], [{}, {}]]",
-        x - w, z - d2, x + w, z - d2, x + w, z + d2, x - w, z + d2
+        x - w,
+        z - d2,
+        x + w,
+        z - d2,
+        x + w,
+        z + d2,
+        x - w,
+        z + d2
     );
     let solids = match g.beds {
         true => format!(
@@ -107,7 +114,10 @@ fn track(log: &[replica::effects::Part], body: Id) -> Vec<Vec3> {
     for p in log {
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             let rows = rows.iter().filter_map(worldd::bodies::read_row);
-            all.extend(rows.filter(|(b, ..)| *b == body).map(|(_, p, _)| p.position));
+            all.extend(
+                rows.filter(|(b, ..)| *b == body)
+                    .map(|(_, p, _)| p.position),
+            );
         }
     }
     all
@@ -119,7 +129,10 @@ fn on_it(track: &[Vec3], g: &Ground) -> (i64, i64) {
         let out = |v: i64, k: usize| (v - AT[k]).abs() - g.half[k];
         out(p.x, 0).max(out(p.z, 1)).max(0)
     };
-    let from = track.iter().position(|p| off(p) == 0).expect("it comes onto it");
+    let from = track
+        .iter()
+        .position(|p| off(p) == 0)
+        .expect("it comes onto it");
     let on = &track[from..];
     let gone = on.windows(2).map(|p| sim::spots::flat(p[0], p[1])).sum();
     (gone, on.iter().map(off).max().unwrap())
