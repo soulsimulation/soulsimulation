@@ -121,6 +121,9 @@ is now. While it is one alone, standing or sitting, the director is offered one 
 - the face of who has the floor; while they are silent and another member speaks, that one's;
 - the whole now and then, and while the floor passes too fast to follow, if they are at most six and close together.
 
+Where one keeps the floor of more than those, or of some who sit further apart, either picture is now and then of those who listen (`FLOOR.glance`): two or three who stand or sit close together, or the face of one where nobody does; for a
+moment, then the speaker again. Somebody else who gets the floor goes first. Who is asleep has no floor here, and is no listener.
+
 Each is taken from a place of its own (`camera/floor-face.ts`): near and in front, between or over the heads round it, with nothing of the drawn scene before it, and only a
 picture that the page's own look at it (`camera/broadcast-empty.ts`) lets stand. The place holds for the whole shot, no picture is shorter than `FLOOR.cut`, and each is a cut.
 

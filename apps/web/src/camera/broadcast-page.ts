@@ -111,11 +111,11 @@ export class BroadcastStage {
 
   /** #10938: the activities that one has the floor of, for the director (none in the past: the world's facts are the present's). Their pictures are in
    *  a chunk of their own, loaded when somebody first has the floor of one; until then it is filmed like anything else. */
-  floors(entities: Record<string, Entity | undefined>, speaking: ReadonlyMap<string, { at: number }>, now: number, past = false): DirectorFloor[] {
+  floors(entities: Record<string, Entity | undefined>, speaking: ReadonlyMap<string, { at: number }>, now: number, past = false, asleep?: ReadonlySet<string>): DirectorFloor[] {
     if (past) return [];
     const facts = this.follow.world.facts, has = facts.withFloor();
     if (!this.floor) { if (has.some((id) => facts.floor(id)?.holders.length)) void this.floorPart(); return []; }
-    return this.floor.on(this.floorMade!.activitiesOf(facts, has, (node) => entityFor(entities, node)), entities, speaking, now);
+    return this.floor.on(this.floorMade!.activitiesOf(facts, has, (node) => entityFor(entities, node)), entities, speaking, now, asleep);
   }
   floorPart(): Promise<void> {
     return this.floorLoading ??= loadAlone(() => import('./floor-page.ts')).then((m) => { this.floorMade = m; this.floor = new m.FloorPage(); }, (e: unknown) => { console.warn(`Broadcast: floor-page did not load (${errorText(e)})`); });

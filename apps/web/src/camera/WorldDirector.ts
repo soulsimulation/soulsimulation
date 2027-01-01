@@ -366,7 +366,7 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
   // #10938: an activity somebody has the floor of is one candidate; its members are not also offered alone, nor the talk among them
   const inFloor = new Set<string>();
   for (const a of input.floors ?? []) {
-    const at = a.members.filter(id => byId.has(id) && !inFloor.has(id)); if (!at.length || !at.includes(a.focus)) continue;
+    const at = a.members.filter(id => byId.has(id) && !inFloor.has(id) && !input.asleep?.has(id)); if (!at.length || !at.includes(a.focus)) continue;
     a.members.forEach(id => inFloor.add(id));
     out.push({ kind: 'subjects', key: 'floor:' + a.id, label: 'floor', score: 9 + (input.now - a.last < SPEECH_RECENT ? 3 : 0), focus: a.focus, members: at.slice(0, STORY_CAST), phase: 'presenting', twoShot: false, tier: 1 });
   }

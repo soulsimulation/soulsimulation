@@ -783,7 +783,7 @@ export class WorldBroadcast {
       const film = wait.size ? bodies.filter(b => !wait.has(b.id)) : bodies;
       const stay = scenes?.wanted ? scenes.scenes({ bodies: film, speaking, now: wallSeconds, landmarks: [], stories: told }, frame, records, tick, dt, !!hints?.past) : null;
       // #10938: what one has the floor of, by the world's facts (not behind an overview, nor with a viewer's own channel)
-      const floors = to || stay ? null : this.stage?.floors?.(withSouls(frame, records, this.souls), speaking, wallSeconds, !!hints?.past).filter(x => !x.members.some(id => wait.has(id)));
+      const floors = to || stay ? null : this.stage?.floors?.(withSouls(frame, records, this.souls), speaking, wallSeconds, !!hints?.past, asleep).filter(x => !x.members.some(id => wait.has(id)));
       const go = wallSeconds < this.owed && here.some(id => awake(frame[id]));
       for (const [id, until] of this.shut) if (until <= wallSeconds) this.shut.delete(id);
       const pick = (landmarks: readonly TourView[]) => this.picker.choose({ ...(floors?.length ? { floors } : {}), mine: this.mine, shut: new Set(this.shut.keys()), waited: this.waiting.waited, asleep, awakeUnseen: [...wait].some(id => !asleep?.has(id)), bodies: to ? film.filter(b => to.has(b.id)) : film, speaking, saying: this.speaking, now: wallSeconds, landmarks, ...(to ? { behind: true } : {}), daylight: hints?.daylight ?? null, stories, ...(stay ? { stay } : {}),
