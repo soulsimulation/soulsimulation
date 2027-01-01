@@ -16,7 +16,7 @@ export const FACE = { sides: [28, -28, 18, -18, 40, -40, 55, -55, 0], far: [3.2,
   /** (seen in films of a card table: the top of a seated head is at 1.5 m) */
   sits: { face: 1.25, top: 1.52 }, stands: { face: 1.58, top: 1.85 } } as const;
 /** A whole of at most `most` people within `reach` metres of their middle. */
-export const WHOLE = { most: 6, reach: 2.6, fov: 38, fill: .62, pitch: [18, 26, 36], bearings: 24, turn: 80 * DEG } as const;
+export const WHOLE = { most: 6, reach: 2.6, fov: 38, fill: .8, pitch: [18, 26, 36], bearings: 24, turn: 80 * DEG } as const;
 
 const faceY = (b: FaceBody) => b.p[1]! + (b.sits ? FACE.sits : FACE.stands).face, topY = (b: FaceBody) => b.p[1]! + (b.sits ? FACE.sits : FACE.stands).top;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -58,12 +58,12 @@ export function wholePlaces(a: FaceAsk, aspect: number): Place[] {
   return out.sort((p, q) => p.cost - q.cost);
 }
 /** The first of them with room for the lens and nothing of the drawn scene before the face (the faces, of a whole). */
-export function facePose(a: FaceAsk, aspect: number, clear: (eye: Vec3) => boolean, reach: (eye: Vec3, to: Vec3) => number): SignPose | null {
+export function facePose(a: FaceAsk, aspect: number, clear: (eye: Vec3, as: SignPose) => boolean, reach: (eye: Vec3, to: Vec3) => number): SignPose | null {
   const whole = a.on.length > 1, sees = (eye: Vec3, b: FaceBody, down: number) => { const q: Vec3 = [b.p[0]!, faceY(b) - down, b.p[2]!]; return reach(eye, q) >= Math.hypot(q[0] - eye[0], q[1] - eye[1], q[2] - eye[2]) - .3; };
   let left = 24;
   for (const q of whole ? wholePlaces(a, aspect) : facePlaces(a)) {
     if (!left--) break;
-    if (!(whole ? a.on.every((b) => sees(q.eye, b, 0)) : sees(q.eye, a.on[0]!, 0) && sees(q.eye, a.on[0]!, .22)) || !clear(q.eye)) continue;
+    if (!(whole ? a.on.every((b) => sees(q.eye, b, 0)) : sees(q.eye, a.on[0]!, 0) && sees(q.eye, a.on[0]!, .22)) || !clear(q.eye, q)) continue;
     a.took(q.eye); return { eye: q.eye, look: q.look, fov: q.fov };
   }
   return null;

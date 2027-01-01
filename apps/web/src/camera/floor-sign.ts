@@ -31,7 +31,7 @@ export function bodiesBefore(eye: readonly number[], points: readonly Vec3[], fe
   })).length;
 }
 /** The first place `s` can be read from: no body before it, room for the lens, and nothing of the drawn scene between (`reach`: how far a line from `eye` towards a point goes, m). */
-export function signPose(s: SignFace, aspect: number, feet: readonly (readonly number[])[], clear: (eye: Vec3) => boolean, reach: (eye: Vec3, to: Vec3) => number): SignPose | null {
+export function signPose(s: SignFace, aspect: number, feet: readonly (readonly number[])[], clear: (eye: Vec3, as: SignPose) => boolean, reach: (eye: Vec3, to: Vec3) => number): SignPose | null {
   const points = signPoints(s);
-  return signPlaces(s, aspect).find((q) => !bodiesBefore(q.eye, points, feet) && clear(q.eye) && points.every((p) => reach(q.eye, p) >= Math.hypot(p[0] - q.eye[0], p[1] - q.eye[1], p[2] - q.eye[2]) - .05)) ?? null;
+  return signPlaces(s, aspect).find((q) => !bodiesBefore(q.eye, points, feet) && clear(q.eye, q) && points.every((p) => reach(q.eye, p) >= Math.hypot(p[0] - q.eye[0], p[1] - q.eye[1], p[2] - q.eye[2]) - .05)) ?? null;
 }

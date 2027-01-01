@@ -19,7 +19,8 @@ type Tail<T extends unknown[]> = T extends [unknown, ...infer R] ? R : never;
 /** What a place of its own is looked for: a face of the thing that shows a page, or the face of a Soul, or a few together. */
 export type FloorSign = ActivityFloor['signs'][number] | FaceAsk;
 /** What the stage films now; `sign`: filmed from a place of its own (broadcast-page.ts `StageSign`), not by the planner. */
-export type FloorBeat = { beat: Beat; sign: FloorSign | null };
+/** `of`: the Soul it is about, and the bodies it shows (none: a page of a sign). */
+export type FloorBeat = { beat: Beat; sign: FloorSign | null; of: { lead: string; souls: string[] } };
 export type FloorActivity = { id: string; started: boolean; members: readonly string[]; floor: ActivityFloor | null };
 
 export const ON = {
@@ -120,7 +121,8 @@ export class FloorPage {
     else if (m && m.shot === shot && m.scene === at && (whole ? at !== null || m.lead === lead : true)) return m.out;
     const beat: Beat = { kind: whole && at ? 'scene' : !whole && at ? 'member' : 'soul', lead: whole && at ? at : lead, wide: whole, scene: at, why: shot.why, scale: shot.scale, move: 'still', on: whole ? 'group' : shot.why === 'reaction' ? 'listener' : 'speaker',
       ...(m?.shot !== shot ? { fresh: true as const } : {}) };
-    this.made = { shot, scene: at, lead, out: { beat, sign: shot.on === 'sign' ? signs[shot.sign] ?? null : this.ask(shot, lead, s.on.members, s.on.performs, entities) } };
+    const sign = shot.on === 'sign' ? signs[shot.sign] ?? null : this.ask(shot, lead, s.on.members, s.on.performs, entities);
+    this.made = { shot, scene: at, lead, out: { beat, sign, of: { lead, souls: sign && 'on' in sign ? sign.on.map((b) => b.id) : [] } } };
     return this.made.out;
   }
 }

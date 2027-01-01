@@ -637,7 +637,7 @@ export class WorldBroadcast {
     (globalThis as unknown as { __soulsBroadcastEmptyGate?: unknown }).__soulsBroadcastEmptyGate = { paced, p95Ms: Math.round(this.pace.p95 * 1000) };
     // (#7964: a page that does not keep time still measures where the Souls are on the frame, with no ray: an empty wide
     // costs it nothing to leave)
-    if (out?.pose && !this.behind && this.framing && emptyMode() !== 'off' && this.empty.due(wallSeconds)) {
+    if (out?.pose && !this.behind && this.framing && this.framing.beat !== 'sign' && emptyMode() !== 'off' && this.empty.due(wallSeconds)) {
       const t = performance.now(); this.watchEmpty(out.pose, this.framing, frame, aspect, wallSeconds, paced || wallSeconds - this.lookedAt >= SLOW_LOOK ? renderRoots : []);
       // (#7924: the check's own cost per frame it works on, ms, last 600)
       const c = ((globalThis as unknown as { __soulsBroadcastEmptyCost?: number[] }).__soulsBroadcastEmptyCost ??= []); c.push(performance.now() - t); if (c.length > 600) c.shift();
@@ -967,13 +967,14 @@ export class WorldBroadcast {
       scale: first && moving.pose.position[1] - first[1] >= AERIAL_ABOVE ? 'A' : 'W' };
     return { pose: moving.pose, shot: `${choice.label}:round-${moving.type}`, round: true as const };
   }
-  /** #10938: a face that shows something new, from the first place it can be read from: nothing of the drawn scene and no body before it. One place for the whole shot. */
+  /** #10938: a face that shows something new, or of who has the floor, from the first place it can be seen from: nothing of the drawn scene and no body before it, and with
+   *  Souls in it a picture `watchEmpty` lets stand (a page of a sign is no picture of Souls, and is not watched). One place for the whole shot. */
   private signOn: { beat: unknown; pose: SignPose } | null = null;
   private signShot(choice: DirectorChoice & { kind: 'subjects' }, s: StageShot & { sign: NonNullable<StageShot['sign']> }, frame: Record<string, SampledEntity>, tick: number, now: number, aspect: number, roots: readonly THREE.Object3D[]) {
     const cut = this.signOn?.beat !== s.beat;
     if (cut) {
       this.rendered.prepare(roots);
-      const pose = this.rendered.evaluate(() => this.stage!.signPose(s.sign, aspect, Object.values(frame).map(e => e.p), q => this.rendered.clear(q, .4), (q, p) => this.rendered.reach(q, p)));
+      const pose = this.rendered.evaluate(() => this.stage!.signPose(s.sign, aspect, Object.values(frame).map(e => e.p), (q, as) => this.rendered.clear(q, .4) && !(s.souls.length && this.lookAt({ position: as.eye, target: as.look, fov: as.fov }, s.souls, frame, aspect, true).looked), (q, p) => this.rendered.reach(q, p)));
       broadcastLog(pose ? 'sign' : 'sign-unread', choice.key);
       if (!pose) return null;
       this.signOn = { beat: s.beat, pose };

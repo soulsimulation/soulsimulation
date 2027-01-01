@@ -216,7 +216,7 @@ export class BroadcastStage {
     if (held?.sign) {
       if (this.beat !== held.beat) { this.follow.release(); this.moves.reset(); this.planned = this.moved = this.near = this.nearBy = this.nearOff = null; this.rounded = false; }
       this.signed = true; this.beat = held.beat; this.shownKey = choice.key;
-      return { sign: held.sign, pose: { eye, look, fov: f.fov, cut: false, shot: 'sign', reason: 'wait', high: false }, beat: held.beat, lead: held.beat.lead, move: null, souls: [held.beat.lead] };
+      return { sign: held.sign, pose: { eye, look, fov: f.fov, cut: false, shot: 'sign', reason: 'wait', high: false }, beat: held.beat, ...held.of, move: null };
     }
     const stuck = this.stuckSince !== null && now - this.stuckSince >= STUCK;
     const b = held !== undefined ? held === null || stuck ? { why: 'stuck' as const } : held.beat : this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn, big, talk);

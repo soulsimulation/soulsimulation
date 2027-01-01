@@ -125,8 +125,10 @@ instead of the table above, and names no kind. Its code is a part of its own, lo
 - a listener whose gesture begins, once in a while;
 - where the floor passes faster than pictures may change, the whole stays; where several perform, the whole and then one after the other.
 
-No picture is shorter than `FLOOR.cut`, and each is a cut (`SubjectIn.cut`), whatever the planner's count of cuts a minute. Of who has the floor the face is
-looked for, from a place that sees over the heads of those who sit before it (`SceneIn.tops`). A kind that declares none of this, and an activity whose floor nobody has, is filmed by the table. In replays of
+No picture is shorter than `FLOOR.cut`, and each is a cut (`SubjectIn.cut`), whatever the planner's count of cuts a minute. The face of who has the floor, and a whole of at most
+six who are close together, are filmed from a place of their own (`camera/floor-face.ts`): near and in front of the face, between or over the heads round it,
+with nothing of the drawn scene before it, and only a picture that the page's own look at it (`camera/broadcast-empty.ts`) lets stand. The place holds for the whole shot. Where there is none, or somebody
+walks off, the planner films it, from a place that sees over the heads of those who sit before it (`SceneIn.tops`). A kind that declares none of this, and an activity whose floor nobody has, is filmed by the table. In replays of
 the past too: the page then has no facts of that time.
 
 ## Rules that bind
