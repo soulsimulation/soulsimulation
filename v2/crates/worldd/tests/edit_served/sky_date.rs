@@ -5,19 +5,23 @@
 use super::*;
 use replica::sky::{F_PALETTE, F_SKY_DATE, Presentation, int};
 
-/// The root's date as the served world's log has it: the field, and what it is read as.
-fn date(w: &Seeded) -> (Option<Value>, Option<[i64; 2]>) {
-    let (copy, _) = served_copy(w);
-    let t = copy.tree();
-    let f = t.node(t.root()).unwrap().fields().clone();
-    (f.get(&F_SKY_DATE).cloned(), Presentation::read(&f).date)
-}
-
-fn on_root(w: &Seeded, field: u64, to: Value) -> Op {
-    Op::Set {
-        node: Ref::Node(w.root),
-        field,
-        to,
+/// The date on the root as the served world's log has it once the edit that set `field` to `to` stands in it: the field,
+/// and what it is read as.
+fn date_after(w: &Seeded, field: u64, to: &Value) -> (Option<Value>, Option<[i64; 2]>) {
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let (copy, _) = served_copy(w);
+        let t = copy.tree();
+        let f = t.node(t.root()).unwrap().fields();
+        if f.get(&field) == Some(to) {
+            return (f.get(&F_SKY_DATE).cloned(), Presentation::read(f).date);
+        }
+        assert!(
+            Instant::now() < until,
+            "the edit of {field} is not in the log: {:?}",
+            f.get(&field)
+        );
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -34,19 +38,19 @@ async fn a_start_keeps_the_date_a_worlds_sky_is_drawn_on() {
     let (c, creator) = creator(0xc9);
     record(&bucket, &w, c);
     let socket = d.join("s");
-    let palette = |p: &str| on_root(&w, F_PALETTE, Value::Text(Name::new(p).unwrap()));
+    let palette = |p: &str| (F_PALETTE, Value::Text(Name::new(p).unwrap()));
     let month_day = |m, d| Value::Array(vec![int(m), int(d)]);
 
     let seeded = import_eden::load(&text).expect("the facts load").tree;
     let root = seeded.node(seeded.root()).unwrap().fields();
     assert_eq!(Presentation::read(root).date, Some([6, 5]), "as seeded");
     let (mut sequence, mut planned) = (0, 0);
-    let starts: [(Vec<Op>, [i64; 2]); 2] = [
+    let starts: [(Vec<(u64, Value)>, [i64; 2]); 2] = [
         (
             vec![
                 palette("souls:eden-summer"),
-                on_root(&w, F_SKY_DATE, Value::Map(BTreeMap::new())),
-                on_root(&w, F_SKY_DATE, month_day(7, 1)),
+                (F_SKY_DATE, Value::Map(BTreeMap::new())),
+                (F_SKY_DATE, month_day(7, 1)),
             ],
             [6, 5],
         ),
@@ -57,15 +61,28 @@ async fn a_start_keeps_the_date_a_worlds_sky_is_drawn_on() {
         s.line("listening ", 60);
         let (url, tokens) = gateway(&socket, &[creator]).await;
         let mut ws = sign_in(&url, &tokens[0]).await;
-        for (n, op) in ops.into_iter().enumerate() {
-            sequence += 1;
-            let (got, _) = send(&mut ws, edit_intent(&w, creator, sequence, planned, op)).await;
+        for (n, (field, to)) in ops.into_iter().enumerate() {
+            // The world writes on its own node in its first tick and as its weather and light change: an edit planned on
+            // what stood before that is refused as stale, and planned again on what the refusal names.
+            let got = loop {
+                sequence += 1;
+                let op = Op::Set {
+                    node: Ref::Node(w.root),
+                    field,
+                    to: to.clone(),
+                };
+                let intent = edit_intent(&w, creator, sequence, planned, op);
+                let (got, _) = send(&mut ws, intent).await;
+                planned = got.version;
+                if got.reason != "edit.stale" || sequence > 50 {
+                    break got;
+                }
+            };
             assert_eq!(got.kind, 1, "{got:?}");
-            planned = got.version;
-            let (field, read) = date(&w);
-            println!("the sky's date after edit {n} of this start: {field:?}, read as {read:?}");
+            let (held, read) = date_after(&w, field, &to);
+            println!("the sky's date after edit {n} of this start: {held:?}, read as {read:?}");
             let want = [Some(kept), None, Some([7, 1])][n];
-            assert_eq!(read, want, "after edit {n} of this start: {field:?}");
+            assert_eq!(read, want, "after edit {n} of this start: {held:?}");
         }
         drop(ws);
         drop(s);
