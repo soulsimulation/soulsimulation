@@ -132,6 +132,7 @@ export class FirstPicture {
     if (this.begun >= this.most) return false;
     if (this.askedIn.get(p) === this.turn) { this.lacks = !this.late; return false; }
     if (this.late || !p.isReady!()) { this.askedIn.set(p, this.turn); this.lacks = !this.late; return false; }
+    ((globalThis as { __begun?: unknown[] }).__begun ??= []).push([Math.round(performance.now()), p.type, (p as { name?: string }).name, this.into()]);
     this.begun += p.type === 'ShaderMaterial' ? this.waiting ? SHORT : SHORT_SEEN : this.waiting && p.type === 'MeshDepthMaterial' ? SHORT : 1; this.drawnWith(p); return true;
   }
   /** The kind of what is drawn into now. */
@@ -174,6 +175,7 @@ export class FirstPicture {
   /** After a frame. True: the first picture was whole, this once. `again` has the shadows drawn anew in the next frame, `anew` those of still
    *  things too; `settled`: is the look's keeper of them through? */
   over(again: (anew: boolean) => void = () => {}, settled: () => boolean = () => true): boolean {
+    if (this.waiting) ((globalThis as { __rounds?: unknown[] }).__rounds ??= []).push([Math.round(performance.now()), Math.round(performance.now() - this.frameAt), this.begun, this.missed + this.needed, this.shade.missed, this.most]);
     this.open = this.page = null; this.turn++; this.cutting = false; if (this.shade.drawn || this.shade.missed) this.cuttingShade = false; if (this.begun) { this.last = this.begun; this.marked = performance.now(); this.mark(); } this.begun = 0; this.unfinished = this.left; this.left = false;
     const missed = this.missed + this.needed; this.missed = this.needed = 0; if (!this.waiting) { if (this.shade.missed && this.shows) again(true); return false; }
     if (this.out && this.through && !this.paid) { this.paid = true; this.last = 1; this.marked = performance.now(); this.mark(); return false; }

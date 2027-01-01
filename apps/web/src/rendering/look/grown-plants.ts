@@ -247,7 +247,9 @@ class Kind {
     });
   }
   /** Its program is linked first: until then the published plants stand. */
-  linkFirst(mesh: THREE.BatchedMesh) { mesh.visible = false; void compileObject(mesh).finally(() => { mesh.visible = true; }); }
+  linkFirst(mesh: THREE.BatchedMesh) { mesh.visible = false; void compileObject(mesh).finally(() => { if (!(globalThis as { __trial?: Record<string, unknown> }).__trial?.never) mesh.visible = true; }); }
+  parent: THREE.Object3D | null = null;
+  lateNow() { if (!this.parent || !this.mesh || performance.now() < ((globalThis as { __lateAt?: number }).__lateAt ??= performance.now() + Number((globalThis as { __trial?: Record<string, unknown> }).__trial!.late))) return; this.parent.add(this.mesh); this.parent = null; this.linkFirst(this.mesh); }
   private start(points: number, corners: number, material: THREE.Material) {
     const mesh = new THREE.BatchedMesh(Math.max(16, (this.pool.slots.size + this.stands.size) * 2), points, corners, material);
     (mesh as unknown as { _initColorsTexture(): void })._initColorsTexture();   // each plant has its shade: with it from the first, only one program is linked
@@ -404,7 +406,7 @@ export function grownPlants(): LookFrame {
     if (seen !== instancer.revision) for (const rule of wanted!) if (rule.shapes && !kinds.has(ownKey(rule))) kinds.set(ownKey(rule), new Kind(ownPool(rule), rule, surfaces, shot || !GrowAway.able ? null : (away ??= new GrowAway()), sight));
     let fresh = false;
     // the largest first: it is the one a visitor would see change
-    for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); if (!shot) k.linkFirst(mesh); } if (performance.now() >= until) break; }
+    for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { const t = (globalThis as { __trial?: Record<string, unknown> }).__trial; if (t?.noshade) mesh.castShadow = false; if (t?.late && !shot) { mesh.visible = false; k.parent = instancer.group; } else { instancer.group.add(mesh); if (!shot) k.linkFirst(mesh); } if (t?.never) mesh.visible = false; } if (performance.now() >= until) break; }
     return fresh;
   };
   return {
@@ -435,8 +437,8 @@ export function grownPlants(): LookFrame {
       // placed first: that may begin a wait for a program, and the published ones go only when there is none
       for (const k of kinds.values()) { if (moved || fresh) k.place(instancer, shot); if (k.cover((shared?.children ?? []) as THREE.InstancedMesh[])) shown = true; }
       const within = nearest.reach(kinds.values(), camera.position, plants.leafy, moved || fresh || shown);
-      for (const k of kinds.values()) { if (arrivalOver()) k.letCopies(); k.levels(camera.position, ppu, plants.strayPx, within); k.look(); }
-      if (fresh || shown) instancer.revision++;   // shown: they were placed while their program was linked, so the kept shadows are still the published plants'
+      for (const k of kinds.values()) { if (arrivalOver()) { k.lateNow(); k.letCopies(); } k.levels(camera.position, ppu, plants.strayPx, within); k.look(); }
+      if ((fresh || shown) && !(globalThis as { __trial?: Record<string, unknown> }).__trial?.norev) instancer.revision++;   // shown: they were placed while their program was linked, so the kept shadows are still the published plants'
       if (arrivalOver()) away?.forget();
       seen = instancer.revision;
       const u = surfaceUniforms;
