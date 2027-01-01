@@ -155,7 +155,7 @@ test('a rule the world skips is told as such, by `on` and by `rule` alone', asyn
   const w = await world('skip'), on = w.say('on', 'test-rain');
   assert.ok(!on.ok);
   assert.match(on.said, /the world does not go by test_rain: skipped since 2026-12-27, because it took too long; the world's own weather instead\. Mend .*, or \S+\/rule off$/);
-  assert.match(w.say().said, /Mend it and switch it on again, or \S+\/rule off$/);
+  assert.match(w.say().said, /Mend it and switch it on again, or \S+\/rule off\nIn this checkout's v2\/addons:\n {2}test-rain \(weather\): Rain at six, each evening\.\nHanded in by others/);
 });
 
 test('no signal goes to an id that is another program\'s by the time the rule is checked', async () => {
