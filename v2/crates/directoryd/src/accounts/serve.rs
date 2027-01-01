@@ -3166,11 +3166,11 @@ mod request_log_tests {
             let note = format!("{n} open 0 answers");
             log.line("GET", "/v1/mailbox/open", 200, &note, at)
         };
-        let lines: Vec<String> = (0..61)
+        let lines: Vec<String> = (0..62)
             .flat_map(|s| [read(1, 1_000 + s), read(2, 1_000 + s)])
             .flatten()
             .collect();
-        assert_eq!(lines.len(), 3, "{lines:?}");
-        assert!(lines[2].ends_with("as told before, 119 times in the last 59 s\n"), "{lines:?}");
+        assert_eq!(lines.len(), 4, "two told, the count, and one told again: {lines:?}");
+        assert!(lines[2].ends_with("as told before, 121 times in the last 60 s\n"), "{lines:?}");
     }
 }
