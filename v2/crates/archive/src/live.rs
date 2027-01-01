@@ -300,9 +300,8 @@ impl<S: Store> Shelf<S> {
             }
         }
         // The day the last run ended in may have none of them, and lacks nothing at its end any more.
-        match was {
-            Some(day) if first => self.say_unsure(day)?,
-            _ => {}
+        if let Some(day) = was.filter(|_| first) {
+            self.say_unsure(day)?;
         }
         Ok(true)
     }
