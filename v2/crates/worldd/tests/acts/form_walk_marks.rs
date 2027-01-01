@@ -195,7 +195,7 @@ fn i7273_a_form_walk_takes_its_turn_on_a_narrow_stair_as_a_plain_walk_does() {
 
 /// An act whose approach is asked for while the world carries the Soul down the stairs: how it ended, for the tick it
 /// was sent at.
-fn play_sent_at(tick: u64) -> Answered {
+fn play_sent_at(tick: i64) -> Answered {
     let run = lockstep_with(on_the_stair);
     let send = |tick, sequence, verb: &str, target, parameters, reply| {
         let bytes = intent_bytes(w1(), sequence, verb, target, parameters);

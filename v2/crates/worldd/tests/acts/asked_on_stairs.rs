@@ -171,7 +171,11 @@ fn an_order_at_any_point_of_a_staircase_arrives() {
         }
     }
     println!("{asked} orders on the stairs, {} refused", refused.len());
-    assert!(refused.is_empty(), "{} of {asked}: {refused:#?}", refused.len());
+    assert!(
+        refused.is_empty(),
+        "{} of {asked}: {refused:#?}",
+        refused.len()
+    );
 }
 
 /// Two go over the stairs from both ends, each sent again and again to where it is going: both arrive, and no order is
@@ -205,9 +209,15 @@ fn two_sent_again_and_again_on_a_staircase_both_arrive() {
         let refused: Vec<_> = (ended.iter().filter_map(|e| e.as_ref().err()))
             .filter(|e| e.contains("off-ground"))
             .collect();
-        println!("sent again every {every} ticks: {orders} orders, {} refused", refused.len());
+        println!(
+            "sent again every {every} ticks: {orders} orders, {} refused",
+            refused.len()
+        );
         assert!(refused.is_empty(), "every {every}: {refused:?}");
-        assert_eq!(done, [true; 2], "both arrive, sent again every {every} ticks");
+        assert_eq!(
+            done, [true; 2],
+            "both arrive, sent again every {every} ticks"
+        );
     }
 }
 
@@ -238,7 +248,11 @@ fn one_stopped_on_a_staircase_lands_and_stays() {
         }
         assert_eq!(s.was[&who].0, stood, "stopped, it stays where it landed");
         let next = s.send(who, 0, 0);
-        assert_eq!(s.until(next), Ok(()), "stopped {wait} ticks up, then sent back");
+        assert_eq!(
+            s.until(next),
+            Ok(()),
+            "stopped {wait} ticks up, then sent back"
+        );
     }
 }
 
@@ -285,7 +299,9 @@ fn measures_orders_on_a_staircase() {
         }
         cost.sort_unstable();
         let (half, most) = (cost[cost.len() / 2], cost[cost.len() * 99 / 100]);
-        println!("{things} things: a tick {half} µs, 99 of 100 under {most} µs; walks {print:016x}");
+        println!(
+            "{things} things: a tick {half} µs, 99 of 100 under {most} µs; walks {print:016x}"
+        );
         for (name, n) in took {
             println!("  {name}: ticks to arrive {}", n.join(" "));
         }
