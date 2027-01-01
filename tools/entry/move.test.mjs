@@ -26,6 +26,10 @@ test('A1: press and slide validate as moves; a move with a duration in ticks is 
   }
 });
 
+test('#12300: every shipped move is over before the world breaks it off: a move that takes ten seconds is refused each time it is made', () => {
+  for (const r of loaded) { const us = Object.values(r.move.phases).reduce((a, b) => a + b, 0); assert.ok(us < 10_000_000, `${r.file}: ${us / 1e6} s`); }
+});
+
 test('A2: a press on the kettle button puts the hand within 1 cm of the button at the contact time', () => {
   const {entry} = F.parseEntry(readFileSync(root + 'content/kinds/kitchen/kettle.json', 'utf8'));
   assert.equal(entry.forms.switch_on.steps[0].move, 'press');
