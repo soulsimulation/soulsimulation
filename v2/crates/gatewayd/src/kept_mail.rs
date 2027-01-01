@@ -24,8 +24,9 @@ use crate::mailbox::id_like;
 use crate::token::Grant;
 use crate::{Gateway, times};
 
-/// How long a message is kept after it was put, read, noted on or closed, µs: 15 min, as long as one waits.
-pub const KEPT_FOR: u64 = 900_000_000;
+/// How long a message is kept after it was put, read, noted on or closed, µs: a day. One left at night may be answered
+/// hours later, with its page closed or reloaded since.
+pub const KEPT_FOR: u64 = 86_400_000_000;
 /// The most messages kept for one grant.
 pub const GRANT_MESSAGES: usize = 16;
 /// The most bytes kept for one grant. One message fits always: its close takes its note's place, and either is at most
@@ -365,7 +366,7 @@ mod tests {
     }
 
     #[test]
-    fn a_message_goes_fifteen_minutes_after_the_last_thing_that_happened_to_it() {
+    fn a_message_goes_a_day_after_the_last_thing_that_happened_to_it() {
         let k = KeptMail::default();
         k.put(KEY, "m_1", 0);
         k.put(KEY, "m_2", 0);

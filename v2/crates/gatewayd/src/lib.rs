@@ -52,11 +52,11 @@
 //!   own, and the world's answer back to that socket alone, under the client's number; it is not kept for a resume.
 //!   A client told `stream.cannot-resume` compares and descends this way, then carries on with the stream.
 //! - gateway → client and back, the owner's messages ([`mailbox`], R13, #2753): WebSocket text frames of JSON, not
-//!   CBOR (and read by the gateway without parsing JSON), apart from the world's stream and never in its log: `{"mail": {"id", "text", "at"}}` out, once per
+//!   CBOR (and read by the gateway without parsing JSON), apart from the world's stream and never in its log: `{"mail": {"id", "text", "at", "waits"}}` out, once per
 //!   socket, and `{"close": {"id", "state", "outcome"}}` back when the act that served it ends.
 //! - page → gateway → page, the owner's box (W10, #2802), on a view socket: text frames, apart from the stream too.
 //!   `put <grant>\n<words>` puts a message for one of the view token's grants (`mailbox::on_view_text`), answered
-//!   `{"sent": {"id"}}` or `{"sent": {"refused"}}`; then, to every view socket whose token holds that grant and to no
+//!   `{"sent": {"id"}}` or `{"sent": {"refused"}}`; `take <grant>\n<id>` takes one back. Then, to every view socket whose token holds that grant and to no
 //!   other, `{"mail": {"id", "state": "picked"}}` when it is given to the agent's socket, `{"mail": {"id", "state":
 //!   "read"}}` when the agent's client says the agent read it (`{"read": {"id"}}`), `{"doing": {"seq", "verb",
 //!   "phase", "outcome"}}` for each intent the agent sends while it is open (the phase is the answer's own: `sent`,
@@ -317,8 +317,12 @@ struct Held {
     sessions: BTreeMap<u64, Live>,
     /// Who the grant's answers count for in the receipts file, as of its latest sign-in.
     who: Option<Arc<Who>>,
+    /// The grant itself, as of its latest sign-in.
+    grant: Option<Grant>,
     /// The ids of the owner's messages given to the grant's sockets (each socket's own are in [`Live::mailed`]).
     mailed: BTreeSet<String>,
+    /// Those of them read by a client that does not know a message may wait for hours ([`mailbox::WAITS`]).
+    read_short: BTreeSet<String>,
     /// #5924: the grant's last [`CLOSED_KEPT`] messages whose close the directory took, and when (the steady clock,
     /// µs): one reply sent after the close is told to the owner's page within [`CLOSED_REPLY_US`].
     closed: std::collections::VecDeque<(String, u64)>,
@@ -564,6 +568,7 @@ impl Gateway {
         let session = hub.next_session;
         let held = hub.held(grant.key());
         held.last = times::stamp();
+        held.grant = Some(grant);
         if !shared(grant) {
             held.sessions.clear();
             held.mailed.clear();
@@ -679,6 +684,19 @@ impl Gateway {
     pub fn agents_signed_in(&self) -> bool {
         let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         hub.grants.values().any(Held::agent)
+    }
+
+    /// The grants whose agents hold an open socket here, a line each: whose messages are asked for. Empty, which asks for
+    /// all, when they are more than one request holds ([`mailbox::HERE_MOST`]).
+    pub fn agents_here(&self) -> String {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let here = hub.grants.values().filter(|h| h.agent());
+        let lines: Vec<String> = here.filter_map(|h| Some(h.grant?.to_text())).collect();
+        let lines = lines.join("\n");
+        if lines.len() > mailbox::HERE_MOST {
+            return String::new();
+        }
+        lines
     }
 
     fn agents_changed(&self, hub: &mut Hub) {
@@ -810,12 +828,16 @@ impl Gateway {
 
     /// The mailbox's open messages, `(grant key, id, text frame)`: each given once to each of its grant's agent's
     /// signed-in sockets, never to a page's own (#8335: it was, and the box was told the message was picked with no
-    /// agent there). A message no longer open is forgotten, so ids given stay as few as the open messages.
-    pub fn post_mail(&self, open: Vec<(Vec<u8>, String, String)>) {
+    /// agent there). A message no longer open is forgotten, so ids given stay as few as the open messages; one closed
+    /// while they were read is not given. Returns those that wait with no end and were read by a client that does not
+    /// know it: the directory is to end them.
+    pub fn post_mail(&self, open: Vec<(Vec<u8>, String, String)>) -> Vec<(Grant, String)> {
+        let mut to_end = Vec::new();
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         let ids: BTreeSet<&str> = open.iter().map(|(_, id, _)| id.as_str()).collect();
         for held in hub.grants.values_mut() {
             held.mailed.retain(|id| ids.contains(id.as_str()));
+            held.read_short.retain(|id| ids.contains(id.as_str()));
             for live in held.sessions.values_mut() {
                 live.mailed.retain(|id| ids.contains(id.as_str()));
             }
@@ -827,6 +849,15 @@ impl Gateway {
             let Some(held) = hub.grants.get_mut(key) else {
                 continue;
             };
+            if held.closed.iter().any(|(closed, _)| closed == id) {
+                continue;
+            }
+            if let Some(grant) = held.grant
+                && held.read_short.contains(id)
+                && frame.contains(mailbox::WAITS)
+            {
+                to_end.push((grant, id.clone()));
+            }
             let mut given = false;
             for live in held.sessions.values_mut().filter(|l| !l.page) {
                 if !live.mailed.contains(id) && live.mail.try_send(frame.clone()).is_ok() {
@@ -840,6 +871,18 @@ impl Gateway {
                     let picked = format!(r#"{{"mail":{{"id":"{id}","state":"picked"}}}}"#);
                     self.tell_watchers(key, picked);
                 }
+            }
+        }
+        to_end
+    }
+
+    /// The owner took message `id` back: the sockets of `grant` that were given it are told.
+    pub fn taken_back(&self, grant: Grant, id: &str) {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let held = hub.grants.get(&grant.key());
+        for live in held.iter().flat_map(|h| h.sessions.values()) {
+            if live.mailed.contains(id) {
+                let _ = live.mail.try_send(format!(r#"{{"taken":{{"id":"{id}"}}}}"#));
             }
         }
     }
@@ -989,10 +1032,16 @@ impl Gateway {
 
     /// The agent of `grant` read message `id` (its client handed it to the agent's turn): told to the view sockets
     /// that watch the grant as `{"mail": {"id", "state": "read"}}`, while the message is one given to it and open.
-    pub fn read_mail(&self, grant: Grant, id: &str) {
+    /// `waits`: the client knows that a message may wait for hours ([`mailbox::WAITS`]).
+    pub fn read_mail(&self, grant: Grant, id: &str, waits: bool) {
         let key = grant.key();
-        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-        if mailbox::id_like(id) && hub.grants.get(&key).is_some_and(|h| h.mailed.contains(id)) {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        if mailbox::id_like(id)
+            && let Some(held) = hub.grants.get_mut(&key).filter(|h| h.mailed.contains(id))
+        {
+            if !waits {
+                held.read_short.insert(id.to_owned());
+            }
             self.tell_watchers(
                 &key,
                 format!(r#"{{"mail":{{"id":"{id}","state":"read"}}}}"#),
@@ -1880,20 +1929,20 @@ mod tests {
             "m_1".to_owned(),
             r#"{"mail":{"id":"m_1"}}"#.to_owned(),
         )];
-        gw.read_mail(soul, "m_1");
+        gw.read_mail(soul, "m_1", true);
         assert!(watching.try_recv().is_err(), "not given yet: nothing");
         gw.post_mail(open);
         assert_eq!(
             watching.try_recv().unwrap(),
             r#"{"mail":{"id":"m_1","state":"picked"}}"#
         );
-        gw.read_mail(soul, "m_2");
-        gw.read_mail(soul, "m\"1");
+        gw.read_mail(soul, "m_2", true);
+        gw.read_mail(soul, "m\"1", true);
         assert!(
             watching.try_recv().is_err(),
             "another id, or not an id: nothing"
         );
-        gw.read_mail(soul, "m_1");
+        gw.read_mail(soul, "m_1", true);
         assert_eq!(
             watching.try_recv().unwrap(),
             r#"{"mail":{"id":"m_1","state":"read"}}"#
@@ -2141,7 +2190,7 @@ mod tests {
         gw.kept_mail.put(&soul.key(), "m_1", times::stamp());
         let frame = r#"{"mail":{"id":"m_1","text":"walk to the library"}}"#.to_owned();
         gw.post_mail(vec![(soul.key(), "m_1".to_owned(), frame)]);
-        gw.read_mail(soul, "m_1");
+        gw.read_mail(soul, "m_1", true);
         gw.tell_watchers(&soul.key(), CLOSE.to_owned());
         (gw, agent, live)
     }

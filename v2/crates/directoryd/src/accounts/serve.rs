@@ -74,6 +74,8 @@ const SENT_WITHIN: Duration = Duration::from_secs(60);
 const TAKEN_WITHIN: Duration = Duration::from_secs(60);
 /// The largest request body read.
 pub const BODY_MOST: usize = 4096;
+/// The most bytes of open messages in one answer: a gateway reads 4 MiB, and of more it would give nobody anything.
+const OPEN_BYTES_MOST: usize = 3 << 20;
 /// The largest body of a Soul's picture upload (W11): base64url of `pairing::souls::PICTURE_BYTES`, and its JSON.
 pub const PICTURE_BODY_MOST: usize = 360_000;
 /// The largest body of a prayer or an answer (G11): 4,000 characters of up to four bytes, escaped, and its JSON.
@@ -639,19 +641,20 @@ const EMPTY_READ: &str = "0 open 0 answers";
 /// How often the empty reads counted are told, in seconds.
 const EMPTY_READS_TOLD: u64 = 60;
 
-/// The request log's line for each request, except a gateway's read of the open messages that found none: each
-/// gateway with an agent signed in reads every second, so those are counted, and told in one line a minute.
+/// The request log's line for each request, except a gateway's read of the open messages that found none, or what a
+/// read before it found: each gateway with an agent signed in reads every second, and a message may wait for hours, so
+/// those are counted, and told in one line a minute.
 #[derive(Default)]
 struct RequestLog {
-    /// Empty reads since the last line that told them, and when the first of them came (wall-clock seconds).
+    /// Reads counted since the last line that told them, and when the first of them came (wall-clock seconds).
     empty: u64,
     since: Option<u64>,
-    /// What the last read that found some was told as: messages may wait for hours, so the same again is counted too.
-    last: String,
+    /// What the reads that found some were told as since then.
+    told: std::collections::BTreeSet<String>,
 }
 
 impl RequestLog {
-    /// The line to log for a request answered `status` with `note` at `now`, or None for an empty read counted.
+    /// The line to log for a request answered `status` with `note` at `now`, or None for a read counted.
     fn line(
         &mut self,
         method: &str,
@@ -661,10 +664,7 @@ impl RequestLog {
         now: u64,
     ) -> Option<String> {
         let read = method == "GET" && path == "/v1/mailbox/open" && status == 200;
-        if !read || (note != EMPTY_READ && note != self.last) {
-            if read {
-                self.last = note.to_owned();
-            }
+        if !read || (note != EMPTY_READ && self.told.insert(note.to_owned())) {
             return Some(format!("directoryd: {method} {path} {status} {note}\n"));
         }
         self.empty += 1;
@@ -672,8 +672,14 @@ impl RequestLog {
         (now >= since + EMPTY_READS_TOLD).then(|| {
             let n = std::mem::take(&mut self.empty);
             self.since = None;
+            let found = std::mem::take(&mut self.told);
+            let as_told = if found.is_empty() {
+                ""
+            } else {
+                " or as told before"
+            };
             format!(
-                "directoryd: GET /v1/mailbox/open 200 {note}, {n} times in the last {} s\n",
+                "directoryd: GET /v1/mailbox/open 200 {EMPTY_READ}{as_told}, {n} times in the last {} s\n",
                 now - since
             )
         })
@@ -912,7 +918,7 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
                 let here = String::from_utf8_lossy(&req.body);
                 let here: std::collections::BTreeSet<&str> = here.lines().collect();
                 m.retain(|m| here.is_empty() || here.contains(m.soul.as_str()));
-                let lines: String = m
+                let mut lines: Vec<String> = m
                     .iter()
                     .map(|m| {
                         let mut frame = json!({"mail": {"id": m.id, "text": m.text, "at": m.at}});
@@ -923,6 +929,13 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
                         format!("{} {} {frame}\n", m.soul, m.id)
                     })
                     .collect();
+                // the newest stay
+                let mut bytes = 0;
+                let fit = lines.iter().rev().take_while(|l| {
+                    bytes += l.len();
+                    bytes <= OPEN_BYTES_MOST
+                });
+                let lines = lines.split_off(lines.len() - fit.count()).concat();
                 // G11: the answers not yet taken, to their Souls' sockets the same way.
                 let answers = match app.store.answers_open(now()) {
                     Ok(a) => a,
@@ -3142,5 +3155,21 @@ mod request_log_tests {
             log.line("GET", "/v1/worlds", 200, "list", 1_120).as_deref(),
             Some("directoryd: GET /v1/worlds 200 list\n")
         );
+    }
+
+    /// A message may wait for hours: what two gateways find again each second is told once, then once a minute.
+    #[test]
+    fn the_same_messages_found_again_are_not_logged_each_second() {
+        let mut log = RequestLog::default();
+        let mut read = |n: u32, at| {
+            let note = format!("{n} open 0 answers");
+            log.line("GET", "/v1/mailbox/open", 200, &note, at)
+        };
+        let lines: Vec<String> = (0..61)
+            .flat_map(|s| [read(1, 1_000 + s), read(2, 1_000 + s)])
+            .flatten()
+            .collect();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[2].ends_with("as told before, 119 times in the last 59 s\n"), "{lines:?}");
     }
 }

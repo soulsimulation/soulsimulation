@@ -213,6 +213,35 @@ mod tests {
     }
 
     #[test]
+    fn a_store_from_before_keeps_its_messages_and_what_is_open_in_it_keeps_its_end() {
+        let dir = std::env::temp_dir().join(format!("mailbox-before-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("the folder");
+        let path = dir.join("accounts.db");
+        let before = rusqlite::Connection::open(&path).expect("the store from before");
+        before
+            .execute_batch(&format!(
+                "CREATE TABLE mailbox_v1(id TEXT PRIMARY KEY, soul TEXT NOT NULL, text TEXT NOT NULL,
+                   at INTEGER NOT NULL, state TEXT NOT NULL, outcome TEXT, closed_at INTEGER);
+                 INSERT INTO mailbox_v1 VALUES ('m_open', '{SOUL}', 'wave', {T0}, 'open', NULL, NULL),
+                   ('m_done', '{SOUL}', 'sit', {T0}, 'done', 'completed', {T0});"
+            ))
+            .expect("its rows");
+        drop(before);
+        for _ in 0..2 {
+            let s = Store::open(&path).expect("opened, and opened again");
+            assert_eq!(s.mail("m_open").unwrap().unwrap().ends, Some(T0 + OPEN_MOST_S));
+            assert_eq!(s.mail("m_done").unwrap().unwrap().ends, None);
+        }
+        let s = Store::open(&path).expect("the store");
+        let new = s.mail_put(SOUL, "come", T0 + 60).unwrap().unwrap();
+        let open = s.mail_open(T0 + OPEN_MOST_S).unwrap();
+        assert!(open.len() == 1 && open[0].id == new, "the old one ended, the new one waits");
+        drop(s);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_soul_has_so_many_messages_waiting_and_a_further_one_is_refused() {
         let (s, dir) = store();
         let ids: Vec<String> = (0..WAITING_MOST)
