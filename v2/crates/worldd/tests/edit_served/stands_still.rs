@@ -3,7 +3,7 @@
 use super::member_bay::pinned;
 use super::member_storeys::lies;
 use super::parts_anywhere::{
-    Beside, Came, Crew, FORCED, PLANS, SHADE, USUAL, goes_up_beside, somewhere,
+    At, Beside, Came, Crew, FORCED, PLANS, SHADE, USUAL, goes_up_beside, somewhere,
 };
 use replica::rules::json::Value as J;
 use std::path::Path;
@@ -146,38 +146,162 @@ fn nobody_is_shut_in_by_what_the_world_puts_up() {
     assert!(came.set >= 12 && forced(&came) >= 6, "{came:?}");
 }
 
-/// So with a timber shade: the one way out of a ring of stools goes where a leg of its first bent comes to stand.
-#[test]
-fn nobody_is_shut_in_by_a_shade_the_world_puts_up() {
-    let stools = [
-        (-146, -1_680),
-        (480, -1_310),
-        (660, -606),
-        (290, 20),
-        (-414, 200),
-        (-1_040, -170),
-        (-1_220, -874),
-    ]
-    .map(|(x, z)| ("eden:stool", (x, z, 0)));
+/// The stools of a ring whose one gap is where a leg of the shade's first bent comes to stand.
+const RING: [(i64, i64); 7] = [
+    (-146, -1_680),
+    (480, -1_310),
+    (660, -606),
+    (290, 20),
+    (-414, 200),
+    (-1_040, -170),
+    (-1_220, -874),
+];
+/// The middle of it.
+const INSIDE: (i64, i64) = (-280, -740);
+
+/// Who is `beside` a timber shade that the world puts up, among `stools` round them, walks away afterwards.
+fn leaves_the_shade(tag: &str, stools: &[(i64, i64)], beside: Beside<'_>) {
+    let things = stools.iter().map(|(x, z)| ("eden:stool", (*x, *z, 0)));
     let beside = Beside {
-        things: stools.to_vec(),
-        souls: vec![(-280, -740)],
-        until: Some(75),
-        ..Beside::default()
+        things: things.collect(),
+        until: Some(100),
+        ..beside
     };
     let lay = somewhere(SHADE, 5);
     let crew = Crew::of(vec![USUAL]);
-    let came = goes_up_beside("still-ring", SHADE, &lay, &crew, &beside, usize::MAX);
-    done(&came);
+    done(&goes_up_beside(
+        tag,
+        SHADE,
+        &lay,
+        &crew,
+        &beside,
+        usize::MAX,
+    ));
 }
 
-/// A deck comes down with a stranger on the ground under it.
+/// So with a timber shade, for one who stands there, one at something of their own, and one who goes back in each time.
+#[test]
+fn nobody_is_shut_in_by_a_shade_the_world_puts_up() {
+    for (tag, at, back) in [
+        ("still-ring", At::Nothing, false),
+        ("still-ring-yoga", At::Yoga, false),
+        ("still-ring-back", At::Nothing, true),
+    ] {
+        let beside = Beside {
+            souls: vec![INSIDE],
+            at,
+            back,
+            ..Beside::default()
+        };
+        leaves_the_shade(tag, &RING, beside);
+    }
+}
+
+/// Who sits on a stool in there gets up and goes out first.
+#[test]
+fn nobody_who_sits_is_shut_in() {
+    let mut stools = vec![(-180, -600)];
+    stools.extend(RING);
+    let beside = Beside {
+        souls: vec![(-3_000, -4_000)],
+        at: At::Sits,
+        ..Beside::default()
+    };
+    leaves_the_shade("still-ring-sits", &stools, beside);
+}
+
+/// The way out goes round a corner: it is walked as any way is.
+#[test]
+fn nobody_is_shut_in_round_a_corner() {
+    let stools = [
+        (-1_220, -874),
+        (-817, -338),
+        (-414, 200),
+        (-11, 737),
+        (525, 334),
+        (1_062, -68),
+        (1_600, -472),
+        (2_137, -874),
+        (2_673, -1_277),
+        (2_271, -1_814),
+        (1_868, -2_351),
+        (-146, -1_680),
+        (256, -1_143),
+        (794, -1_546),
+        (1_331, -1_949),
+    ];
+    let beside = Beside {
+        souls: vec![(1_734, -1_411)],
+        ..Beside::default()
+    };
+    leaves_the_shade("still-corner", &stools, beside);
+}
+
+/// Two hand in hand, and five at once, inside what the world puts up.
+#[test]
+fn nobody_of_several_is_shut_in() {
+    let plan = PLANS[2];
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
+    let slots = entry.get("slots").and_then(J::obj).unwrap();
+    let lay: Vec<_> = slots.iter().map(|(l, _)| (l.clone(), lies(l))).collect();
+    let five = vec![
+        (0, 1_448),
+        (0, -1_448),
+        (700, 1_448),
+        (-700, -1_448),
+        (0, 0),
+    ];
+    for (tag, at, souls) in [
+        (
+            "still-hands",
+            At::HandInHand,
+            vec![(-300, -1_448), (400, -1_448)],
+        ),
+        ("still-five", At::Nothing, five),
+    ] {
+        let beside = Beside {
+            souls,
+            at,
+            until: Some(100),
+            ..Beside::default()
+        };
+        let crew = Crew::of(vec![USUAL]);
+        let came = goes_up_beside(tag, plan, &lay, &crew, &beside, 12);
+        assert!(came.set >= 12 && forced(&came) >= 6, "{came:?}");
+    }
+}
+
+/// Four who can carry stand inside from the start, and take part: what they hold goes in round them, and each walks away
+/// from it when all of it stands.
+#[test]
+fn nobody_who_carries_is_shut_in() {
+    let plan = PLANS[2];
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
+    let slots = entry.get("slots").and_then(J::obj).unwrap();
+    let lay: Vec<_> = slots.iter().map(|(l, _)| (l.clone(), lies(l))).collect();
+    let crew = Crew {
+        from: vec![(0, 1_448), (0, -1_448), (700, 1_448), (-700, -1_448)],
+        ..Crew::of(vec![USUAL; 4])
+    };
+    let beside = Beside {
+        walk_off: true,
+        ..Beside::default()
+    };
+    let came = goes_up_beside("still-carry", plan, &lay, &crew, &beside, usize::MAX);
+    done(&came);
+    assert!(came.lifted > 0 && forced(&came) > 0, "{came:?}");
+}
+
+/// A deck comes down with a stranger on the ground under it, who walks away afterwards.
 #[test]
 fn a_deck_comes_down_with_somebody_under_it() {
     let crew = Crew::of(vec![USUAL; 4]);
     let beside = Beside {
         souls: vec![(0, 0)],
         down: true,
+        until: Some(100),
         ..Beside::default()
     };
     done(&goes_up_beside(

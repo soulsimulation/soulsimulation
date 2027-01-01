@@ -111,6 +111,12 @@ pub(super) struct Beside<'a> {
     pub(super) souls: Vec<(i64, i64)>,
     /// They lie there from before the build is proposed.
     pub(super) lie: bool,
+    /// What they are at from before the build is proposed.
+    pub(super) at: At,
+    /// Each of the crew walks away when enough is set.
+    pub(super) walk_off: bool,
+    /// Each goes back to where it stood whenever it has come a metre away from there, until they all leave.
+    pub(super) back: bool,
     /// How tall each of them is, mm: [`USUAL`] when it isn't said.
     pub(super) tall: Option<i64>,
     pub(super) until: Option<i64>,
@@ -131,6 +137,18 @@ pub(super) struct Beside<'a> {
     /// Another world than the test world: its facts, and where in it the plan stands, m. It runs on the machine's own
     /// clock, so that what its checks take is the world's time too.
     pub(super) large: Option<(String, (i64, i64))>,
+}
+
+/// What those who stand by are at.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum At {
+    #[default]
+    Nothing,
+    /// The first sits on the first of the things.
+    Sits,
+    Yoga,
+    /// The first two hold hands.
+    HandInHand,
 }
 
 /// The word for a part that the world moved for a build that stood still.
@@ -185,7 +203,12 @@ pub(super) fn goes_up_beside(
         body = body.replacen(forms, &rests.replace("sit", "lie"), 1);
     }
     std::fs::write(entries.join("humanoid.json"), body).unwrap();
-    std::fs::copy(kinds.join("seating/stool.json"), entries.join("stool.json")).unwrap();
+    for (from, to) in [
+        ("seating/stool.json", "stool.json"),
+        ("together/hold_hands.json", "hold_hands.json"),
+    ] {
+        std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
+    }
     let (facts, (x, z)) = match &beside.large {
         Some((facts, (x, z))) => (facts.clone(), (x * 1000, z * 1000)),
         None => (
@@ -294,6 +317,33 @@ pub(super) fn goes_up_beside(
             assert_eq!(got.kind, 1, "it lies down: {got:?}");
         }
     }
+    let others = tall.len();
+    match beside.at {
+        At::Nothing => {}
+        At::Sits => {
+            let stool = ids[&((2 + lay.len()) as u64)];
+            let got = hands[others].act("eden:sit", stool, BTreeMap::new());
+            assert_eq!(got.kind, 1, "it sits down: {got:?}");
+        }
+        At::Yoga => {
+            for (h, me) in hands.iter_mut().zip(&bodies).skip(others) {
+                h.send_for("eden:yoga", Some(*me), BTreeMap::new(), 3_600_000_000);
+            }
+            pass(&w, Duration::from_secs(5));
+        }
+        At::HandInHand => {
+            let kind = "eden:hold_hands_activity";
+            let role = Value::Text(Name::new("eden:one").unwrap());
+            let to = Value::Array(vec![bodies[others + 1].to_value()]);
+            let offer = BTreeMap::from([(1, pinned_activity(&w, kind)), (2, role), (3, to)]);
+            let got = hands[others].act("activity:offer", w.ground, offer);
+            assert_eq!(got.kind, 1, "{got:?}");
+            let both = created_by(&w, &got.entries, &format!("{kind}@"));
+            let got = hands[others + 1].act("activity:accept", both, BTreeMap::new());
+            assert_eq!(got.kind, 1, "{got:?}");
+            pass(&w, Duration::from_secs(5));
+        }
+    }
     let who = |id: Id| bodies.iter().position(|b| *b == id);
     // The heights as the world has them, never as they were asked for.
     let (seen, _) = served_copy(&w);
@@ -377,13 +427,33 @@ pub(super) fn goes_up_beside(
         (ids.values()).find_map(|part| Some((*part, crew_of(*part)?)))
     };
     let mut led_from = None;
+    // How many orders of each are not answered yet.
+    let mut open = vec![0; bodies.len()];
+    if beside.at == At::Yoga {
+        open[others..].fill(1);
+    }
     loop {
+        for (k, (dx, dz)) in (others..).zip(&beside.souls) {
+            let to = v3((x + dx) * 1000, 0, (z + dz) * 1000);
+            if beside.back && until.is_some() && flat(feet[k], to) > 1_000_000 {
+                hands[k].walk_to(w.ground, to);
+                open[k] += 1;
+            }
+        }
         if until.is_some_and(|s| (world_tick(&w) - from) * TICK_US >= s * 1_000_000) {
             until = None;
-            for (h, (dx, dz)) in hands[tall.len()..].iter_mut().zip(&beside.souls) {
-                h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z + dz - 6_000) * 1000));
-                let got = socket_end(&mut h.s);
+            for (k, (dx, dz)) in (others..).zip(&beside.souls) {
+                let to = v3((x + dx) * 1000, 0, (z + dz - 6_000) * 1000);
+                // What its earlier orders came to is answered before it.
+                hands[k].walk_to(w.ground, to);
+                let mut got = socket_end(&mut hands[k].s);
+                while got.kind != 1 && open[k] > 0 {
+                    open[k] -= 1;
+                    got = socket_end(&mut hands[k].s);
+                }
                 assert_eq!(got.kind, 1, "who stood by goes: {got:?}");
+                let there = flat(body_at(&w, bodies[k]), to) / 1000;
+                assert!(there < 1_500, "Soul {k} gets {there} mm near");
             }
             if beside.clears {
                 edit_more(&w, &socket, author, &things);
@@ -571,6 +641,16 @@ pub(super) fn goes_up_beside(
                 .map(|(_, n)| n)
                 .sum(),
         };
+        if set >= enough && beside.walk_off {
+            for (k, h) in (0i64..).zip(&mut hands[..others]) {
+                let to = v3((x - 3_000) * 1000, 0, (z - 9_000 - 700 * k) * 1000);
+                h.walk_to(w.ground, to);
+                let got = socket_end(&mut h.s);
+                assert_eq!(got.kind, 1, "Soul {k} walks away: {got:?}");
+                let there = flat(body_at(&w, bodies[k as usize]), to) / 1000;
+                assert!(there < 1_500, "Soul {k} gets {there} mm near");
+            }
+        }
         if set >= enough || again {
             let asked = beside.again || beside.again_at.is_some();
             assert_eq!(again, asked, "SETUP: the world starts again");
