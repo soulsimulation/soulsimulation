@@ -1,0 +1,49 @@
+/** Where somebody sent the camera from Soul chat: to a Soul, to a place, or to what was done, with those who did it. It stays there until they go back
+ *  to automatic, however long that is. What is gone is said, and the camera stays where it was. */
+import {loadScenes} from '../camera/scenes-load.ts';
+import {onBroadcastChosen,requestBroadcast,requestFollowSoul} from '../souls/follow-soul-request.ts';
+import type {WorldViewerHandle} from '../world/WorldViewer.ts';
+import type {ChatRow} from './soul-chat.ts';
+
+type Point=readonly[number,number,number];
+export type Held={kind:'soul'|'place'|'scene';id:string};
+let held:Held|null=null,note:string|null=null,noteTimer:ReturnType<typeof setTimeout>|undefined,sent=0;
+const listeners=new Set<()=>void>(),tell=()=>{for(const f of listeners)f();};
+export const onChatCamera=(f:()=>void)=>{listeners.add(f);return()=>{listeners.delete(f);};};
+export const heldCamera=():Held|null=>held;
+export const cameraNote=():string|null=>note;
+const hold=(h:Held|null)=>{held=h;tell();};
+function say(text:string){note=text;tell();clearTimeout(noteTimer);noteTimer=setTimeout(()=>{note=null;tell();},4_000);}
+if(typeof window!=='undefined')onBroadcastChosen(()=>{if(held)hold(null);});
+
+export type Stage={handle:WorldViewerHandle|null;/** Where a Soul's body is, metres; null: not in the world. */poseOf:(soulId:string)=>Point|null;/** The page's id of a Soul's body. */entityOf:(soulId:string)=>string|null;nameOf:(soulId:string)=>string};
+
+/** They are still with it: within this of where it was, m. */
+const WITH_M=15;
+/** How far off a place is looked at from, m. */
+const PLACE_M=20;
+/** Those of a line who are still where it was. `at`: that place; null: not known, then whoever is in the world. */
+export const stillThere=(ids:readonly string[],at:Point|null,poseOf:(id:string)=>Point|null):string[]=>ids.filter(id=>{const p=poseOf(id);return !!p&&(!at||Math.hypot(p[0]-at[0],p[2]-at[2])<=WITH_M);});
+
+export function toSoul(id:string,s:Stage):void{
+ if(!s.poseOf(id)){say(`${s.nameOf(id)==='someone'?'That Soul':s.nameOf(id)} is not here now`);return;}
+ sent++;void loadScenes().then(m=>m?.channels.automatic());
+ if(requestFollowSoul(id))hold({kind:'soul',id});
+}
+export function toPlace(p:Point|null|undefined,s:Stage):void{
+ if(!p||!s.handle?.flyToPoint){say('That place is not known any more');return;}
+ sent++;if(s.handle.flyToPoint([p[0],p[1]+1,p[2]],PLACE_M))hold({kind:'place',id:p.join()});
+}
+/** To a line: the scene of those who did or said it, as Broadcast shows it; where Broadcast has none, the first of them; when they have gone on, the place. */
+export async function toLine(r:ChatRow,s:Stage):Promise<void>{
+ const ids=[...new Set([...(r.who??[]).map(w=>w.id),...(r.with??[]).map(w=>w.id),...(r.to?[r.to.id]:[]),r.soulId])],at=r.thing?.p??r.p??null,here=stillThere(ids,at,s.poseOf);
+ if(!here.length){if(at){say('They have gone on: this is where it was');toPlace(at,s);}else say('That is over');return;}
+ const mine=++sent,bodies=here.map(s.entityOf).filter((b):b is string=>!!b),scenes=await loadScenes();if(mine!==sent)return;
+ requestBroadcast();s.handle?.setCameraMode('broadcast');hold({kind:'scene',id:r.key});
+ // (Broadcast works its scenes out a moment after it has the camera)
+ for(let i=0;i<8;i++){if(scenes?.channels.goTo(bodies))return;await new Promise(f=>setTimeout(f,250));if(mine!==sent)return;}
+ if(requestFollowSoul(here[0]!))hold({kind:'soul',id:here[0]!});
+}
+export function toAutomatic(handle:WorldViewerHandle|null):void{
+ sent++;void loadScenes().then(m=>m?.channels.automatic());requestBroadcast();handle?.setCameraMode('broadcast');hold(null);
+}

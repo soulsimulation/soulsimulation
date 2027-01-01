@@ -51,14 +51,14 @@ export class SoulChatLog{
 
 export type ChatGroup={key:string;kind:ChatRow['kind'];soulId:string;name:string;at:number;place:string|null;
  /** `more` lines are folded after the first. */
- lines:ChatRow[];more:number};
+ lines:ChatRow[];more:number;/** How many are in it, of something done: it grows. */size?:number};
 /** Lines of one Soul in a row are one group. `open`: the groups (by key) somebody unfolded. */
 export function chatGroups(rows:readonly ChatRow[],open:ReadonlySet<string>=new Set()):ChatGroup[]{
  const out:ChatGroup[]=[];
  for(const r of rows){
   const g=out.at(-1),last=g?.lines.at(-1);
   const same=!!g&&r.kind==='said'&&g.kind==='said'&&g.soulId===r.soulId&&r.at-last!.at<GROUP_GAP_MS&&(g.lines.length>=CHAT_RUN||!r.place||!g.place||r.place===g.place);
-  if(same){g.lines.push(r);g.place??=r.place??null;}else out.push({key:r.key,kind:r.kind,soulId:r.soulId,name:r.name,at:r.at,place:r.place??null,lines:[r],more:0});
+  if(same){g.lines.push(r);g.place??=r.place??null;}else out.push({key:r.key,kind:r.kind,soulId:r.soulId,name:r.name,at:r.at,place:r.place??null,lines:[r],more:0,size:r.who?.length});
  }
  for(const g of out)if(g.lines.length>CHAT_RUN+1&&!open.has(g.key)){g.more=g.lines.length-CHAT_RUN;g.lines=[g.lines[0]!,...g.lines.slice(1-CHAT_RUN)];}
  return out;
