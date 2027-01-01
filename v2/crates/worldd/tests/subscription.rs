@@ -1,8 +1,7 @@
 //! Subscriptions (Engine v2 R4, #2698): a client holds more than one scope, and a change of room adds the new before
 //! dropping the old (A5); events addressed to it all arrive under a small budget, which no second passes (A2, A3);
-//! a budget below the least is refused; the interest set enters and leaves at two distances. A1 to A4 at scale are
-//! measured by `v2/tools/bench/subscription`. A turn into an activity reaches its members alone, live and in a replay
-//! (E26a, #3504).
+//! a budget below the least is refused; the interest set enters and leaves at two distances. A turn into an activity
+//! reaches its members alone, live and in a replay (E26a, #3504).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

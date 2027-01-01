@@ -112,10 +112,8 @@ test('#6561 the release installs the launcher\'s set and never the old server\'s
   const pkg = JSON.parse(readFileSync(join(ROOT, SELF, 'package.json'), 'utf8'));
   assert.equal(pkg.name, '@souls/launcher'); assert.equal(pkg.private, true); assert.equal(pkg.scripts, undefined);
   assert.ok(!('@souls/server' in (pkg.dependencies ?? {})));
-  for (const f of ['deploy/release.sh', 'deploy/run-laptop.sh']) {
-    const text = readFileSync(join(ROOT, SELF, f), 'utf8');
-    assert.match(text, /--filter @souls\/launcher\.\.\./, f); assert.doesNotMatch(text, /@souls\/server/, f);
-  }
+  const text = readFileSync(join(ROOT, SELF, 'deploy/release.sh'), 'utf8');
+  assert.match(text, /--filter @souls\/launcher\.\.\./); assert.doesNotMatch(text, /@souls\/server/);
 });
 
 test('#6561 a file under a workspace package, reached by a relative path, needs that package named', () => {

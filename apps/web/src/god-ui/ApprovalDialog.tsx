@@ -6,7 +6,7 @@
 // once a request timed out. Gene 2026-10-20c: after Approve it says "<Name> is being prepared by your agent. Please
 // wait…" with a spinner; when the Soul's body is in the world the card closes itself and the camera follows the new Soul
 // (follow-soul-request.ts -> the Shell's viewer). A refused body is one short line and Close. It opens from the agent's
-// link (#approve/<id>, older agents) or, with no navigation at all, in the window that gave the agent its window code.
+// link (#approve/<id>, older agents).
 // LINK (spec SOUL-LINK §4, 2026-10-24): the card *is* the Pairing state of the Soul card: kicker, `● Pairing · asked …`,
 // "An agent calling itself <label> asks to control <name>", one warning line, Approve / Refuse, nothing else. While a Soul
 // card is open it is drawn inside that card (`embedded`, pairing-slot.ts), never as a second dialog over it.

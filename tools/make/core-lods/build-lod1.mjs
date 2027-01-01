@@ -8,6 +8,7 @@
 //   node tools/make/core-lods/build-lod1.mjs <jobs.json> <outDir> [--tex 512]
 //   jobs.json: [{ src: "<path to GLB>", target: <max triangles>, key?: "<label>" }]
 // Writes <outDir>/<sha256>.glb per job and prints one JSON line per job: { key, src, sha, tris, bytes, ... }.
+// The chosen ones go into worlds/core-assets with install-lod1.mjs beside this file.
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';

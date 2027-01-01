@@ -583,9 +583,6 @@ field 1) its bundle does not list, showing "A new version of this world is out: 
 minute per format (`apps/web/src/v2-engine/stream-format.ts`). A release that raises the format ships the page that
 reads it before the worlds that write it; one that only adds fields an older page ignores keeps the number.
 
-`node tools/world-launcher/deploy/reload-local.mjs` runs a whole reload on this machine and prints the probe's bar.
-`deploy/swap-probe.mjs` measures refused connections and errors during a handover.
-
 ### The eyes
 
 The hosted runner has no GPU, so Chrome draws WebGL in SwiftShader, and the browser bars would measure the emulator, not

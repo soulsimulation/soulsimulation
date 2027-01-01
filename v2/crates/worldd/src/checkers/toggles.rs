@@ -1,5 +1,5 @@
 //! A world of rooms, each with bodies, a lamp beside each body (R2's `r2:lamp`, `replica/cases/kinds/lamp.json`)
-//! and cups, held in a replica: for the checkers' tests and the `commit-cost` bench (I3, #2686).
+//! and cups, held in a replica: for the checkers' tests (I3, #2686).
 
 use super::{Act, Candidate, Rules};
 use replica::apply::Replica;

@@ -91,12 +91,11 @@ test('a world visit sends one page view, then one enter event when the card goes
 test('wired: the page, the two pairings and the god approval count; the build default is simeden; the CSP stays open to it', () => {
   assert.match(src('./main.tsx'), /countPage\(BASE\);[^\n]*\nmountRoot\(root=>createRoot\(/);
   // the approval card counts its own pairing (fixup 2026-10-21; behaviour in visitor-counts-pairing.test.ts), the same
-  // card on the new worlds (GodPanel) and the older ones (OldWorldApprovals); the older pair-code page by its code
+  // card a link opens (GodPanel); the older pair-code page by its code
   assert.match(src('../god-ui/ApprovalDialog.tsx'), /useEffect\(\(\) => \{ if \(pairingTaken\(pressed\.current, a\?\.status\)\) countPairing\(id\); \}, \[a\?\.status, id\]\);/);
   assert.match(src('../god-ui/ApprovalDialog.tsx'), /if \(action === 'approve'\) \{ setApproving\(true\); pressed\.current = true; \}/);
   assert.match(src('../hud/GodPanel.tsx'), /<ApprovalDialog id=\{shownId\}/);
-  assert.match(src('../account/OldWorldApprovals.tsx'), /<ApprovalDialog id=\{shownId\}/);
-  for (const f of ['../hud/GodPanel.tsx', '../account/OldWorldApprovals.tsx', '../god-ui/ApprovalDialog.tsx']) assert.doesNotMatch(src(f), /countEvent\('soul paired'\)|onPaired/, f);
+  for (const f of ['../hud/GodPanel.tsx', '../account/WorldApprovals.tsx', '../god-ui/ApprovalDialog.tsx']) assert.doesNotMatch(src(f), /countEvent\('soul paired'\)|onPaired/, f);
   assert.match(src('../account/PairApprove.tsx'), /setOk\(true\); countPairing\('pair:'\+code\);/);
   assert.match(src('../hud/GodPanel.tsx'), /await G\.approve\(code\); countEvent\('god connected'\);/);
   // #8161: the New Soul dialog counts its opening once per mount and each Copy press; the home page's for-agents line its Copy

@@ -50,21 +50,6 @@ export async function approval(id: string, action?: 'approve' | 'cancel' | 'rene
   if (!r.ok || !valid(d.approval, id, d.world?.id ?? '')) throw new Error(r.status === 403 ? 'This approval belongs to another account.' : d.message ?? 'This approval is unavailable. Sign in with the intended account and check again.');
   return d.approval;
 }
-/** Lane PUX: the requests waiting for this account in this world (addressed to it with a window code), newest first;
- *  #2245: with the account requests (login, retire) of the same answer. null = this world has no such list (an older
- *  server), stop asking. */
-export async function waitingApprovals(): Promise<{ approvals: Approval[]; requests: AccountRequest[] } | null> {
-  const none = { approvals: [], requests: [] };
-  const headers = await userAuthHeaders(); if (!headers.authorization) return none;
-  try {
-    const r = await fetch(apiPath('/v1/account/approvals'), { headers, cache: 'no-store' });
-    if (r.status === 404 || r.status === 405) return null;
-    if (!r.ok) return none;
-    const d = await r.json() as { approvals?: Approval[]; requests?: AccountRequest[] };
-    return { approvals: (d.approvals ?? []).filter((a) => a && typeof a.id === 'string' && valid(a, a.id)),
-      requests: (Array.isArray(d.requests) ? d.requests : []).filter((q) => q && typeof q.id === 'string' && validRequest(q, q.id)) };
-  } catch { return none; }
-}
 const KINDS = ['login', 'retire'], REQUEST_STATUSES = ['pending', 'ready', 'cancelled', 'expired'];
 /** A world's answer about one account request is that request, well formed (its texts are the agent's, shown as such). */
 export function validRequest(value: unknown, id: string): value is AccountRequest {
