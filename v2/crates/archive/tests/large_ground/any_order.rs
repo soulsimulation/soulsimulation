@@ -167,6 +167,8 @@ struct Round<'a> {
     log: &'a Log,
     dice: &'a Dice,
     store: Memory,
+    /// How large an object of the private archive gets.
+    target: usize,
     /// How many parts the log holds.
     has: Cell<usize>,
     /// How many writes more the process takes; at none it is killed.
@@ -389,7 +391,7 @@ impl Round<'_> {
             }
             None => Archiver::open(self, PREFIX, &log.header, log.of.0, log.of.1.clone())?,
         };
-        a.packer.set_target(1 << self.dice.below(16));
+        a.packer.set_target(self.target);
         a.catching_up()?;
         self.sure.set(had || self.sure.get());
         self.looks("as it begins");
@@ -412,9 +414,11 @@ impl Round<'_> {
             if next == self.has.get() && !caught {
                 // All is taken that the log holds.
                 caught = true;
-                self.sure.set(false);
-                self.until.set(log.at[next - 1]);
-                a.caught_up()?;
+                if had {
+                    self.sure.set(false);
+                    self.until.set(log.at[next - 1]);
+                }
+                assert_eq!(a.caught_up()?, had, "it made something again");
                 self.looks("caught up");
             }
             if self.dice.one_in(4) {
@@ -446,11 +450,13 @@ impl Round<'_> {
                 break;
             }
         }
-        if !caught {
+        let until = log.at[next.max(1) - 1];
+        if had && !caught {
             self.sure.set(false);
+            self.until.set(until);
         }
-        self.until.set(log.at[next - 1]);
         a.flush()?;
+        self.until.set(until);
         self.looks("ended in order");
         Ok(())
     }
@@ -489,6 +495,7 @@ impl Store for Round<'_> {
     fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
         self.writes(|| match (when, self.store.get(key)?) {
             // As `worldd` has it: a finished minute or a day's index of a start before is written over.
+            (When::Absent, Some(old)) if old.bytes == bytes => Ok(old.etag),
             (When::Absent, Some(old)) if !key.contains("/archive/") && !key.contains('-') => {
                 self.store.put(key, bytes, When::Is(&old.etag))
             }
@@ -521,6 +528,7 @@ fn round(seed: u64) -> ((u64, u64, u64), Vec<String>) {
         log: &log,
         dice: &dice,
         store: Memory::default(),
+        target: 1 << dice.below(16),
         has: Cell::new(2 + dice.below(log.parts.len() as u64 - 2) as usize),
         left: Cell::new(None),
         lost: Cell::new(false),
@@ -569,8 +577,13 @@ fn i12168_whatever_happens_in_whatever_order_no_moment_is_shown_wrongly() {
     let rounds = std::env::var("ANY_ORDER_ROUNDS").ok();
     let rounds = rounds.map_or(150, |n| n.parse().expect("a number"));
     let (mut all, mut bad) = ((0, 0, 0), BTreeMap::new());
-    for seed in 0..rounds {
-        let (seen, wrong) = round(seed);
+    let plays = |n: u64| (n..rounds).step_by(4).map(|seed| (seed, round(seed)));
+    let played: Vec<_> = std::thread::scope(|s| {
+        let hands = [0, 1, 2, 3].map(|n| s.spawn(move || plays(n).collect::<Vec<_>>()));
+        let played = hands.into_iter().flat_map(|h| h.join().expect("plays"));
+        played.collect()
+    });
+    for (seed, (seen, wrong)) in played {
         all = (all.0 + seen.0, all.1 + seen.1, all.2 + seen.2);
         if !wrong.is_empty() {
             bad.insert(seed, wrong);
