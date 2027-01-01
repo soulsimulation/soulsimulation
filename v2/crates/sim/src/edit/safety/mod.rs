@@ -1181,13 +1181,23 @@ impl Guard {
     }
 
     /// Whether body `w` had a way out before the change and has none after it, whatever else the change does to it and
-    /// whatever it holds: on its feet where it stands, also where no ground is left there, and in a place where it would
-    /// get up. Lookups only.
+    /// whatever it holds: on its feet where it stands, also where no ground is left there, in a place where it would get
+    /// up, and on its way into one or out of it. Lookups only.
     pub fn loses_way(&self, w: &Who) -> bool {
         let Some(s) = self.sides.as_ref() else {
             return false;
         };
         let was = s.before.pieces_of(&s.places, &s.before.map.rises, w);
+        // Getting up or sitting down it is over no ground for a moment, beside a stool say: it counts where the ground
+        // nearest to it is.
+        if was.is_empty() && w.pose.frame.slot.is_none() && w.crossing.is_none() {
+            let node = w.pose.frame.node;
+            let Some(spot) = s.before.map.spot_near(node, w.pose.position, REACH) else {
+                return false;
+            };
+            let at = Vec3::new(spot.at[0] * 1000, w.pose.position.y, spot.at[2] * 1000);
+            return s.before.out(spot, w.has) && self.out_after(node, at, w.has) != Some(true);
+        }
         if !was.iter().any(|q| s.before.out_piece(*q, w.has)) {
             return false;
         }
