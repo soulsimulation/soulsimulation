@@ -34,6 +34,19 @@ html.soul-chat-open.calm-view{background:#0f100e}
 .chat-came{display:flex;align-items:baseline;justify-content:space-between;gap:.6em;margin:0 0 .85em;color:var(--dim)}
 .chat-came bdi{color:var(--soul)}
 .chat-came time{flex:none;font-size:.82em;font-variant-numeric:tabular-nums}
+/* what is done: quieter than what is said, each part of it a way there, underlined under the pointer */
+.chat-did{margin:0 0 .85em;color:var(--dim);overflow-wrap:anywhere}
+.chat-did+.chat-did{margin-top:-.45em}
+.chat-did bdi{color:color-mix(in srgb,var(--soul) 78%,var(--dim))}
+.human-world .soul-chat :is(.chat-did,.chat-came) button,.human-world .soul-chat button.chat-place{display:inline;min-height:0;border:0;padding:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.human-world .soul-chat button.chat-place{flex:0 1 auto;min-width:0;text-align:right;white-space:nowrap}
+.human-world .soul-chat :is(.chat-did,.chat-came) button:hover,.human-world .soul-chat button.chat-place:hover{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.chat-did-what:hover,.chat-did-where button:hover,.chat-place:hover{color:var(--fg)}
+.chat-foot{display:flex;flex-wrap:wrap;gap:.2em 1em;margin:0;padding:.6em 1.1em .8em;border-top:1px solid var(--line);color:var(--dim)}
+.human-world .soul-chat .chat-foot button{min-height:0;border:0;padding:0;background:none;color:var(--fg);font:inherit;cursor:pointer}
+.human-world .soul-chat .chat-foot button:hover{text-decoration:underline;text-underline-offset:3px}
+.human-world .soul-chat .chat-talk{margin-left:auto;min-height:0;border:0;padding:0;background:none;color:var(--dim);font:inherit;font-size:.86em;white-space:nowrap}
+.human-world .soul-chat .chat-talk:is(:hover,[aria-pressed="true"]){color:var(--fg)}
 .chat-here{margin:0;border:0;border-radius:0;background:none;padding:1.5em 1.1em 1.6em;color:var(--dim)}
 .chat-here h3{margin:0 0 .5em;font:inherit;font-size:.9em}
 .chat-here ul{list-style:none;margin:0;padding:0;display:grid;gap:.34em}
@@ -52,7 +65,7 @@ html.soul-chat-open.calm-view{background:#0f100e}
    pressing together leaves readable */
 html.soul-chat-open:has(.soul-chat.air){--soul-chat:25vw}
 .soul-chat.air{--size:max(9px,1.2vw);--bg:#111210;--fg:#f1f1ea;--dim:#96968c}
-.soul-chat.air .chat-list{overflow:hidden;scrollbar-width:none}
+.soul-chat.air .chat-list{scrollbar-width:none}
 .soul-chat.air .chat-meta,.soul-chat.air .chat-came time,.soul-chat.air .chat-more,.soul-chat.air .chat-here h3{font-size:.88em}
 
 /* the calm view: the picture and the chat. What covers the world until it is drawn stays */

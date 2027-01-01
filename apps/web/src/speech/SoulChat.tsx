@@ -66,8 +66,10 @@ export function SoulChat({log,version,tick,colours,worldName,handle,poseOf,entit
   if(stick.current){el.scrollTop=el.scrollHeight;setUnread(0);}else if(fresh.length)setUnread(u=>u+fresh.filter(r=>r.kind==='said').length);
  },[groups]);// eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{const el=list.current;if(!el)return;const size=new ResizeObserver(()=>{if(stick.current)el.scrollTop=el.scrollHeight;});size.observe(el);return()=>size.disconnect();},[]);
- const onScroll=()=>{const el=list.current!;stick.current=el.scrollTop+el.clientHeight>=el.scrollHeight-24;if(stick.current)setUnread(0);};
- const jump=()=>{const el=list.current!;stick.current=true;el.scrollTop=el.scrollHeight;setUnread(0);};
+ // (a stream's chat that was scrolled back goes on by itself)
+ const back=useRef<ReturnType<typeof setTimeout>>(undefined);useEffect(()=>()=>clearTimeout(back.current),[]);
+ const onScroll=()=>{const el=list.current!;stick.current=el.scrollTop+el.clientHeight>=el.scrollHeight-24;if(stick.current)setUnread(0);clearTimeout(back.current);if(air&&!stick.current)back.current=setTimeout(jump,CAMERA_IDLE_MS);};
+ const jump=()=>{const el=list.current;if(!el)return;stick.current=true;el.scrollTop=el.scrollHeight;setUnread(0);};
  const add=(set:ReadonlySet<string>,k:string)=>new Set([...set,k].slice(-50));
  const stage=useRef<Stage>({handle,poseOf,entityOf,nameOf});stage.current={handle,poseOf,entityOf,nameOf};
  const press=useMemo(()=>({follow:(id:string)=>toSoul(id,stage.current),look:(r:ChatRow)=>{void toLine(r,stage.current);},place:(p:Point|null|undefined)=>toPlace(p,stage.current),unfold:(k:string)=>setOpen(s=>add(s,k)),whole:(k:string)=>setFull(s=>add(s,k))}),[]);// eslint-disable-line react-hooks/exhaustive-deps -- `stage` has the latest

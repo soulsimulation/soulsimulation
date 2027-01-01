@@ -79,10 +79,13 @@ test('a very long line is cut at a word; a word without end too', () => {
 
 test('closed by default, remembered per browser, and open on air only when the address says so', () => {
   const kept = (v: string | null) => ({ getItem: () => v });
-  assert.deepEqual(firstChatView('', kept(null)), { open: false, calm: false, air: false });
-  assert.deepEqual(firstChatView('', kept('1')), { open: true, calm: false, air: false });
-  assert.deepEqual(firstChatView('?onair=1', kept('1')), { open: false, calm: false, air: false }, 'a stream shows what its address says, whoever used the browser');
-  assert.deepEqual(firstChatView('?onair=1&chat=1', null), { open: true, calm: true, air: true });
+  const closed = { open: false, calm: false, air: false, talk: false }, only = (key: string) => ({ getItem: (k: string) => (k === key ? '1' : null) });
+  assert.deepEqual(firstChatView('', kept(null)), closed);
+  assert.deepEqual(firstChatView('', only('souls:chat')), { ...closed, open: true });
+  assert.deepEqual(firstChatView('?onair=1', only('souls:chat')), { ...closed, calm: true, air: true }, 'a stream is the picture and its subtitles, whoever used the browser');
+  assert.deepEqual(firstChatView('?onair=1', only('souls:chat-on-air')), { ...closed, open: true, calm: true, air: true }, 'key C is remembered for the stream');
+  assert.deepEqual(firstChatView('?onair=1&chat=1', null), { open: true, calm: true, air: true, talk: false });
+  assert.deepEqual(firstChatView('?onair=1&chat=talk', null), { open: true, calm: true, air: true, talk: true });
 });
 
 test('with many more Souls than colours the last eight to talk still have eight, so neighbours never share one', () => {
