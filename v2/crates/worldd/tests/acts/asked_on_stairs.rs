@@ -1,0 +1,206 @@
+//! An order to walk that comes while the world carries the Soul over a staircase is never refused for where it is just
+//! then: its way is planned from the floor it lands on. Before, one to the place it was already going to was planned from
+//! the middle of the stairs, on no floor, and refused `off-ground`; the next one, sent a moment later, worked.
+
+use super::doorway_room::{Way, way};
+use super::*;
+use replica::kinds::sizes::{Build, Size};
+use sim::unstick::Unstick;
+use worldd::bodies::{Ask, Asked};
+
+const TICK: i64 = 50_000;
+/// The longest one walk here may take, µs.
+const LONG: i64 = 60_000_000;
+/// No body moves further than this in a tick, µm: a walk's 1.4 m/s is 70 mm.
+const MOST: i64 = 120_000;
+
+/// The Souls of the test world's staircase, walking between its two floors.
+struct Stairs {
+    b: Bodies,
+    way: Way,
+    ground: Id,
+    /// The last order given.
+    order: u64,
+    /// Each body's place in the world and how far over the link it was, at the last tick.
+    was: BTreeMap<Id, (Vec3, Option<(Id, u32)>)>,
+}
+
+impl Stairs {
+    fn new(who: &[(Id, Size, usize)]) -> Stairs {
+        let (mut town, nodes) = town_named();
+        town.prepare_classes([Size::Small, Size::Standard, Size::Medium])
+            .expect("the ground of each size");
+        let floors = ["building/floor-0", "building/floor-1"].map(|n| nodes[n]);
+        let way = way(&town, sim::links::Kind::Stairs, floors, [1_500, 1_500]);
+        let placed: Vec<_> = (who.iter())
+            .map(|&(who, size, side)| {
+                let frame = Frame {
+                    node: way.nodes[side],
+                    slot: None,
+                };
+                let floor = &town.surfaces_for(size).expect("its ground")[&way.nodes[side]];
+                let (_, at) = floor.nearest(way.off[side]).expect("ground there");
+                let body = floor.place(who, frame, at, Quat::IDENTITY);
+                (size, body.expect("it stands"))
+            })
+            .collect();
+        let mut b = Bodies::new(town, TICK).expect("the bodies");
+        for (size, body) in placed {
+            let build = Build {
+                size,
+                ..Build::STANDARD
+            };
+            b.add_body_built(humanoid(), body, build).expect("a body");
+        }
+        Stairs {
+            b,
+            way,
+            ground: nodes["ground"],
+            order: 1_000,
+            was: BTreeMap::new(),
+        }
+    }
+
+    /// `who` is sent to the point off the `side` end of the stairs, `aside` µm beside it.
+    fn send(&mut self, who: Id, side: usize, aside: i64) -> Id {
+        self.order += 1;
+        let to = self.way.off[side];
+        let ask = Ask::Walk {
+            node: self.way.nodes[side],
+            point: Some(Vec3::new(to.x, to.y, to.z + aside)),
+            gait: None,
+        };
+        let begun = self.b.start(vec![(
+            id(self.order),
+            Asked {
+                body: who,
+                actor: Actor::Soul(who),
+                ask,
+                fallbacks: Vec::new(),
+            },
+        )]);
+        for (order, how) in begun {
+            assert!(order != id(self.order) || how.is_ok(), "begun: {how:?}");
+        }
+        id(self.order)
+    }
+
+    /// One tick, in which nobody jumps and nobody on the stairs is set back; the orders it ended.
+    fn tick(&mut self) -> Vec<(Id, Result<(), String>)> {
+        let ended = self.b.step(self.b.runner.now + TICK);
+        self.b.start(Vec::new());
+        let c = &self.b.runner.controller;
+        for who in c.ids().collect::<Vec<_>>() {
+            let pose = c.body(who).expect("a body").pose;
+            let at = (self.b.town)
+                .seen_from(pose.frame.node, pose.position, self.ground)
+                .expect("one world");
+            let on = c.crossing(who);
+            if let Some((p, before)) = self.was.insert(who, (at, on)) {
+                let moved = [at.x - p.x, at.y - p.y, at.z - p.z].map(i128::from);
+                let moved = moved.iter().map(|d| d * d).sum::<i128>().isqrt() as i64;
+                assert!(moved <= MOST, "{who:?} jumped {} mm", moved / 1000);
+                if let (Some(a), Some(b)) = (before, on) {
+                    assert!(a.0 != b.0 || a.1 <= b.1, "{who:?} set back: {a:?} {b:?}");
+                }
+            }
+        }
+        ended.into_iter().collect()
+    }
+
+    fn until(&mut self, order: Id) -> Result<(), String> {
+        let from = self.b.runner.now;
+        while self.b.runner.now - from < LONG {
+            if let Some((_, how)) = self.tick().into_iter().find(|(o, _)| *o == order) {
+                return how;
+            }
+        }
+        Err("no end".into())
+    }
+
+    fn on_stairs(&self, who: Id) -> bool {
+        self.b.runner.controller.carrying(who).is_some()
+    }
+}
+
+/// At every tick of the way over the stairs and a few before and after, up and down, three sizes of body are sent again:
+/// to where they were going, to a place beside it, or back. Each order arrives.
+#[test]
+fn an_order_at_any_point_of_a_staircase_arrives() {
+    let who = id(100);
+    let (mut asked, mut refused) = (0, Vec::new());
+    for size in [Size::Small, Size::Standard, Size::Medium] {
+        let mut s = Stairs::new(&[(who, size, 0)]);
+        for from in [0, 1] {
+            let to = 1 - from;
+            // The ticks of a walk left alone in which it is on the stairs.
+            let first = s.send(who, to, 0);
+            let (mut n, mut on) = (0usize, Vec::new());
+            while !s.tick().iter().any(|(o, _)| *o == first) {
+                n += 1;
+                if s.on_stairs(who) {
+                    on.push(n);
+                }
+            }
+            let (start, end) = (on[0] - 3, on[on.len() - 1] + 3);
+            let back = s.send(who, from, 0);
+            assert_eq!(s.until(back), Ok(()), "{size:?} back to {from}");
+            // The standard body at every tick, the others at every third.
+            let every = if size == Size::Standard { 1 } else { 3 };
+            for at in (start..=end).step_by(every) {
+                for (side, aside) in [(to, 0), (to, 600_000), (from, 0)] {
+                    s.send(who, to, 0);
+                    for _ in 0..at {
+                        s.tick();
+                    }
+                    let again = s.send(who, side, aside);
+                    asked += 1;
+                    if let Err(e) = s.until(again) {
+                        refused.push(format!("{size:?} from {from} at tick {at}: to {side}: {e}"));
+                    }
+                    let back = s.send(who, from, 0);
+                    assert_eq!(s.until(back), Ok(()), "{size:?} back to {from}");
+                }
+            }
+        }
+    }
+    println!("{asked} orders on the stairs, {} refused", refused.len());
+    assert!(refused.is_empty(), "{} of {asked}: {refused:#?}", refused.len());
+}
+
+/// Two go over the stairs from both ends, each sent again and again to where it is going: both arrive, and no order is
+/// refused on the way.
+#[test]
+fn two_sent_again_and_again_on_a_staircase_both_arrive() {
+    let (a, b) = (id(100), id(101));
+    for every in [1, 2, 5, 13] {
+        let mut s = Stairs::new(&[(a, Size::Standard, 0), (b, Size::Medium, 1)]);
+        let (mut up, mut down) = (s.send(a, 1, 600_000), s.send(b, 0, 600_000));
+        let (mut n, mut ended) = (0, Vec::new());
+        let (mut done, mut orders) = ([false; 2], 2);
+        while done != [true; 2] && n < LONG / TICK {
+            n += 1;
+            for (o, how) in s.tick() {
+                done[0] |= o == up && how.is_ok();
+                done[1] |= o == down && how.is_ok();
+                ended.push(how);
+            }
+            if n % every == 0 {
+                if !done[0] && s.on_stairs(a) {
+                    up = s.send(a, 1, 600_000);
+                    orders += 1;
+                }
+                if !done[1] && s.on_stairs(b) {
+                    down = s.send(b, 0, 600_000);
+                    orders += 1;
+                }
+            }
+        }
+        let refused: Vec<_> = (ended.iter().filter_map(|e| e.as_ref().err()))
+            .filter(|e| e.contains("off-ground"))
+            .collect();
+        println!("sent again every {every} ticks: {orders} orders, {} refused", refused.len());
+        assert!(refused.is_empty(), "every {every}: {refused:?}");
+        assert_eq!(done, [true; 2], "both arrive, sent again every {every} ticks");
+    }
+}

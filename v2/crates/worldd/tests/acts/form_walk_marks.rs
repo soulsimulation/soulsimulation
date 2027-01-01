@@ -192,3 +192,50 @@ fn i7273_a_form_walk_takes_its_turn_on_a_narrow_stair_as_a_plain_walk_does() {
         "a form's walk takes its turn on the stair as a plain walk does"
     );
 }
+
+/// An act whose approach is asked for while the world carries the Soul down the stairs: how it ended, for the tick it
+/// was sent at.
+fn play_sent_at(tick: u64) -> Answered {
+    let run = lockstep_with(on_the_stair);
+    let send = |tick, sequence, verb: &str, target, parameters, reply| {
+        let bytes = intent_bytes(w1(), sequence, verb, target, parameters);
+        let event = answers::Event::ArrivalAt { tick, bytes, reply };
+        run.world.events.send(event).unwrap();
+    };
+    let (walk, play) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+    let by = Vec3::new(circle_at().x, 0, circle_at().z - 600_000);
+    send(1, 1, "test:walk", Some(ground()), point(by), walk.0);
+    let place = p(&[(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"place".to_vec()),
+            Value::Bytes(b"circle".to_vec()),
+        ])]),
+    )]);
+    send(tick, 2, "test:play", Some(circle()), place, play.0);
+    let (done, ran) = std::sync::mpsc::channel();
+    let event = answers::Event::RunTo { tick: 1600, done };
+    run.world.events.send(event).unwrap();
+    ran.recv().unwrap();
+    let ends: Vec<_> = (play.1.try_iter())
+        .filter(|f| answers::progress_of(f).is_none())
+        .collect();
+    run.stop();
+    assert_eq!(ends.len(), 1, "one final answer");
+    answer_in(&ends[0])
+}
+
+/// An act sent while its Soul is carried over the stairs, at any moment of them, is planned from where it lands: each
+/// one is done, as one sent on a floor is.
+#[test]
+fn an_act_sent_on_the_stairs_is_done() {
+    let mut not_done = Vec::new();
+    for tick in (20..200).step_by(6) {
+        let how = play_sent_at(tick);
+        println!("sent at tick {tick}: {how:?}");
+        if how.1.is_err() {
+            not_done.push((tick, how));
+        }
+    }
+    assert!(not_done.is_empty(), "{not_done:#?}");
+}
