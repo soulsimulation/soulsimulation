@@ -176,7 +176,9 @@ export class SceneReader {
         // (a room hangs on a floor of a building, a place outside on the ground itself: from outside nobody knows a scene by a room)
         const on = n.parent ? nodes.get(n.parent) : undefined, open = !on?.parent || !nodes.get(on.parent)?.parent;
         if (n.outline && n.outline.length >= 3) {
-          const o = placedOf(nodes, n.id)?.p ?? [0, 0, 0], outline = n.outline.map((q) => [q[0]! / 1000 + o[0], q[1]! / 1000 + o[2]]);
+          const placed = placedOf(nodes, n.id), o = placed?.p ?? [0, 0, 0], c = Math.cos(placed?.yaw ?? 0), s = Math.sin(placed?.yaw ?? 0);
+          // (a house stands turned, and its rooms with it)
+          const outline = n.outline.map(([a, b]) => [(a! * c + b! * s) / 1000 + o[0], (b! * c - a! * s) / 1000 + o[2]]);
           const xs = outline.map((q) => q[0]!), zs = outline.map((q) => q[1]!), w = Math.max(...xs) - Math.min(...xs), d = Math.max(...zs) - Math.min(...zs);
           this.areas.push({ name, at: [(Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...zs) + Math.min(...zs)) / 2], outline, half: [w / 2, d / 2], size: w * d, open, from: open ? -Infinity : o[1] - .5, to: open ? Infinity : o[1] + Number(n.fields?.[9] ?? 3000) / 1000 });
         } else { const q = placedOf(nodes, n.id)?.p; if (q) this.areas.push({ name, at: [q[0], q[2]], outline: null, half: [0, 0], size: 0, open, from: -Infinity, to: Infinity }); }

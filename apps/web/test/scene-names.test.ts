@@ -120,6 +120,9 @@ test('read from the stream: near a place outside, never near a room; a region on
 test('read from the stream: of two rooms one above the other, the one whose floor and ceiling hold them', () => {
   const rows = [{ id: 'top', kind: 'x:t' }, { id: 'ground', kind: 'x:a', parent: 'top' }, { id: 'house', kind: 'x:h', parent: 'ground' }, { id: 'f0', kind: 'x:f', parent: 'house' }, { id: 'f1', kind: 'x:f', parent: 'house' },
     { id: 'living', kind: 'x:r', parent: 'f0', placeName: 'Living room', outline: box(0, 0, 4), fields: { 9: 2600 } }, { id: 'bed', kind: 'x:r', parent: 'f1', pos: [0, 2_900_000, 0], placeName: 'Bedroom', outline: box(0, 0, 2), fields: { 9: 2600 } }, body('a', 'Ada')];
-  const where = (y: number) => read(rows, ['a'], { a: { p: [1, y, 1] } }).place;
+  const where = (y: number, x = 1, z = 1, all: Record<string, unknown>[] = rows) => read(all, ['a'], { a: { p: [x, y, z] } }).place;
   assert.equal(where(.1), 'Living room', 'the smaller room is above them'); assert.equal(where(1.7), 'Living room'); assert.equal(where(2.9), 'Bedroom');
+  // a long room in a house that stands turned by an eighth
+  const turned = rows.map((r) => r.id === 'house' ? { ...r, rot: [992_008_094, 0, 410_903_207, 0] } : r.id === 'living' ? { ...r, outline: [[-9000, -1000], [9000, -1000], [9000, 1000], [-9000, 1000]] } : r);
+  assert.equal(where(.1, 5, -5, turned), 'Living room'); assert.equal(where(.1, 5, 5, turned), undefined); assert.equal(where(.1, 7, 0, turned), undefined);
 });
