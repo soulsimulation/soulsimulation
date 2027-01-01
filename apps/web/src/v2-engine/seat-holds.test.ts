@@ -126,7 +126,7 @@ for (const [what, e, goes, slots] of [['a merry-go-round over a whole turn', car
           const { who, at, on } = see(s);
           views.setFrame([{ id: 'rider', p: who.p, yaw: who.yaw, walk: 0, walkDist: 0, activity: 'sit', baseActivity: 'sit', seatHeight: who.state.seatHeight, activityAge: 9 + s, ...on } as unknown as SampledHuman], 9 + s); views.render(1);
           if (n < 15) continue; // the first second: the hands are on their way
-          for (const arm of views.bones('rider').rider.arms as { side: 'left' | 'right'; palm: P3 }[]) far[when].push(new THREE.Vector3(...arm.palm).distanceTo(at(c[arm.side])));
+          for (const arm of views.bones('rider').rider.arms) far[when].push(new THREE.Vector3(...arm.palm as P3).distanceTo(at(c[arm.side])));
         } } finally { views.clear(); }
       }
       const cm = (x: number[]) => `${(Math.min(...x) * 100).toFixed(1)} to ${(Math.max(...x) * 100).toFixed(1)} cm`;
