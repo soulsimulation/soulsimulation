@@ -6,6 +6,7 @@
 //
 //   node tools/check/docs/lint.mjs [--dir docs/site]     exit 0 clean, 1 with one line per problem
 import { isMain } from '../../lib/is-main.mjs';
+import { help } from '../../lib/help.mjs';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -143,6 +144,7 @@ export function lintTree(dir = SITE) {
 }
 
 if (isMain(import.meta.url)) {
+  help(import.meta.url);
   const i = process.argv.indexOf('--dir');
   if (i > 0 && !process.argv[i + 1]) { console.error('usage: node tools/check/docs/lint.mjs [--dir <docs dir>]'); process.exit(2); }
   const dir = i > 0 ? resolve(process.argv[i + 1]) : SITE;

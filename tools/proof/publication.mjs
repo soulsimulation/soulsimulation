@@ -6,6 +6,7 @@
 // so was not checked. The client's `develop outgoing` holds the same rule for a contributor's computer
 // (soulsimulation/soul, src/develop/private.mjs): change a shape in both.
 import { isMain } from '../lib/is-main.mjs';
+import { help } from '../lib/help.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { SCRUB_RULES, privateIPv4 } from '../../.github/scripts/guards.mjs';
@@ -137,6 +138,7 @@ const LINES_SAID = 10;
 const at = ({ rule, lines }) => (lines.length ? `${rule} (line${lines.length > 1 ? 's' : ''} ${lines.slice(0, LINES_SAID).join(', ')}${lines.length > LINES_SAID ? ` and ${lines.length - LINES_SAID} more` : ''})` : `${rule} (across lines)`);
 
 if (isMain(import.meta.url)) {
+  help(import.meta.url);
   const files = process.argv.slice(2);
   if (!files.length) { console.error('usage: publication.mjs <outgoing.md> <proof.json> ...'); process.exitCode = 2; }
   else {

@@ -18,6 +18,7 @@
 // The look gate draws `looks.shape`. A kind with no shape (look.mjs's `defOf` finds nothing to draw) waits for one
 // rather than failing; every other look error fails. Sheets go to --out (default .local/look/<time>); look at them, never commit them.
 import { isMain } from '../lib/is-main.mjs';
+import { help } from '../lib/help.mjs';
 import {existsSync, readFileSync} from 'node:fs';
 import {join, relative, resolve} from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -171,4 +172,4 @@ export function main(argv) {
   return v.error ? 2 : v.ok ? 0 : 1;
 }
 
-if (isMain(import.meta.url)) process.exitCode = main(process.argv.slice(2));
+if (isMain(import.meta.url)) { help(import.meta.url); process.exitCode = main(process.argv.slice(2)); }
