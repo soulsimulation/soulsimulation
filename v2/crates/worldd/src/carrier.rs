@@ -247,6 +247,11 @@ impl Leads {
         }
     }
 
+    /// How far its front is ahead of its middle, which is what comes to where it is steered.
+    pub fn ahead(&self) -> i64 {
+        self.hull.map_or(0, |h| h.half[1])
+    }
+
     /// Where a steer toward `to` ends as far as the water alone says, all of a boat on it: there, or short of the first
     /// shore on the way; or why it goes nowhere. What stands in the way is told when it is steered ([`Leads::steer`]).
     pub fn to(&self, to: [i64; 2]) -> R<Vec3> {

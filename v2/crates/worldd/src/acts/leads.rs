@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const NAMED: usize = 3;
 /// The most places asked about, nearest first.
 const ASKED: usize = 256;
-/// How near the place it is steered to a boat's way ends for it to be told as one it reaches, µm: a boat keeps
+/// How near the place it is steered to a boat's bow comes for it to be told as one it reaches, µm: a boat keeps
 /// [`SHORT_OF_SHORE`] off, and its way is looked at every metre.
 const REACHED: i64 = SHORT_OF_SHORE + 1_000_000;
 /// How far its way there takes it at least for a place to be named, µm: nearer, it lies at that place already, and a steer
@@ -171,6 +171,7 @@ impl Acts {
             }
         };
         let mut ends = vec![[leads.here.x, leads.here.z]];
+        let reached = REACHED + leads.ahead();
         self.places_about(tree, body, (vehicle, entry), (about, |_: &_| true), now)
             .take(ASKED)
             .filter(|p| {
@@ -178,7 +179,7 @@ impl Acts {
                     return false;
                 };
                 let off = |p: [i64; 2]| (end.x - p[0]).abs().max((end.z - p[1]).abs());
-                let new = off(p.to) <= REACHED && ends.iter().all(|&p| off(p) >= MOVES);
+                let new = off(p.to) <= reached && ends.iter().all(|&p| off(p) >= MOVES);
                 if new {
                     ends.push([end.x, end.z]);
                 }
