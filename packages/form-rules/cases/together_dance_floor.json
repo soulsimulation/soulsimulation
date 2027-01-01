@@ -1,6 +1,6 @@
 {
   "format": "souls-form-cases/1",
-  "about": "eden:dance_floor (#6220, its playing revision): one DJ at the deck, up to 120 dancers on the floor. A case where every need of each form is met, and one per need unmet (the deck taken; leaving the deck while the music plays; already a dancer, as one who walked off without leaving the dance; every place on the floor taken).",
+  "about": "eden:dance_floor (#6220, its playing revision): one DJ at the deck, up to 120 dancers on the floor. A case where every need of each form is met, and one per need unmet (the deck taken; leaving the deck while the music plays; every place on the floor taken). A dancer a few steps off the floor is given a place again (#8136).",
   "cases": [
     {
       "name": "play_the_deck_every_need_met",
