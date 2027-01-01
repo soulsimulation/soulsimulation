@@ -52,7 +52,7 @@ node tools/playtest/arena/new-engine/old-page.mjs
 
 The last command builds the engine the first time, starts one small world and prints `ready` and its address: open
 it. Details, environment variables and other worlds are in
-[local world](docs/development/local-world.md); the repository map is in [docs/README.md](docs/README.md).
+[local world](docs/development/local-world.md); the folders are in the [repository map](docs/repository-map.md).
 
 ## An add-on: a change for the worlds that want it
 

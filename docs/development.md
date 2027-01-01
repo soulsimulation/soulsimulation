@@ -1,7 +1,7 @@
 # Development
 
-From nothing to one running test, a local world, and your change in it. The folders are listed in the
-[documents' index](README.md), the page's own in [apps/web/README.md](../apps/web/README.md).
+From nothing to one running test, a local world, and your change in it. The folders are in the
+[repository map](repository-map.md), the page's own in [apps/web/README.md](../apps/web/README.md).
 
 | When you want to… | Open |
 |---|---|
