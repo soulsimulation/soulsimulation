@@ -241,6 +241,7 @@ void test('nothing of a wood is made before the first picture stands; then its p
     for (let i = 0; i < 20; i++) { const p = picture(); assert.ok(p.old.every((w) => w === p.old[0] && w > 0)); await wait(5); }
     assert.equal(v.drawn(), undefined, 'nothing is grown behind the card'); assert.deepEqual(asked, []);
     arrivalMark('first-live-frame');
+    for (let i = 0; i < 30; i++) { assert.ok(picture().old.every((w) => w > 0)); await wait(5); } assert.deepEqual(asked, [], 'nor while the page does its own first work'); arrivalMark('ground-light-whole');
     for (let i = 0; i < 4000 && !asked.length; i++) { await wait(1); assert.ok(picture().old.every((w) => w > 0)); }
     await wait(60); assert.ok(picture().grown.every((w) => !w), 'not linked yet'); assert.equal(copies(v.clay), 30);
     linked.add('grown, plain'); const revision = v.instancer.revision, began: number[] = [], full = picture().old[0]; let last = all.map(() => 0), p = picture();

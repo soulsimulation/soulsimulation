@@ -29,7 +29,7 @@ import { pickLevel } from './detail-levels.ts';
 import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { settlesWith } from '../../gen-mesh/gltf-assets.ts';
 import { lookMatches } from './groups/subjects.ts';
-import { arrivalOver } from '../../start/arrival-marks.ts';
+import { arrivalOver, whenMarked } from '../../start/arrival-marks.ts';
 import { BAKE_REVISION_MS, type TownShadow } from '../SunShadowCache.ts';
 import { BEHIND_MS, behindCard } from './behind-card.ts';
 import { GrowAway } from './growth/away.ts';
@@ -430,6 +430,12 @@ const SHADES_MS = 1500;
 /** Then the crowns go by the kept shadow maps, over so many seconds, once these hold them and not the published ones; no longer than this after the change, ms. */
 const BY_MAPS = 1.5, MAPS_MS = 20_000;
 
+/** What woods wear is made once the page has done its own first work: so long after the ground holds its light, or, where none does, after the first picture. */
+const CALM_MS = 1200, CALM_MOST_MS = 9000;
+/** When the ground held its light, and when the first picture stood, ms. */
+let lit = 0, stood = 0; void whenMarked('ground-light-whole').then(() => { lit = performance.now(); });
+const calm = () => { if (!arrivalOver()) return false; const now = performance.now(); stood ||= now; return lit > 0 && now - lit > CALM_MS || now - stood > CALM_MOST_MS; };
+
 /** One material each: near ones are drawn in one batch, far ones as copies, and a material that serves both changes its program at every draw. */
 type Surfaces = Record<'patterned' | 'near' | 'far', THREE.MeshStandardMaterial>;
 const surface = (name: string, plain = false) => Object.assign(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 }), { name, userData: { [GROWN]: true, ...(plain && { [GROWN_PLAIN]: true }) } });
@@ -455,8 +461,8 @@ export function grownPlants(): LookFrame {
   };
   /** Every pool of a kind that is to be grown, from the moment it holds a plant; and a while of growing. True: there is more to draw. */
   const tend = (instancer: EntityInstancer, shot: boolean, until: number) => {
-    // those of woods are many and large: nothing of them is made before the first picture stands
-    const over = shot || arrivalOver(), may = (rule: GrownKind) => over || !rule.woods; if (over && !began) { began = true; seen = -1; }
+    // those of woods are many and large: nothing of them is made before the page is calm
+    const over = shot || calm(), may = (rule: GrownKind) => over || !rule.woods; if (over && !began) { began = true; seen = -1; }
     surfaces ??= { patterned: surface('grown'), near: surface('grown, plain', true), far: surface('grown, far', true) };
     if (seen !== instancer.revision) for (const pool of instancer.placed()) {
       if (kinds.has(pool.key) || !pool.slots.size) continue;
