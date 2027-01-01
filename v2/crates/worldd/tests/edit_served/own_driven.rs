@@ -286,7 +286,7 @@ const JETTY: &str = r#"{"format":"souls-entry/1","kind":"yard:jetty","owner":"th
 /// before a jetty across its way; one with another boat right in front of it is told which, and goes past beside it.
 #[test]
 fn a_boat_keeps_clear_with_its_whole_width_and_length() {
-    let y = seeded("own-barge");
+    let y = seeded_for("own-barge", 2);
     let _server = y.serve();
     let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
     let [x, z] = MOORED;
