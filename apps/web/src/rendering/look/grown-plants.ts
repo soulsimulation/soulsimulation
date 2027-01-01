@@ -30,6 +30,7 @@ import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { settlesWith } from '../../gen-mesh/gltf-assets.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { arrivalOver, whenMarked } from '../../start/arrival-marks.ts';
+import { loadAlone } from '../../start/quietly.ts';
 import { BAKE_REVISION_MS, type TownShadow } from '../SunShadowCache.ts';
 import { BEHIND_MS, behindCard } from './behind-card.ts';
 import { GrowAway } from './growth/away.ts';
@@ -42,7 +43,7 @@ import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts'
 /** What grows a plant on the page itself: a file of its own, for a page without workers, one whose worker failed, and a `?shot` page,
  *  which waits for it (settlesWith) and then has all its plants in its first picture. */
 let garden: typeof import('./growth/plan.ts') | null = null;
-export const growHere = async () => garden ??= await import('./growth/plan.ts');
+export const growHere = async () => garden ??= await loadAlone(() => import('./growth/plan.ts'));   // when it does not come, the published plants stay
 if (new URLSearchParams(globalThis.location?.search ?? '').has('shot')) settlesWith(growHere());
 
 type Pool = ReturnType<EntityInstancer['placed']> extends Iterable<infer P> ? P : never;
