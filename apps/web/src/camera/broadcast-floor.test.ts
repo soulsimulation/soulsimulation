@@ -9,6 +9,7 @@ import type { MapNode } from './space-map/inputs.ts';
 import type { Vec3 } from './planner/subject.ts';
 import type { ActivityFloor } from './world-facts.ts';
 import { FLOOR } from './floor-shots.ts';
+import { FACE, hidden, type FaceBody } from './floor-face.ts';
 import { loadIndoors } from './interior-load.ts';
 
 await loadIndoors();
@@ -27,6 +28,7 @@ const node = (id: string) => id.slice(3).replace('_', '.');
 /** How far the face of `id` is turned from the camera (degrees). */
 const off = (eye: Vec3, id: string) => { const s = SEATS[id]!, a = Math.atan2(eye[2] - s.p[2], eye[0] - s.p[0]) - s.yaw; return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) * 180 / Math.PI; };
 type Shot = { t: number; lead: string; whole: boolean };
+const bodies: FaceBody[] = Object.entries(SEATS).map(([id, s]) => ({ id, p: s.p, yaw: s.yaw, sits: true }));
 
 /** The game played again and again, each turn `slow` times as long, for `seconds`: the pictures, and whose turn it is at `t`. */
 async function film(seed: number, slow: number, seconds: number): Promise<{ shots: Shot[]; turn: (t: number) => string; since: (t: number) => number }> {
@@ -40,17 +42,24 @@ async function film(seed: number, slow: number, seconds: number): Promise<{ shot
   facts.withFloor = () => ['table'];
   facts.floor = (id) => (id === 'table' ? { holders: [node(who)], all: [], kept: true, started: true, signs: [], members: ids.map((id) => ({ body: node(id), role: 'player' })) } satisfies ActivityFloor : null);
   const entities = Object.fromEntries(ids.map((id) => [id, { p: SEATS[id]!.p, yaw: SEATS[id]!.yaw, activity: 'sit' }])), shots: Shot[] = [];
-  let eye: Vec3 = [-4.9, 2.1, 7.3], look: Vec3 = [0, 1.4, 2.4], shown = 45, cutAt = -Infinity;
+  let eye: Vec3 = [-4.9, 2.1, 7.3], look: Vec3 = [0, 1.4, 2.4], shown = 45, cutAt = -Infinity, beat: unknown = null, set: import('./planner/planner.ts').Pose | null = null;
   for (let i = 0; i < seconds * fps; i++) {
     const t = i / fps; who = at(t).who;
     const on = stage.floors(entities, new Map(), t)[0]!;
     const out = stage.shot({ key: 'floor:table', focus: on.focus, members: on.members, tier: 1 }, { id: on.focus, entities, chunks: [], tick: t * 20, dt: 1 / fps, step: 1 / fps, fov: 45, shown, aspect: 16 / 9, roots: [] }, eye, look, t, cutAt, () => true);
-    assert.ok(out && out !== 'reject' && !('round' in out) && !out.sign, `a picture at ${t} s`);
-    const whole = 'on' in out.beat && out.beat.on === 'group';
-    if (!shots.length || out.pose.cut) { if (!whole) assert.ok(off(out.pose.eye, out.lead) <= 75, `seed ${seed}, ${t} s: ${out.lead} from ${off(out.pose.eye, out.lead)} degrees off its face`); shots.push({ t, lead: out.lead, whole }); cutAt = t; }
+    assert.ok(out && out !== 'reject' && !('round' in out), `a picture at ${t} s`);
+    const whole = 'on' in out.beat && out.beat.on === 'group', cut = out.sign ? out.beat !== beat : out.pose.cut; beat = out.beat;
+    // (as WorldBroadcast does: a place of its own, for the whole shot; here nothing is drawn that hides anybody)
+    if (out.sign && cut) { const q = stage.signPose(out.sign, 16 / 9, [], () => true, () => Infinity); assert.ok(q, `a place at ${t} s`); set = { ...out.pose, ...q }; }
+    const pose = out.sign ? set! : out.pose;
+    if (!shots.length || cut) {
+      assert.ok(out.sign, 'four round a table are filmed from near');
+      if (!whole) { assert.ok(off(pose.eye, out.lead) <= 60, `seed ${seed}, ${t} s: ${out.lead} from ${off(pose.eye, out.lead)} degrees off its face`); assert.ok(!hidden(pose.eye, bodies.find((b) => b.id === out.lead)!, bodies), 'no head before the face'); assert.ok(Math.hypot(pose.eye[0] - SEATS[out.lead]!.p[0], pose.eye[2] - SEATS[out.lead]!.p[2]) <= Math.max(...FACE.far) + .01); }
+      shots.push({ t, lead: out.lead, whole }); cutAt = t;
+    }
     // (a turn that passes while all are in the picture changes its lead, not the picture)
     else if (!whole) assert.equal(out.lead, shots.at(-1)!.lead, `seed ${seed}, ${t} s: another is meant, and no cut shows them`);
-    eye = out.pose.eye; look = out.pose.look; shown = out.pose.fov;
+    eye = pose.eye; look = pose.look; shown = pose.fov;
   }
   return { shots, turn: (t) => at(t).who, since: (t) => at(t).since };
 }

@@ -9,8 +9,7 @@
 // It is in the lazy camera chunk: nothing of it loads without the flag.
 import type { Pose } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
-import type { FloorPage, FloorOn } from './floor-page.ts';
-import type { ActivityFloor } from './world-facts.ts';
+import type { FloorPage, FloorOn, FloorSign } from './floor-page.ts';
 import { GroupFinder, type Group } from './planner/subject-group.ts';
 import { NewFollow, entityFor, groupsIn, nodeFor, type Entity, type PlanFrame } from './follow-page.ts';
 import { freshOpening, inView, Programme, Trajectories, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
@@ -26,7 +25,7 @@ import { errorText } from '../start/retry-import.ts';
  *  the stage's own move on the planner's pose, else (#6512) the planner's arc or push round a still subject, asked by the
  *  stage and taken this beat. */
 export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: MoveKind | 'arc' | 'push' | null; souls: string[]; scale?: Scale; /** a wide whose people fill more than a wide's share: it still counts as one */ wide?: true;
-  /** #10938: a face that shows something new (a hall's screen): the caller finds the place it is read from in the drawn scene (`pose` is none), or refuses it (`unread`). */ sign?: ActivityFloor['signs'][number] };
+  /** #10938: a face that shows something new (a hall's screen): the caller finds the place it is read from in the drawn scene (`pose` is none), or refuses it (`unread`). */ sign?: FloorSign };
 /** #6577: a beat that is a move round the story (`move: 'round'`): reported, not planned; the caller films it with the
  *  group tracker (broadcast-tracking.ts), or refuses it (`refuse`). `souls`: the scene's Souls drawn, its focus first. */
 export type StageRound = { round: Step; lead: string; souls: string[] };
@@ -212,7 +211,8 @@ export class BroadcastStage {
       !!story && this.tellAll !== null && !this.tellAll.some((s) => s.key === story));
     if (seq) { seq.hold = this.arriving; seq.stays = this.stays; }
     // #10938: an activity whose facts say who has the floor is covered by them (floor-shots.ts), not by the timetable
-    const held = choice.key.startsWith('floor:') ? (this.floor?.beat(choice, group, { speaking, acting: talk?.acting ?? new Map(), gesture: (id) => !!this.floorMade?.gestures(f.entities[id]?.activity) }, now, lastCutAt) ?? null) : undefined;
+    // (`.3`: the planner's own count of time may be a hair behind, and a cut asked at the very moment it is allowed became a pan to somebody's back)
+    const held = choice.key.startsWith('floor:') ? (this.floor?.beat(choice, group, { speaking, acting: talk?.acting ?? new Map(), entities: f.entities }, now, lastCutAt + .3) ?? null) : undefined;
     if (held?.sign) {
       if (this.beat !== held.beat) { this.follow.release(); this.moves.reset(); this.planned = this.moved = this.near = this.nearBy = this.nearOff = null; this.rounded = false; }
       this.signed = true; this.beat = held.beat; this.shownKey = choice.key;

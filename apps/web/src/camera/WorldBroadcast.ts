@@ -980,7 +980,7 @@ export class WorldBroadcast {
     }
     const { eye, look, fov } = this.signOn!.pose;
     this.round = null; this.lastTick = tick; this.opening = null; this.blank = null; this.staged = s.lead; this.lastBeat = null;
-    this.framing = { path: 'planner', id: `${choice.key}|sign|${s.beat.why}`, cut, key: choice.key, why: choice.why ?? s.beat.why, tier: choice.tier ?? null, ask: 'M', beat: s.beat.why, souls: [], move: 'still' };
+    this.framing = { path: 'planner', id: `${choice.key}|sign|${s.beat.why}`, cut, key: choice.key, why: choice.why ?? s.beat.why, tier: choice.tier ?? null, ask: 'M', beat: s.beat.why, souls: s.souls, move: 'still' };
     return { pose: { position: [...eye], target: [...look], fov } as CameraPose, shot: `${choice.label}:sign`, planned: { shot: 'sign', reason: 'sign', high: false, cut } };
   }
   /** #6505: a held view is the framing already open (no record of its own). */
