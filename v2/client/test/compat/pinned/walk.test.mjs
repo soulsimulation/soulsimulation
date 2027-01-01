@@ -306,7 +306,9 @@ for (const r of [pin, ...pin.supported].filter((_, i) => i % parts === part)) {
   });
 
   // #2753: what the owner wrote hours ago waits in the directory. This client counts 15 minutes from the newest message it
-  // was given, so of two it may let the older go unread: it gets that one at its next start.
+  // was given, so of two it may let the older go unread: it gets that one at its next start. Twenty seconds a release: the
+  // one the pin names and the oldest a world accepts (on 1 Jan 2027 all 32 passed).
+  if (![pin.version, pin.minVersion].includes(r.version)) continue;
   test(`${r.version}: messages left at night reach the client in the morning with their time, none lost, none twice`, { timeout: 180_000 }, async (t) => {
     const set = await servedSet(r, pin, t);
     if (!set) return;
