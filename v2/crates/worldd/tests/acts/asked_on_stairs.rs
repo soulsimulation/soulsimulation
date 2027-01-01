@@ -70,10 +70,14 @@ impl Stairs {
     /// `who` stands at the `side` end of the stairs itself, `aside` µm beside its middle.
     fn stands_at_end(&mut self, who: Id, side: usize, aside: i64) {
         let (node, end) = (self.way.nodes[side], self.way.ends[side]);
-        let floor = &self.b.town.surfaces_for(Size::Standard).expect("its ground")[&node];
-        let (_, at) = (floor.nearest(Vec3::new(end.x, end.y, end.z + aside))).expect("ground there");
+        let ground = self.b.town.surfaces_for(Size::Standard);
+        let floor = &ground.expect("its ground")[&node];
+        let near = floor.nearest(Vec3::new(end.x, end.y, end.z + aside));
+        let (_, at) = near.expect("ground there");
         let body = floor.place(who, Frame { node, slot: None }, at, Quat::IDENTITY);
-        (self.b.add_body_built(humanoid(), body.expect("it stands"), Build::STANDARD)).expect("a body");
+        let body = body.expect("it stands");
+        let added = self.b.add_body_built(humanoid(), body, Build::STANDARD);
+        added.expect("a body");
     }
 
     /// `who` has both hands full, as the world says it before each tick.
@@ -242,11 +246,15 @@ fn one_waiting_to_land_is_sent_again() {
         for wait in [0, 5, 15, 30] {
             for (side, aside) in [(1 - from, 0), (1 - from, 600_000), (from, 0)] {
                 let mut s = Stairs::new(&[(who, Size::Standard, from)]);
+                s.send(who, 1 - from, 0);
+                // They come to its end once it is on the stairs: before, it would not have set out.
+                while s.was.get(&who).is_none_or(|(_, on)| on.is_none()) {
+                    s.tick();
+                }
                 for (k, other) in others.into_iter().enumerate() {
                     s.stands_at_end(other, 1 - from, (k as i64 - 1) * 600_000);
                 }
                 s.b.runner.holders(others.into());
-                s.send(who, 1 - from, 0);
                 // On the stairs and no further than a tick ago: it waits.
                 let mut last = None;
                 for _ in 0..LONG / TICK {
@@ -264,9 +272,10 @@ fn one_waiting_to_land_is_sent_again() {
                 waited += usize::from(on);
                 let again = s.send(who, side, aside);
                 let how = s.until(again);
-                println!("from {from}, {wait} ticks into the wait ({on}), to {side} {aside}: {how:?}");
+                println!("from {from}, {wait} ticks on ({on}), to {side} {aside}: {how:?}");
                 let why = how.err().unwrap_or_default();
-                assert!(!why.contains("off-ground") && !why.contains("no-way"), "{why}");
+                let where_it_is = why.contains("off-ground") || why.contains("no-way");
+                assert!(!where_it_is, "{why}");
                 assert!(!s.on_stairs(who), "it landed");
             }
         }
