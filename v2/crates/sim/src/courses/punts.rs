@@ -645,7 +645,10 @@ pub fn reach_whole(
         .map(|side| [-part(d[1], side), part(d[0], side)])
         .collect();
     let mut afloat = vec![false; sides.len()];
-    let waters = about(waters, round([from.x, from.z], ahead(far.0.max(0)), half + front + LANE));
+    let waters = about(
+        waters,
+        round([from.x, from.z], ahead(far.0.max(0)), half + front + LANE),
+    );
     let shore = |w: &Water| w.ring.len() as i64 + PIECE * w.line.len() as i64;
     let row = (lanes + 1) * (1 + waters.iter().map(shore).sum::<i64>() / SHORE);
     let last = far.0 + front;
@@ -935,7 +938,14 @@ mod tests {
         let (small, long) = (hull(1_300, 3_200), hull(2_100, 12_000));
         let go = |w: &Water, from: Vec3, to: Xz, h: Hull, boxes: &[&Solid]| {
             let looks = Cell::new(LOOKS);
-            reach_whole((std::slice::from_ref(w), None, None), from, to, h, boxes, &looks)
+            reach_whole(
+                (std::slice::from_ref(w), None, None),
+                from,
+                to,
+                h,
+                boxes,
+                &looks,
+            )
         };
         let from = Vec3::new(8 * m, m, 6 * m);
         // The small one, everywhere the line went: to the same place, or short of a bank its bow or its side would touch.
@@ -1048,7 +1058,12 @@ mod tests {
             width: 5 * m,
             level,
         };
-        let river = vec![[-90 * m, 3 * m], [30 * m, 9 * m], [31 * m, -40 * m], [-90 * m, -30 * m]];
+        let river = vec![
+            [-90 * m, 3 * m],
+            [30 * m, 9 * m],
+            [31 * m, -40 * m],
+            [-90 * m, -30 * m],
+        ];
         let all = [water(shore, Vec::new(), m), water(Vec::new(), river, 2 * m)];
         let (mut wet, mut dry, mut fewer) = (0, 0, 0);
         for at in 0..64i64 {
@@ -1065,7 +1080,10 @@ mod tests {
                 }
             }
         }
-        assert!(wet > 1_000 && dry > 1_000 && fewer > 40, "{wet} {dry} {fewer}");
+        assert!(
+            wet > 1_000 && dry > 1_000 && fewer > 40,
+            "{wet} {dry} {fewer}"
+        );
     }
 
     /// #11169: however large a hull is and however far it is to go, one look takes no more than what is left to look at, and
@@ -1108,7 +1126,10 @@ mod tests {
                 let end = end.unwrap_or_else(|why| panic!("{wide} by {long} m: {why:?}"));
                 assert!(took <= LOOKS + wide + 2, "{wide} by {long} m: {took}");
                 let least = if long == 4 { 890 } else { 5 };
-                assert!(end >= least && end + long / 2 < 900, "{wide} by {long} m: {end} m");
+                assert!(
+                    end >= least && end + long / 2 < 900,
+                    "{wide} by {long} m: {end} m"
+                );
             }
         }
         // One that is larger than any that is steered is said to be too much to look at, never to be ashore.

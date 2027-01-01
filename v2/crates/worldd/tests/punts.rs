@@ -133,7 +133,10 @@ fn room(
     }
     let tops = town.open_ground().and_then(|(_, tops)| tops);
     let tops = tops.as_deref().or(terrain.as_ref());
-    let (x, z) = ((line.x - here.x) as f64 / could, (line.z - here.z) as f64 / could);
+    let (x, z) = (
+        (line.x - here.x) as f64 / could,
+        (line.z - here.z) as f64 / could,
+    );
     let at = |ahead: f64, side: f64| {
         [
             here.x + (x * ahead - z * side) as i64,
@@ -253,11 +256,19 @@ fn eden_boats_and_the_ways_they_have() {
             if let Some(line) = was {
                 let hull = hulls::hull(tree, &kinds, n.id()).unwrap();
                 let end = *got.as_ref().unwrap_or(&here);
-                if let Some(free) = room((&town, &waters), (n.id(), &others), hull, (here, line, end))
+                if let Some(free) =
+                    room((&town, &waters), (n.id(), &others), hull, (here, line, end))
                 {
                     let went = (end.x - here.x) as f64 / 1e6;
-                    let why = got.as_ref().err().and_then(|w| w.as_ref().map(|w| &w.detail));
-                    println!("held {} {here:?} {}: {went} m in x, {free} more, {why:?}", name(n.id()), k * 5);
+                    let why = got
+                        .as_ref()
+                        .err()
+                        .and_then(|w| w.as_ref().map(|w| &w.detail));
+                    println!(
+                        "held {} {here:?} {}: {went} m in x, {free} more, {why:?}",
+                        name(n.id()),
+                        k * 5
+                    );
                     held.push(n.id());
                 }
             }
@@ -386,7 +397,9 @@ fn eden_boats_and_the_ways_they_have() {
         let all = |from: Vec3, far: i64| {
             (0..72).filter_map(move |k| {
                 let turn = Quat::from_yaw_mdeg(k * 5_000).unwrap();
-                let p = from.plus(turn.rotate(Vec3::new(far, 0, 0)).unwrap()).unwrap();
+                let p = from
+                    .plus(turn.rotate(Vec3::new(far, 0, 0)).unwrap())
+                    .unwrap();
                 goes((id, from), [p.x, p.z]).ok()
             })
         };
@@ -419,7 +432,8 @@ fn eden_what_a_steer_costs_by_its_size() {
         let mut entries = eden.entries.clone();
         for (kind, entry) in &mut entries {
             let Json::Obj(parts) = entry else { continue };
-            let Some((_, Json::Obj(shape))) = parts.iter_mut().find(|(k, _)| k == "geometry") else {
+            let Some((_, Json::Obj(shape))) = parts.iter_mut().find(|(k, _)| k == "geometry")
+            else {
                 continue;
             };
             for (k, v) in shape {
@@ -452,10 +466,16 @@ fn eden_what_a_steer_costs_by_its_size() {
             let mut seen = [(0, 0u128); 2];
             for &(id, here) in &boats {
                 let hull = hulls::hull(tree, &kinds, id).unwrap();
-                assert_eq!(hull.half, [wide * 500, long * 500], "its size is what is measured");
+                assert_eq!(
+                    hull.half,
+                    [wide * 500, long * 500],
+                    "its size is what is measured"
+                );
                 for k in 0..24 {
                     let turn = Quat::from_yaw_mdeg(k * 15_000).unwrap();
-                    let p = here.plus(turn.rotate(Vec3::new(1_000_000_000, 0, 0)).unwrap()).unwrap();
+                    let p = here
+                        .plus(turn.rotate(Vec3::new(1_000_000_000, 0, 0)).unwrap())
+                        .unwrap();
                     let mut best = u128::MAX;
                     let mut taken = false;
                     for _ in 0..3 {
@@ -485,7 +505,10 @@ fn eden_what_a_steer_costs_by_its_size() {
     }
     let t = std::time::Instant::now();
     sim::courses::punts::waters_of(tree, ground).unwrap();
-    println!("the waters, read at every steer: {} us", t.elapsed().as_micros());
+    println!(
+        "the waters, read at every steer: {} us",
+        t.elapsed().as_micros()
+    );
     assert!(dear.is_empty(), "over 10 ms: {dear:?}");
 }
 
@@ -496,12 +519,12 @@ fn eden_what_a_steer_costs_by_its_size() {
 #[allow(clippy::disallowed_methods)] // It times an answer; no world reads it (K7).
 fn eden_what_fifty_boats_under_way_cost_a_tick() {
     use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope};
-    use replica::world_model::Audience;
     use replica::effects::{Part, Rest};
     use replica::encode::{Value, encode};
     use replica::ids::Scope;
     use replica::pose::{Frame, Pose};
     use replica::schedule::{F_COURSE, F_STEER, course::Course};
+    use replica::world_model::Audience;
     use sim::courses::punts::{Steer, once_through};
     use std::collections::BTreeMap;
     let eden = Eden::read();
@@ -514,8 +537,18 @@ fn eden_what_fifty_boats_under_way_cost_a_tick() {
     let ground = eden.ground;
     let way = |tree: &replica::tree::Tree, id: Id, here: Vec3, k: i64| {
         let turn = Quat::from_yaw_mdeg(k * 15_000).unwrap();
-        let p = here.plus(turn.rotate(Vec3::new(40_000_000, 0, 0)).unwrap()).unwrap();
-        hulls::way(tree, about, id, (id, ground), &eden.waters, (here, [p.x, p.z]), 0)
+        let p = here
+            .plus(turn.rotate(Vec3::new(40_000_000, 0, 0)).unwrap())
+            .unwrap();
+        hulls::way(
+            tree,
+            about,
+            id,
+            (id, ground),
+            &eden.waters,
+            (here, [p.x, p.z]),
+            0,
+        )
     };
     // A rowing boat of Eden, and a way it takes.
     let (like, here, end) = (tree.children(tree.handle(ground).unwrap()).unwrap().iter())
@@ -606,7 +639,10 @@ fn eden_what_fifty_boats_under_way_cost_a_tick() {
     println!(
         "steer: 50 boats under way: {dearest} us a tick at most ({home} sent home); one steer among them {steered_at} us"
     );
-    assert!(dearest <= 1_000 && steered_at <= 10_000, "{dearest} {steered_at}");
+    assert!(
+        dearest <= 1_000 && steered_at <= 10_000,
+        "{dearest} {steered_at}"
+    );
 }
 
 /// #11169: what one look costs, by the shore it is taken against: a hull of 100 m by 25 m on a plain sea, in a lake with
@@ -640,8 +676,14 @@ fn what_a_look_costs_by_its_shore() {
     let mut dear = Vec::new();
     for (name, water) in [
         ("a sea of 8 points", water(round(8, 900), Vec::new())),
-        ("a lake of 4000 points", water(round(4_000, 900), Vec::new())),
-        ("a small lake of 4000 points", water(round(4_000, 120), Vec::new())),
+        (
+            "a lake of 4000 points",
+            water(round(4_000, 900), Vec::new()),
+        ),
+        (
+            "a small lake of 4000 points",
+            water(round(4_000, 120), Vec::new()),
+        ),
         ("a river of 400 pieces", water(Vec::new(), river)),
     ] {
         for [wide, long] in [[2, 4], [25, 100], [100, 100], [200, 200]] {

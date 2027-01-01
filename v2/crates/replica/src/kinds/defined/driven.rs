@@ -229,7 +229,13 @@ mod tests {
             assert!(r.is_ok(), "{good}: {r:?}");
         }
         let largest = r#""bounds_mm":[80000,1000,80000]"#;
-        let r = taken(cart("thing", largest, &says("deep_water", ""), "sit", steers));
+        let r = taken(cart(
+            "thing",
+            largest,
+            &says("deep_water", ""),
+            "sit",
+            steers,
+        ));
         assert!(r.is_ok(), "{r:?}");
         let anyones = steers.replace("holder", "anyone");
         let still = steers.replace(
