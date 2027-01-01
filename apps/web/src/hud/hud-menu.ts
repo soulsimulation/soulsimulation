@@ -19,6 +19,8 @@ export const MENU_TARGETS: readonly { key: string; section: MenuSection; selecto
   { key: 'claim', section: 'god', selector: '[data-god-panel-toggle]' },
   { key: 'music', section: 'music', selector: '.hud-left .navbar-audio .navbar-menu-trigger', label: 'Audio' },
   { key: 'camera', section: 'camera', selector: '.hud-camera-slot .camera-menu .navbar-menu-trigger', label: 'Camera', value: (root) => text(root, '.hud-camera-slot .camera-main span') },
+  { key: 'watch', section: 'camera', selector: '.hud-left .chat-watch', label: 'Watch' },
+  { key: 'chat', section: 'camera', selector: '.hud-left .chat-open', label: 'Soul chat', value: (root) => (root.querySelectorAll('.hud-left .chat-open')[0]?.getAttribute('aria-pressed') === 'true' ? 'Open' : '') },
   // the same two as HudMore's More: Feedback lives in the account menu when signed in, so signed out the row asks directly
   { key: 'feedback', section: 'extra', selector: '[data-feedback-open]', label: 'Feedback', fallback: requestFeedback },
   { key: 'visitor', section: 'extra', selector: '.visitor-controls button' },

@@ -27,6 +27,7 @@ export function ChatButtons(){
  const v=useChatView();
  return <span className="chat-buttons">
   <button type="button" className="navbar-menu-trigger chat-open" aria-label="Soul chat" title={v.open?'Close Soul chat':'Soul chat: what everyone says aloud'} aria-pressed={v.open} onClick={()=>openChat(!v.open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7.5L7 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/><path d="M7.5 9.2h9M7.5 12.7h5.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg></button>
+  <button type="button" className="navbar-menu-trigger chat-watch" aria-label="Watch" title="Watch: only the world and its chat" onClick={()=>watchCalmly(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.6"/><path d="M10 9v6l5-3z" fill="currentColor"/></svg></button>
  </span>;
 }
 
