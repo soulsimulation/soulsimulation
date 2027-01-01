@@ -36,9 +36,11 @@ fn soul(n: u64) -> Grant {
 }
 
 /// A site whose directory, gateway and world can each be started again. The gateway reaches the directory at one address,
-/// whichever process of it runs.
+/// whichever start of it answers there.
 struct Site {
     dir: PathBuf,
+    app: Arc<serve::App>,
+    starts: usize,
     directory: Arc<Mutex<String>>,
     at: String,
     agent: Token,
@@ -65,36 +67,29 @@ impl Site {
             }
         });
         let agent = Token::issue(soul(1)).unwrap();
-        let mut site = Site { dir, directory, at, agent, world: JoinSet::new() };
-        site.start_directory();
+        let app = directory_on(&dir, 0, &directory);
+        let (starts, world) = (0, JoinSet::new());
+        let mut site = Site { dir, app, starts, directory, at, agent, world };
         site.start_world().await;
         site
     }
 
-    fn store(&self) -> Store {
-        Store::open(&self.dir.join("accounts.sqlite")).unwrap()
+    fn store(&self) -> &Store {
+        &self.app.store
     }
 
-    fn start_directory(&self) {
-        let app = serve::App {
-            store: self.store(),
-            verifier: None,
-            test_sign_in: false,
-            view_key: None,
-            origin: None,
-            mailbox_key: Some(key_digest("k")),
-            pairing: None,
-            log: Mutex::new(Box::new(std::io::sink())),
-            worlds: None,
-        };
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        *self.directory.lock().unwrap() = l.local_addr().unwrap().to_string();
-        std::thread::spawn(move || serve::run(l, Arc::new(app)));
+    /// The directory killed and started again: on what its disk held, since a store's file is one program's alone.
+    fn start_directory(&mut self) {
+        let of = |n: usize, end: &str| self.dir.join(format!("accounts-{n}.sqlite{end}"));
+        for end in ["", "-wal"] {
+            std::fs::copy(of(self.starts, end), of(self.starts + 1, end)).unwrap();
+        }
+        self.starts += 1;
+        self.app = directory_on(&self.dir, self.starts, &self.directory);
     }
 
-    /// A world that takes every frame and answers none; one that ran before is ended, its connections with it.
+    /// A world that takes every frame and answers none.
     async fn start_world(&mut self) {
-        self.world.shutdown().await;
         let path = self.dir.join("w.sock");
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path).unwrap();
@@ -129,6 +124,26 @@ impl Site {
     async fn agent(&self, url: &str) -> Ws {
         connect(url, self.agent.reveal()).await
     }
+}
+
+/// A directory on the store of its start `n`, and its address told.
+fn directory_on(dir: &std::path::Path, n: usize, at: &Mutex<String>) -> Arc<serve::App> {
+    let app = Arc::new(serve::App {
+        store: Store::open(&dir.join(format!("accounts-{n}.sqlite"))).unwrap(),
+        verifier: None,
+        test_sign_in: false,
+        view_key: None,
+        origin: None,
+        mailbox_key: Some(key_digest("k")),
+        pairing: None,
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    });
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    *at.lock().unwrap() = l.local_addr().unwrap().to_string();
+    let served = app.clone();
+    std::thread::spawn(move || serve::run(l, served));
+    app
 }
 
 async fn up(gw: &Gateway, want: bool) {
@@ -206,6 +221,8 @@ async fn a_message_left_hours_ago_is_given_after_the_directory_the_gateway_and_t
     assert_eq!(given(&mut ws, "mail", ROUND).await, Vec::<String>::new());
 
     // The world starts again: its clients sign in again, and are given it again.
+    site.world.shutdown().await;
+    up(&gw, false).await;
     site.start_world().await;
     up(&gw, true).await;
     let mut ws = site.agent(&url).await;
@@ -336,10 +353,10 @@ async fn the_directory_tells_the_messages_of_the_souls_it_is_asked_for() {
     let mine = open(a.clone()).await;
     assert!(has(&mine, &of_a) && !mine.contains(mailbox::WAITS), "{mine}");
     // A full Soul's messages each, for more Souls than one answer holds: cut, and the newest are in it.
+    let (store, long) = (site.store(), "x".repeat(2000));
     for n in 10..360 {
         for _ in 0..5 {
-            let long = "x".repeat(2000);
-            site.store().mail_put(&soul(n).to_text(), &long, unix_now() - HOUR).unwrap().unwrap();
+            store.mail_put(&soul(n).to_text(), &long, unix_now() - HOUR).unwrap().unwrap();
         }
     }
     let all = open(String::new()).await;

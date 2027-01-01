@@ -931,11 +931,12 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
                     .collect();
                 // the newest stay
                 let mut bytes = 0;
-                let fit = lines.iter().rev().take_while(|l| {
+                let fit = |l: &&String| {
                     bytes += l.len();
                     bytes <= OPEN_BYTES_MOST
-                });
-                let lines = lines.split_off(lines.len() - fit.count()).concat();
+                };
+                let fit = lines.iter().rev().take_while(fit).count();
+                let lines = lines.split_off(lines.len() - fit).concat();
                 // G11: the answers not yet taken, to their Souls' sockets the same way.
                 let answers = match app.store.answers_open(now()) {
                     Ok(a) => a,

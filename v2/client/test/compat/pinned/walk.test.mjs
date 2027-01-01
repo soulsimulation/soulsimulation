@@ -82,13 +82,24 @@ async function theWorld() {
   await start(bin('worldd'), ['serve', '--dir', folder], /listening /);
   const key = join(dir, 'mailbox.key');
   writeFileSync(key, sha(dir), { mode: 0o600 });
-  const [, directory] = await start(bin('directoryd'), ['--listen', '127.0.0.1:0', '--public-url', 'http://127.0.0.1:1',
-    '--store', join(dir, 'accounts.sqlite'), '--test-sign-in', '--pairing', join(dir, 'pairing.sqlite'),
-    '--gateway-tokens', join(folder, 'tokens'), '--mailbox-key', key], /listening on (\S+)\n/);
+  const store = join(dir, 'accounts.sqlite');
+  const serveDirectory = async (listen) => (await start(bin('directoryd'), ['--listen', listen, '--public-url', 'http://127.0.0.1:1',
+    '--store', store, '--test-sign-in', '--pairing', join(dir, 'pairing.sqlite'),
+    '--gateway-tokens', join(folder, 'tokens'), '--mailbox-key', key], /listening on (\S+)\n/))[1];
+  const directory = await serveDirectory('127.0.0.1:0');
+  let running = procs.at(-1);
+  /** What `f` does with the directory's store, which is one program's alone: the directory is killed for it and starts again. */
+  const withStore = async (f) => {
+    const gone = new Promise((ok) => running.on('exit', ok));
+    running.kill('SIGKILL');
+    await gone;
+    const db = new DatabaseSync(store);
+    try { return f(db); } finally { db.close(); await serveDirectory(directory); running = procs.at(-1); }
+  };
   const [, gateway] = await start(bin('gatewayd'), ['--listen', '127.0.0.1:0', '--world', join(folder, 'gateway.sock'),
     '--tokens', join(folder, 'tokens'), '--build', `1220${'ab'.repeat(32)}`, '--entries', join(folder, 'entries'),
     '--mailbox', directory, '--mailbox-key', key, '--inbox-dir', join(folder, 'inbox')], /listening (\S+)\n/);
-  world = { directory: `http://${directory}`, gateway: `ws://${gateway}/v2/ws`, inbox: join(folder, 'inbox') };
+  world = { directory: `http://${directory}`, gateway: `ws://${gateway}/v2/ws`, inbox: join(folder, 'inbox'), withStore };
   return world;
 }
 
@@ -304,17 +315,16 @@ for (const r of [pin, ...pin.supported].filter((_, i) => i % parts === part)) {
     const owner = `night-${r.version}`;
     const { run, skill } = await aClient(r, set, w, origin, named('Night', r), owner);
     await looked(run);
-    const store = new DatabaseSync(join(dir, 'accounts.sqlite'));
-    t.after(() => store.close());
-    store.exec('PRAGMA busy_timeout = 5000');
-    const row = (id) => store.prepare('SELECT at, state, outcome, ends FROM mailbox_v1 WHERE id = ?').get(id);
+    const row = (id) => w.withStore((db) => db.prepare('SELECT at, state, outcome, ends FROM mailbox_v1 WHERE id = ?').get(id));
     const post = async (path, body) => (await fetch(new URL(path, w.directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
     const grant = (await post('/v1/account/souls', { test_person: owner })).souls?.[0]?.soul;
     const left = async (text, hours) => {
       const { id } = await post('/v1/mailbox/put', { soul: grant, text });
       assert.match(id ?? '', /^m_/, text);
-      store.prepare('UPDATE mailbox_v1 SET at = at - ? WHERE id = ?').run(hours * 3600, id);
-      return id;
+      await w.withStore((db) => db.prepare('UPDATE mailbox_v1 SET at = at - ? WHERE id = ?').run(hours * 3600, id));
+      const { at, ends } = await row(id);
+      assert.equal(ends, null, 'it waits with no end');
+      return { id, at };
     };
     const quit = async () => { const q = await run(['quit']); assert.equal(q.d?.ok, true, q.said); };
     // what `pending` gives as message `id` to serve: an entry of its own, with its words; not a word that it is over
@@ -325,36 +335,41 @@ for (const r of [pin, ...pin.supported].filter((_, i) => i % parts === part)) {
       return all[0];
     };
     const pendingWith = (id) => waitFor(`${id} in pending`, async () => entry((await run(['pending'])).d, id));
-    const written = (x, id) => assert.ok(JSON.stringify(x).includes(String(row(id).at)) || JSON.stringify(x).includes(new Date(row(id).at * 1000).toISOString().slice(0, 16)), `with the time it was written: ${JSON.stringify(x)}`);
+    const pendingHas = async ({ id, at }) => {
+      const x = JSON.stringify(await pendingWith(id));
+      assert.ok([String(at), new Date(at * 1000).toISOString().slice(0, 16)].some((said) => x.includes(said)), `with the time it was written (${at}): ${x}`);
+    };
+    /** This client read it, and knows no longer wait: it has an end now. */
+    const hasEnd = ({ id }) => waitFor(`an end for ${id}`, async () => { await run(['look']); await new Promise((ok) => setTimeout(ok, 2500)); return (await row(id)).ends; });
+    const state = async ({ id }) => (await post('/v1/mailbox/read', { id })).state;
 
     await quit();
     const older = await left('wave at the lighthouse', 9), newer = await left('sit down by the door', 8);
-    assert.deepEqual([row(older).ends, row(newer).ends], [null, null], 'both wait with no end');
 
     // Morning: the newer is given with its time, read, and answered once.
     await run(['look']);
-    written(await pendingWith(newer), newer);
-    await waitFor('the newer one to have an end: this client read it, and knows no longer wait', async () => { await run(['look']); return row(newer).ends; });
+    await pendingHas(newer);
+    await hasEnd(newer);
     const ack = /`(ack <its id> "<reply>"[^`]*)`/.exec(skill)?.[1];
-    const acked = await run(fill(ack, { 'its id': newer, reply: 'I sit here now' }));
+    const acked = await run(fill(ack, { 'its id': newer.id, reply: 'I sit here now' }));
     assert.equal(acked.d?.ok, true, acked.said);
-    await waitFor('the newer one closed', () => row(newer).state === 'done');
-    assert.equal(row(older).state, 'open', 'the older one is not lost');
+    await waitFor('the newer one closed', async () => await state(newer) === 'done');
+    assert.equal(await state(older), 'open', 'the older one is not lost');
 
     // The next start: the older one, with its time; the answered one never again.
     await quit();
     await run(['look']);
-    written(await pendingWith(older), older);
-    assert.equal(entry((await run(['pending'])).d, newer), undefined, 'answered once');
-    await waitFor('the older one to have an end', async () => { await run(['look']); return row(older).ends; });
+    await pendingHas(older);
+    assert.equal(entry((await run(['pending'])).d, newer.id), undefined, 'answered once');
+    await hasEnd(older);
 
     // Read and never answered: past its end it is over here and there, and no start hands it out as new.
     await quit();
-    store.prepare('UPDATE mailbox_v1 SET ends = at WHERE id = ?').run(older);
+    await w.withStore((db) => db.prepare('UPDATE mailbox_v1 SET ends = at WHERE id = ?').run(older.id));
     await looked(run);
-    await waitFor('the older one over at the directory', () => row(older).state === 'failed');
+    await waitFor('the older one over at the directory', async () => await state(older) === 'failed');
     await new Promise((ok) => setTimeout(ok, 3000)); // the gateway reads the open messages each second
-    assert.equal(entry((await run(['pending'])).d, older), undefined, 'over: not handed out again');
-    assert.equal(row(older).outcome, 'expired');
+    assert.equal(entry((await run(['pending'])).d, older.id), undefined, 'over: not handed out again');
+    assert.equal((await row(older.id)).outcome, 'expired');
   });
 }
