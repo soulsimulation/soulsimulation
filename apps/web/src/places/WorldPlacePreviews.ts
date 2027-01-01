@@ -24,6 +24,8 @@ export class WorldPlacePreviews{
  private pacer=new ShotPacer();private maxHidden=.4;
  /** The drawn objects of a place that is one thing (LiveWorld: the entity layer's, for `context:<id>`); none: its region is sliced. */
  owner:(id:string)=>readonly THREE.Object3D[]=()=>[];private stopListening:()=>void;private warmed=false;
+ /** What the first picture has asked the card's programs for so far (materials; 0 and 1: the black and the white set), and their linking. */
+ private asked=new Set<unknown>();private linked:Promise<unknown>[]=[];
  private renderer:THREE.WebGLRenderer;private live:()=>THREE.Scene|null;private roots:()=>readonly THREE.Object3D[];private pose:()=>()=>void;
  /** `pose` puts the live world in the shot light (PLACE_SHOT_MINUTES, clear, dry, still) and returns the undo; it wraps only
   * the one offscreen render, so the main view never draws it. */
@@ -183,19 +185,20 @@ export class WorldPlacePreviews{
    // the first shot for 0.7-1.6 s on a cold context
    if(world&&!this.warmed){
     const eye=fitPlacePreviewCamera(extent,new THREE.Vector3(Math.sin(az0)*Math.cos(el),Math.sin(el),Math.cos(az0)*Math.cos(el)),W/H);
-    // the programs are asked for in several steps: together they kept the page 0.25 s
-    const sets:(()=>Promise<unknown>)[]=[black,white].map(one=>()=>{
+    // the programs are asked for in several steps (together they kept the page 0.25 s), and what was asked for stays so when the
+    // card is scrolled past meanwhile: the next card goes on from there
+    const sets:{of:unknown[];ask:()=>Promise<unknown>}[]=[black,white].map((one,i)=>({of:[i],ask:()=>{
      const swapped:[THREE.Object3D&{material:unknown},unknown][]=[];renderer.setRenderTarget(check);
      try{live.traverse(o=>{const m=o as THREE.Object3D&{material?:unknown};if(m.material){swapped.push([m as THREE.Object3D&{material:unknown},m.material]);m.material=one;}});return renderer.compileAsync(live,eye);}
      finally{for(const [o,m] of swapped)o.material=m;}
-    });
+    }})).filter(set=>!this.asked.has(set.of[0]));
     // the shot light's programs, for some materials at a time
-    const kinds=new Map<unknown,THREE.Object3D[]>();live.traverse(o=>{const m=(o as THREE.Mesh).material;if(m){const one=Array.isArray(m)?m[0]:m,of=kinds.get(one);if(of)of.push(o);else kinds.set(one,[o]);}});
-    const all=[...kinds.values()];
-    for(let i=0;i<all.length;i+=WARM_MATERIALS){const part=new THREE.Object3D(),meshes=all.slice(i,i+WARM_MATERIALS).flat();part.traverse=visit=>{for(const m of meshes)visit(m);};part.traverseVisible=()=>{};  // the lights are the world's own, counted once
-     sets.push(()=>{renderer.setRenderTarget(target);const undo=this.pose();try{return renderer.compileAsync(part,eye,live);}finally{undo();}});}
-    const linked:Promise<unknown>[]=[];for(const set of sets){const asked=await step('warm',()=>({linked:set()}));if(!asked)return null;linked.push(asked.v.linked.catch(()=>{}));}  // linked beside the page: not a part of a step
-    await Promise.all(linked);this.warmed=true;
+    const kinds=new Map<unknown,THREE.Object3D[]>();live.traverse(o=>{const m=(o as THREE.Mesh).material;if(m){const one=Array.isArray(m)?m[0]:m,of=kinds.get(one);if(of)of.push(o);else if(!this.asked.has(one))kinds.set(one,[o]);}});
+    const all=[...kinds];
+    for(let i=0;i<all.length;i+=WARM_MATERIALS){const some=all.slice(i,i+WARM_MATERIALS),meshes=some.flatMap(([,of])=>of),part=new THREE.Object3D();part.traverse=visit=>{for(const m of meshes)visit(m);};part.traverseVisible=()=>{};  // the lights are the world's own, counted once
+     sets.push({of:some.map(([m])=>m),ask:()=>{renderer.setRenderTarget(target);const undo=this.pose();try{return renderer.compileAsync(part,eye,live);}finally{undo();}}});}
+    for(const {of,ask} of sets){const sent=await step('warm',()=>({linked:ask()}));if(!sent)return null;for(const one of of)this.asked.add(one);this.linked.push(sent.v.linked.catch(()=>{}));}  // linked beside the page: not a part of a step
+    await Promise.all(this.linked);this.linked=[];this.asked.clear();this.warmed=true;
    }
    mask.overrideMaterial=white;let best:THREE.PerspectiveCamera|null=null,bestHidden=2,turn=0;
    // a room ("Inside: …") is pictured from its own tour eye, standing inside it: from above it would be the roof
@@ -237,7 +240,7 @@ declare const __BUILD__:string;
 /** Minutes after midnight of the light every place shot is taken in: late morning. */
 export const PLACE_SHOT_MINUTES=10*60+30;
 /** How many materials' programs one step asks for. */
-const WARM_MATERIALS=16;
+const WARM_MATERIALS=32;
 const BUILD=typeof __BUILD__==='string'?__BUILD__:'dev',SHOT_W=320,SHOT_H=224,KEPT='sim.placeShot.';
 /** The last framing per place (turns of 45° from the tour side, share of the place hidden): read by the shot export script. */
 /** The last paced shot steps and their main-thread ms (diagnostics, read by the Explore repro). */

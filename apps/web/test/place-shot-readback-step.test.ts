@@ -7,18 +7,18 @@ import * as THREE from 'three';
 import {WorldPlacePreviews} from '../src/places/WorldPlacePreviews.ts';
 
 const PLACE = {label: 'P', p: [20, 6, 20], target: [10, 2, 10], radius: 6} as const;
-function drawing(onTurn: () => void = () => {}) {
+function drawing(onTurn: () => void = () => {}, world: THREE.Scene | null = null) {
   let turn = 0, target: unknown = null; const log: string[] = [];
   const v = new THREE.Vector4(), c = new THREE.Color(), width = () => (target as THREE.WebGLRenderTarget | null)?.width;
   const known: Record<string, unknown> = {autoClear: true, shadowMap: {autoUpdate: true, needsUpdate: false},
     getRenderTarget: () => target, setRenderTarget: (t: unknown) => { target = t; }, getViewport: (x: THREE.Vector4) => x.copy(v), getScissor: (x: THREE.Vector4) => x.copy(v),
-    getScissorTest: () => false, getClearColor: (x: THREE.Color) => x.copy(c), getClearAlpha: () => 1, compileAsync: async () => {},
+    getScissorTest: () => false, getClearColor: (x: THREE.Color) => x.copy(c), getClearAlpha: () => 1, compileAsync: async () => { log.push(`compile:0:${turn}`); },
     render: () => { log.push(`render:${width()}:${turn}`); },
     readRenderTargetPixels: (t: THREE.WebGLRenderTarget, _x: number, _y: number, _w: number, _h: number, out: Uint8Array) => { out.fill(255); log.push(`wait:${t.width}:${turn}`); },
     readRenderTargetPixelsAsync: async (t: THREE.WebGLRenderTarget, _x: number, _y: number, _w: number, _h: number, out: Uint8Array) => { log.push(`copy:${t.width}:${turn}`); await null; out.fill(255); return out; }};
   const renderer = new Proxy(known, {get: (o, k) => (k in o ? o[k as string] : () => {})}) as unknown as THREE.WebGLRenderer;
   const box = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 4), new THREE.MeshBasicMaterial()); box.position.set(10, 2, 10);
-  const previews = new WorldPlacePreviews(renderer, () => [box]);
+  const previews = new WorldPlacePreviews(renderer, () => [box], () => world);
   (previews as unknown as {pacer: unknown}).pacer = {turn: async (alive: () => boolean) => { if (!alive()) return false; turn++; onTurn(); return true; }, done() {}};
   return {log, turns: () => turn, draw: (id: string, wanted?: () => boolean) => previews.captureLocation({id, regionId: id, ...PLACE}, 'k', wanted).catch(() => null)};
 }
@@ -42,4 +42,14 @@ test('a card that comes back gets its picture, and one of two cards still shown 
   assert.equal(await gone, null); assert.equal(d.turns(), 0);
   first = true; await Promise.all([d.draw('p', () => false), d.draw('p', () => first)]);
   assert.ok(d.log.some((l) => l.startsWith('copy:')), 'drawn for the one that shows it');
+});
+
+test('what the first picture prepared is kept when its card is scrolled past: the next card goes on from there', async () => {
+  const world = new THREE.Scene(); for (let i = 0; i < 100; i++) world.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()));
+  let left = 3; const d = drawing(() => { left--; }, world);
+  assert.equal(await d.draw('a', () => left > 0), null);
+  const before = d.log.filter((l) => l.startsWith('compile:')).length; assert.ok(before >= 1, 'begun');
+  left = Infinity; await d.draw('b');
+  const all = d.log.filter((l) => l.startsWith('compile:')); assert.equal(new Set(all.map((l) => l.split(':')[2])).size, all.length, 'one set of programs a step');
+  assert.equal(all.length, 2 + Math.ceil(100 / 32), 'each set asked for once, over both cards');
 });
