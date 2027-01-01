@@ -1,6 +1,6 @@
 ---
 name: journal
-description: Run one milestone the way this repo records work. Write acceptance criteria into the issue before any edit, build, run focused checks, record the proof (uncut clips, images, a proof.json summary), self-audit, then fill the PR as the milestone's journal entry. T3/T4 merges require maintainer approval; independent authorized batch work can continue. Use when picking up an issue (agent:ready or assigned), when starting any change bigger than a typo, when a PR's text lacks its proof, or when asked to "write acceptance first", "journal this", "fill the PR" or "do it with proof".
+description: Run one milestone the way this repo records work. Write acceptance criteria into the issue before any edit, build, run focused checks, record the proof (uncut clips, images, a proof.json summary), self-audit, then fill the PR as the milestone's journal entry. T4 and the pages only the maintainer merges wait for their approval; independent authorized batch work can continue. Use when picking up an issue (agent:ready or assigned), when starting any change bigger than a typo, when a PR's text lacks its proof, or when asked to "write acceptance first", "journal this", "fill the PR" or "do it with proof".
 ---
 
 # journal: one milestone, acceptance first, proof at the end
@@ -144,7 +144,7 @@ boxes. Never mark it done.
 
 - Code needs one [reader's GO](../../../docs/process/agent-workflow.md#review), at every tier. With it and green required
   checks the PR may go to the merge train (`merge:ready`) if the issue or the maintainer said so.
-- **T3/T4** and the pages only the maintainer merges: the train holds them until the maintainer has approved
+- **T4** and the pages only the maintainer merges: the train holds them until the maintainer has approved
   (`tools/proof/gate.mjs`); never approve, add `approved:maintainer` or `proof:waived` yourself, and never merge around
   the train.
 - Pause at a requested review stop

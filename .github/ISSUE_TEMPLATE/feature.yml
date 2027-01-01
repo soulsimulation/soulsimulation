@@ -48,7 +48,7 @@ body:
     attributes:
       value: |
         **Proof required by tier.** No check tests for it (`proof-ok` always passes), so the reviewer does, and the merge
-        train holds T3 and T4 until the maintainer has approved. Code at any tier gets one reader.
+        train holds T4 and the policy pages until the maintainer has approved. Code at any tier gets one reader.
         T0 a problem statement · T1 + every criterion ticked with evidence, focused `node --test` and typecheck, a self-audit ·
         T2 + an uncut, real-speed clip of the changed journey (phone too when layout changed) and a `proof.json` summary ·
         T3 + a scenario playtest with two repeats per arm.

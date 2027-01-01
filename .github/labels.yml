@@ -13,7 +13,7 @@
 - { name: "tier:T0", color: "e6f4ea", description: "Docs, tools, process: lint only" }
 - { name: "tier:T1", color: "c2e7c9", description: "Logic, no visible change: focused tests + typecheck" }
 - { name: "tier:T2", color: "8fd19e", description: "Visible change: T1 + an uncut real-speed clip" }
-- { name: "tier:T3", color: "4caf50", description: "Soul/nav, shared protocol or brittle: T2 + playtest; the merge train holds it" }
+- { name: "tier:T3", color: "4caf50", description: "Soul/nav, shared protocol or brittle: T2 + playtest" }
 - { name: "tier:T4", color: "1b5e20", description: "Release head: full gate, live walks, changelog" }
 
 # area

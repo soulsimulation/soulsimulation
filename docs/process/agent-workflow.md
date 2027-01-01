@@ -225,24 +225,25 @@ every ready PR into the queue at its head, with no rebase and no re-test, behind
 **Who signs.** The [reader's GO](#review) is the sign-off for code at every tier, and with green required checks the change
 lands. The coordinator may hold one by name, with the reason. The author never signs.
 
-**What the train asks beyond that.** It holds T3, T4 and every PR that touches a file under 3 below (one already queued is
-taken out), until the maintainer has approved: his approving review, or on a PR he authored the label `approved:maintainer` added by him
-(`tools/proof/gate.mjs`). The review counts only at the head it was given for; the label does not know its head, so
-before you push to the PR, take it off. A review or label from any other identity does not count. The development
-coordinator may sign T3 outside the six decisions below (maintainer decision, 2026-11-06), once the reader's GO, the proof and green required checks
-stand at the current head; approving reviews and `proof:waived` are not delegated. Only the train holds: a direct
-`gh pr merge` is not stopped, so never use one to get past it.
+**What the train asks beyond that.** It holds T4 and every PR that touches a file under 3 below (one already queued is
+taken out), until the maintainer has approved: their approving review, or on a PR they authored the label
+`approved:maintainer` added by them (`tools/proof/gate.mjs`). The review counts only at the head it was given for; the
+label does not know its head, so before you push to the PR, take it off. A review or label from any other identity does
+not count; approving reviews and `proof:waived` are not delegated. Every other PR, T3 included, lands without the maintainer.
+The train can't see a reader's GO, so where [one is due](#review) add `merge:ready` only once you have it. Only the train
+holds: a direct `gh pr merge` is not stopped, so never use one to get past it.
 
-**Only the maintainer decides** (T4, the release head, is his too: [release owner](../release.md#release-owner)):
+**Only the maintainer decides** (T4, the release head, is theirs too: [release owner](../release.md#release-owner)):
 1. Production data deletes or restores.
 2. Money: raising model budgets, Modal caps or paid plans, or adding a paid service.
 3. Policy: `AGENTS.md`, `docs/process/PROOF-POLICY.yml`, `docs/process/agent-workflow.md`,
    `.claude/settings.json` and `.claude/agents/*`; what loads them or adds to them (`CLAUDE.md` in the
    root and in `.claude/`, `settings.local.json` there); and the gate itself (`tools/proof/gate.mjs`, `tools/proof/tier.mjs`,
-   `.github/scripts/merge-train.mjs`, `.github/workflows/merge-train.yml`). Agents may draft these PRs; he merges them.
+   `.github/scripts/merge-train.mjs`, `.github/workflows/merge-train.yml`). Agents may draft these PRs; the maintainer
+   merges them.
 4. Hosts and accounts: DNS, services that are not Soul's, SSH keys, GitHub organization/plan/settings and bot identities.
 5. Irreversible third-party publishing, such as registry submissions, outreach or posts.
-6. Product decisions he has not already made: high-level priorities and wishes, and hardware purchases.
+6. Product decisions they have not already made: high-level priorities and wishes, and hardware purchases.
    Engineering choices, design notes and the order of work inside the plan included, are the coordinator's
    (6 December 2026); it says what it decided in the daily update.
 

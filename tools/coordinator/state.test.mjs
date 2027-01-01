@@ -81,8 +81,9 @@ test('taskRow: state, PR and head, who it waits on, hours since the newest claim
   assert.deepEqual([r.state, r.waits, r.pr, r.hours, r.ceiling], ['claimed', 'lane', null, 3, 2], 'Ceiling line wins over the table');
   assert.deepEqual(taskRow(t, issue(), [pr(40, { headRefName: 'agent/12-x', isDraft: true })], new Map(), NOW).pr, { number: 40, state: 'OPEN', head: 'abcdef01', mergedAt: null }, 'found by branch');
   const linked = p => issue({ closedByPullRequestsReferences: { nodes: [p] } });
-  assert.equal(taskRow(t, linked(pr(41)), [], new Map(), NOW).waits, 'maintainer (T3+ sign-off)');
-  assert.equal(taskRow(t, linked(pr(41, { labels: lbl('approved:maintainer', 'merge:ready') })), [], new Map(), NOW).waits, 'merge train');
+  assert.equal(taskRow(t, linked(pr(41)), [], new Map(), NOW).waits, 'coordinator (review)', 'a T3 waits for its reader, not for the maintainer');
+  assert.equal(taskRow(t, linked(pr(41, { labels: lbl('tier:T4', 'merge:ready') })), [], new Map(), NOW).waits, 'maintainer (T4 sign-off)');
+  assert.equal(taskRow(t, linked(pr(41, { labels: lbl('tier:T4', 'approved:maintainer', 'merge:ready') })), [], new Map(), NOW).waits, 'merge train');
   assert.equal(taskRow(t, linked(pr(41, { labels: lbl('tier:T1', 'needs:rebase') })), [], new Map(), NOW).waits, 'lane (rebase)');
   assert.equal(taskRow(t, linked(pr(41, { labels: lbl('tier:T1') })), [], new Map(), NOW).waits, 'coordinator (review)');
   const m = taskRow(t, linked(pr(41, { state: 'MERGED', mergedAt: '2026-11-11T11:00:00Z' })), [], new Map(), NOW);
@@ -97,7 +98,7 @@ test('collectAgenda + checkpoint: one Markdown checkpoint, bindings left out, pu
   const issues = {
     10: { number: 10, state: 'CLOSED', closedAt: '2026-11-11T08:00:00Z', body: '', labels: lbl(), timelineItems: { nodes: [] }, closedByPullRequestsReferences: { nodes: [pr(30, { state: 'MERGED', mergedAt: '2026-11-11T08:00:00Z' })] } },
     11: { number: 11, state: 'OPEN', body: '', labels: lbl(), timelineItems: { nodes: [] }, closedByPullRequestsReferences: { nodes: [] } },
-    12: { number: 12, state: 'OPEN', body: '**Ceiling:** 4 agent-hours', labels: lbl('agent:claimed'), timelineItems: claimed('2026-11-11T11:00:00Z'), closedByPullRequestsReferences: { nodes: [pr(31)] } },
+    12: { number: 12, state: 'OPEN', body: '**Ceiling:** 4 agent-hours', labels: lbl('agent:claimed'), timelineItems: claimed('2026-11-11T11:00:00Z'), closedByPullRequestsReferences: { nodes: [pr(31, { labels: lbl('tier:T4') })] } },
     13: { number: 13, state: 'OPEN', body: '', labels: lbl(), timelineItems: { nodes: [] }, closedByPullRequestsReferences: { nodes: [] } },
     20: { number: 20, state: 'OPEN', body: '', labels: lbl(), timelineItems: { nodes: [] }, closedByPullRequestsReferences: { nodes: [] } },
     50: { number: 50, state: 'MERGED' },
@@ -114,12 +115,12 @@ test('collectAgenda + checkpoint: one Markdown checkpoint, bindings left out, pu
   };
   const a = await collectAgenda({ repo: 'o/r', agenda: 1960, api, now: NOW });
   assert.ok(queries.every(q => !/mutation/.test(q)), 'read-only');
-  assert.deepEqual(a.rows.map(r => [r.number, r.state, r.waits]), [[10, 'merged', null], [11, 'ready', 'deps #12'], [12, 'review', 'maintainer (T3+ sign-off)'], [13, 'ready', 'coordinator (dispatch)'], [20, 'ready', 'after release 2']]);
+  assert.deepEqual(a.rows.map(r => [r.number, r.state, r.waits]), [[10, 'merged', null], [11, 'ready', 'deps #12'], [12, 'review', 'maintainer (T4 sign-off)'], [13, 'ready', 'coordinator (dispatch)'], [20, 'ready', 'after release 2']]);
   const md = formatAgenda(a);
   assert.match(md, /\*\*Release:\*\* last v0\.124 at 2026-11-11T07:00Z; 5 PRs merged since, 1 of them agenda tasks \(#10\)\./);
-  assert.match(md, /- #12 PR #31: T3 sign-off/);
+  assert.match(md, /- #12 PR #31: T4 sign-off/);
   assert.match(md, /On: #12 \(review\)\. Next: #11 \(depends on #12; open: #12\)\./);
-  assert.match(md, /\| #12 \| review \| #31 @abcdef01 \| maintainer \(T3\+ sign-off\) \| 1\.0h \/ 4h \| First \|/);
+  assert.match(md, /\| #12 \| review \| #31 @abcdef01 \| maintainer \(T4 sign-off\) \| 1\.0h \/ 4h \| First \|/);
   const out = checkpoint(valid(), a);
   assert.match(out, /## Standing rules\n\n1\. One lane, one issue\. \(#1960\)\n2\. Ceilings are limits\./);
   assert.ok(!out.includes('job-123') && !out.includes('ssh alias'), 'bindings never appear');

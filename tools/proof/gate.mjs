@@ -1,6 +1,7 @@
-// The maintainer gate: the merge train holds a T3 or T4 PR, and one that touches a page only the maintainer merges, until
-// the maintainer has signed off. Only the train (and the advice of acceptance.mjs) asks it: no required check does, so a
-// direct `gh pr merge` is not held (docs/process/agent-workflow.md#the-merge-train).
+// The maintainer gate: the merge train holds a T4 PR, and one that touches a page only the maintainer merges, until the
+// maintainer has signed off. Every other PR lands without it: whether code has its reader's GO, no script checks.
+// Only the train (and the advice of acceptance.mjs) asks this gate: no required check does, so a direct `gh pr merge` is
+// not held (docs/process/agent-workflow.md#the-merge-train).
 //
 // Sign-off is either
 //   - the maintainer's latest decisive review (approved / changes requested / dismissed) is an approval, or
@@ -9,15 +10,14 @@
 // A review counts only at the head it was given for. The label does not know its head: GitHub's event names none.
 // The gate trusts the GitHub identity: an approval or label made with the maintainer's account counts as theirs.
 export const APPROVED_LABEL = 'approved:maintainer';
-const TIERS = ['T0', 'T1', 'T2', 'T3', 'T4'];
 
-/** T3 and T4 need the maintainer's sign-off; T0-T2 merge on green. */
-export const needsSignOff = tier => TIERS.indexOf(tier) >= 3;
+/** T4, the release head, needs the maintainer's sign-off; T0-T3 do not. */
+export const needsSignOff = tier => tier === 'T4';
 
 /** What only the maintainer merges, whatever its tier: the rule pages and what loads them, then this gate and the train that
- *  asks it, or one change to them would let the next go free. PROOF-POLICY.yml is T3 by its own rule. */
+ *  asks it, or one change to them would let the next go free. */
 const MAINTAINER_PATHS = [
-  /^AGENTS\.md$/, /^docs\/process\/agent-workflow\.md$/, /^\.claude\/agents(?:\/.*)?$/,
+  /^AGENTS\.md$/, /^docs\/process\/(?:agent-workflow\.md|PROOF-POLICY\.yml)$/, /^\.claude\/agents(?:\/.*)?$/,
   /^(?:\.claude\/)?CLAUDE\.md$/, /^\.claude\/settings(?:\.local)?\.json$/,
   /^tools\/proof\/(?:gate|tier)\.mjs$/, /^\.github\/(?:scripts\/merge-train\.mjs|workflows\/merge-train\.yml)$/,
 ];

@@ -60,8 +60,8 @@
 #     2. re-test         waits for the required checks on the new head: ci-ok, gitleaks, path-guard, scrub-guard,
 #                        fragment (changelog) and proof-ok (repo variable MERGE_TRAIN_CHECKS overrides the list).
 #                        A failure or a 60-minute timeout removes merge:ready with a comment; fix and relabel
-#     3. merge           T0-T2 (tools/proof/tier.mjs over the PR's files and tier:Tn labels): squash, automatically.
-#                        T3-T4, and any PR that touches a page only the maintainer merges (MAINTAINER_PATHS in
+#     3. merge           T0-T3 (tools/proof/tier.mjs over the PR's files and tier:Tn labels): squash, automatically.
+#                        T4, and any PR that touches a page only the maintainer merges (MAINTAINER_PATHS in
 #                        tools/proof/gate.mjs): only after the maintainer's approving review, or, on a PR the
 #                        maintainer authored (GitHub forbids self-approval), the approved:maintainer label added by
 #                        the maintainer. Until then the PR keeps merge:ready and waits, with one comment saying so;

@@ -243,8 +243,8 @@ test('prMode reads the PR, files, issue and proof.json through injected gh/fetch
   assert.ok(notMaintainer.result.warnings.some(w => /does not count/.test(w)));
 });
 
-test('prMode: a T3 PR needs the maintainer\'s sign-off in proof-ok; T0-T2 do not', async () => {
-  const pr = ({ labels = [], author = 'agent', body = '## Problem\nThe kernel drops a refusal reason for blocked moves. Closes #12' } = {}) => ({ body, labels: labels.map(name => ({ name })), user: { login: author }, head: { sha: 'head123' }, draft: false });
+test('prMode: a T4 PR needs the maintainer\'s sign-off; T0-T3 do not', async () => {
+  const pr = ({ tier = 'tier:T4', labels = [], author = 'agent', body = '## Problem\nThe kernel drops a refusal reason for blocked moves. Closes #12' } = {}) => ({ body, labels: [...(tier ? [tier] : []), ...labels].map(name => ({ name })), user: { login: author }, head: { sha: 'head123' }, draft: false });
   const api = ({ files = ['packages/kernel/src/a.ts'], reviews = [], events = [], ...o } = {}) => path => {
     if (path.endsWith('/pulls/7')) return pr(o);
     if (path.includes('/pulls/7/files')) return [files.map(filename => ({ filename }))];
@@ -253,11 +253,11 @@ test('prMode: a T3 PR needs the maintainer\'s sign-off in proof-ok; T0-T2 do not
     if (path.endsWith('/issues/12')) return { body: '' };
     throw Error(`unexpected ${path}`);
   };
-  const T0policy = { ...policy, prChecks: { ...policy.prChecks, T3: ['problem'] } }; // isolate the gate from the T3 journal checks
+  const T0policy = { ...policy, prChecks: { ...policy.prChecks, T3: ['problem'], T4: ['problem'] } }; // isolate the gate from the journal checks
   const run = o => prMode({ repo: 'o/r', pr: 7, gh: api(o), fetchImpl: async () => { throw Error('no fetch'); }, policy: T0policy, maintainer: 'o' });
 
   const none = await run();
-  assert.equal(none.result.tier, 'T3');
+  assert.equal(none.result.tier, 'T4');
   assert.equal(none.result.ok, false);
   assert.ok(none.result.problems.some(p => /^maintainer sign-off: no approval from @o/.test(p)));
   assert.match(none.comment, /maintainer sign-off \| \*\*missing\*\*/);
@@ -271,15 +271,20 @@ test('prMode: a T3 PR needs the maintainer\'s sign-off in proof-ok; T0-T2 do not
   const ownLabel = await run({ author: 'o', labels: ['approved:maintainer'], events: [{ event: 'labeled', label: { name: 'approved:maintainer' }, actor: { login: 'o' } }] });
   assert.equal(ownLabel.result.ok, true);
 
-  const raised = await run({ files: ['docs/a.md'], labels: ['tier:T3'] });
-  assert.equal(raised.result.ok, false, 'a tier:T3 label puts the PR behind the gate');
+  const raised = await run({ files: ['docs/a.md'] });
+  assert.equal(raised.result.ok, false, 'a tier:T4 label puts the PR behind the gate');
+  for (const o of [{}, { files: ['docs/a.md'], labels: ['tier:T3'] }]) {
+    const t3 = await run({ ...o, tier: null });
+    assert.deepEqual([t3.result.tier, t3.result.ok], ['T3', true], 'a T3 asks for no sign-off');
+  }
+  assert.equal((await run({ files: ['docs/process/PROOF-POLICY.yml'], tier: null })).result.ok, false, 'a page only the maintainer merges does, whatever its tier');
   const dependabot = await run({ author: 'dependabot[bot]' });
   assert.equal(dependabot.result.ok, false, 'Dependabot is not exempt from the gate');
   const waived = await run({ labels: ['proof:waived'], events: [{ event: 'labeled', label: { name: 'proof:waived' }, actor: { login: 'o' } }] });
   assert.equal(waived.result.ok, true, 'the maintainer\'s waiver is their sign-off');
 
   for (const files of [['docs/a.md'], ['apps/web/src/account-auth.ts'], ['apps/web/src/hud.ts']]) {
-    const r = await run({ files, body: '## Problem\nThe kernel drops a refusal reason for blocked moves. Closes #12' });
+    const r = await run({ files, tier: null, body: '## Problem\nThe kernel drops a refusal reason for blocked moves. Closes #12' });
     assert.ok(!r.result.rows.some(x => x.name === 'maintainer sign-off'), files[0]);
     assert.ok(!r.result.problems.some(p => /maintainer sign-off/.test(p)), files[0]);
   }
@@ -460,7 +465,7 @@ test('advisory: a privacy finding still blocks, at every tier and in the minimal
   }
 });
 
-test('advisory: prMode passes a minimal body, keeps the T3 maintainer gate blocking, and links the CI run', async () => {
+test('advisory: prMode passes a minimal body, keeps the T4 maintainer gate blocking, and links the CI run', async () => {
   const run = 'https://github.com/o/r/actions/runs/99';
   const gh = (files, labels = []) => path => {
     if (path.endsWith('/pulls/7')) return { body: 'Closes #12\n\nPhones open the seat menu on tap.', labels, user: { login: 'agent' }, head: { sha: 'abc1234' }, draft: false };
@@ -475,8 +480,10 @@ test('advisory: prMode passes a minimal body, keeps the T3 maintainer gate block
   assert.equal(t2.result.ok, false, 'the missing clip and proof.json are advice');
   assert.match(t2.comment, /`proof-ok` passes/);
   assert.ok(t2.comment.includes(`CI run at the head: ${run}`));
-  const t3 = await prMode({ repo: 'o/r', pr: 7, gh: gh('packages/kernel/src/nav/a.ts'), fetchImpl: async () => { throw Error('no fetch'); }, policy, maintainer: 'o' });
-  assert.equal(t3.result.required.ok, false, 'T3-T4 still wait for the maintainer');
-  assert.match(t3.result.required.problems[0], /maintainer sign-off/);
+  const at = labels => prMode({ repo: 'o/r', pr: 7, gh: gh('packages/kernel/src/nav/a.ts', labels), fetchImpl: async () => { throw Error('no fetch'); }, policy, maintainer: 'o' });
+  assert.equal((await at([])).result.required.ok, true, 'a T3 does not wait for the maintainer');
+  const t4 = await at([{ name: 'tier:T4' }]);
+  assert.equal(t4.result.required.ok, false, 'T4 still does');
+  assert.match(t4.result.required.problems[0], /maintainer sign-off/);
   assert.equal(ciRunAt(() => { throw Error('down'); }, 'o/r', 'abc'), null, 'an unreadable CI run never fails the check');
 });

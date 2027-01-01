@@ -9,8 +9,8 @@
 #   node tools/proof/tier.mjs                      tier of the working tree's diff against origin/main
 #   node tools/proof/tier.mjs --base <ref> [--label tier:T3] [--json]
 #
-# Changing a knob or a mapping is a one-line PR, not a new brief. It computes T3 (the first `paths` rule), so the merge
-# train holds it for the maintainer's approval.
+# Changing a knob or a mapping is a one-line PR, not a new brief. The merge train holds it for the maintainer's
+# approval (MAINTAINER_PATHS in tools/proof/gate.mjs).
 version: 1
 
 tiers:
@@ -26,10 +26,10 @@ tiers:
     typical: visible UI or behaviour
     required: [T1, one uncut real-speed clip of the changed journey on a fake-mind world (desktop; phone too when layout changed)]
     not_required: [playtest]
-  # The merge train holds T3 and T4 until the maintainer has approved (tools/proof/gate.mjs).
   T3:
     typical: Soul behaviour, navigation, the shared protocol, shared or brittle code
     required: [T2, scenario playtest with repeats_per_arm repeats per arm (scripted Souls are enough)]
+  # The merge train holds T4 until the maintainer has approved (tools/proof/gate.mjs).
   T4:
     typical: release head
     required: [a green full run of CI on main (or the reason in one line), live walks, cdn-walk, changelog]
@@ -61,8 +61,8 @@ pr_checks:
 # path segment) and ** (across segments). A rule with `when: tests-only` applies only when every changed file is a test
 # (*.test.ts, *.test.mjs) or maps to T0 (docs, changelog fragments); otherwise the file falls through to the next rule.
 paths:
-  # T3: this file. It sets every other change's tier and which PRs wait for the maintainer, so changing it is at least
-  # the highest tier it governs. (The train reads main's copy, so a PR never lowers its own tier.)
+  # T3: this file. It sets every other change's tier, so changing it has the highest tier a path can have.
+  # (The train reads main's copy, so a PR never lowers its own tier.)
   - { glob: "docs/process/PROOF-POLICY.yml", tier: T3 }
   # T3: engines and the shared protocol
   - { prefix: "packages/kernel/", tier: T3 }

@@ -232,7 +232,7 @@ export function taskRow(task, issue, openPrs = [], depState = new Map(), now = D
   else if (pr?.state === 'OPEN') {
     state = 'review';
     waits = prLabels.includes(REBASE) ? 'lane (rebase)'
-      : ['T3', 'T4'].includes(tier) && !prLabels.includes(APPROVED_LABEL) ? 'maintainer (T3+ sign-off)'
+      : needsSignOff(tier) && !prLabels.includes(APPROVED_LABEL) ? `maintainer (${tier} sign-off)`
         : prLabels.includes(READY) ? 'merge train' : 'coordinator (review)';
   } else if (labels.includes('agent:claimed')) [state, waits] = ['claimed', 'lane'];
   else if (task.done) [state, waits] = ['merged', null]; // a ticked box, and GitHub shows nothing still open
@@ -290,7 +290,7 @@ export function formatAgenda(a) {
   out.push(r ? `**Release:** last ${r.tag} at ${r.at.slice(0, 16)}Z; ${r.mergedSince} PRs merged since, ${tasksSince.length} of them ${a.plan ? 'plan' : 'agenda'} tasks${tasksSince.length ? ` (${tasksSince.join(', ')})` : ''}.` : '**Release:** none published.');
   const gene = a.rows.filter(x => x.waits?.startsWith('maintainer'));
   out.push('', '## Needs Gene', '', ...(gene.length ? gene.map(x => `- #${x.number} PR #${x.pr.number}: ${x.tier} sign-off`) : ['- No task PR waits on a maintainer sign-off.']),
-    '', 'T3 and T4 only. A PR held for a page only the maintainer merges shows in the ready list (`waits:awaiting-approval`).');
+    '', 'T4 only. A PR held for a page only the maintainer merges shows in the ready list (`waits:awaiting-approval`).');
   if (a.needsGene) out.push('', `From the ${a.plan ? 'plan' : 'agenda'}:`, '', a.needsGene);
   if (a.elsewhere?.length) out.push('', 'In the plan, and not looked up here (another repository, or no number):', '', ...a.elsewhere.map(x => `- ${x}`));
   const lanes = [...new Set(a.rows.map(x => x.lane))];

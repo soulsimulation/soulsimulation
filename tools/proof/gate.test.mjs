@@ -8,20 +8,21 @@ const review = (login, state, commit_id = 'aaa111') => ({ user: { login }, state
 const labeled = (login, name = APPROVED_LABEL) => ({ event: 'labeled', label: { name }, actor: { login } });
 const unlabeled = (login, name = APPROVED_LABEL) => ({ event: 'unlabeled', label: { name }, actor: { login } });
 
-test('only T3 and T4 need sign-off', () => {
-  assert.deepEqual(['T0', 'T1', 'T2', 'T3', 'T4'].map(needsSignOff), [false, false, false, true, true]);
-  // Tiers come from tier.mjs: a T3 path or a tier:T3 label puts a PR behind the gate; a T2 path does not.
+test('only T4 needs sign-off', () => {
+  assert.deepEqual(['T0', 'T1', 'T2', 'T3', 'T4'].map(needsSignOff), [false, false, false, false, true]);
+  // Tiers come from tier.mjs: a tier:T4 label puts a PR behind the gate; a T3 path or a tier:T3 label does not.
   const policy = loadPolicy();
-  assert.equal(needsSignOff(tierFor(['packages/kernel/src/a.ts'], policy).tier), true);
-  assert.equal(needsSignOff(tierFor(['docs/a.md'], policy, ['tier:T3']).tier), true);
+  assert.equal(needsSignOff(tierFor(['packages/kernel/src/a.ts'], policy).tier), false);
+  assert.equal(needsSignOff(tierFor(['docs/a.md'], policy, ['tier:T3']).tier), false);
+  assert.equal(needsSignOff(tierFor(['docs/a.md'], policy, ['tier:T4']).tier), true);
   assert.equal(needsSignOff(tierFor(['apps/web/src/a.ts'], policy, ['tier:T0']).tier), false);
 });
 
 test('the pages only the maintainer merges are named whatever their tier, and nothing beside them', () => {
-  const own = ['AGENTS.md', 'docs/process/agent-workflow.md', '.claude/settings.json', '.claude/agents/lane.md', '.claude/agents/a/b.md',
+  const own = ['AGENTS.md', 'docs/process/agent-workflow.md', 'docs/process/PROOF-POLICY.yml', '.claude/settings.json', '.claude/agents/lane.md', '.claude/agents/a/b.md',
     'CLAUDE.md', '.claude/CLAUDE.md', '.claude/settings.local.json', 'tools/proof/gate.mjs', 'tools/proof/tier.mjs', '.github/scripts/merge-train.mjs', '.github/workflows/merge-train.yml'];
   assert.deepEqual(maintainerPaths([...own, 'docs/a.md']), own);
-  assert.deepEqual(maintainerPaths(['apps/web/AGENTS.md', 'apps/web/CLAUDE.md', 'tools/proof/gate.test.mjs', 'docs/AGENTS.md', 'AGENTS.md.txt', 'docs/process/agent-workflow.mdx', '.claude/settings.json.md', '.claude/skills/proof/SKILL.md', '.claude/agents-old/x.md']), []);
+  assert.deepEqual(maintainerPaths(['apps/web/AGENTS.md', 'apps/web/CLAUDE.md', 'tools/proof/gate.test.mjs', 'docs/AGENTS.md', 'AGENTS.md.txt', 'docs/process/agent-workflow.mdx', 'docs/process/PROOF-POLICY.yml.md', '.claude/settings.json.md', '.claude/skills/proof/SKILL.md', '.claude/agents-old/x.md']), []);
 });
 
 test('the maintainer\'s latest decisive review decides', () => {
