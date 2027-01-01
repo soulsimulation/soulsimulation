@@ -1,5 +1,5 @@
 // #8654: a live board. A face may draw whose turn it is, rows of label and number, and a list of a link's holders
-// from a template its entry declares (`shows: {"board": {...}}`, docs/soul-actions/entry-format.md "faces"). The page
+// from a template its entry declares (`shows: {"board": {...}}`, docs/soul-actions/entry/looks.md). The page
 // reads only what its stream holds of the thing: its links and its plain fields, each for everyone by the entry check
 // (`kind.board-not-public`), and the names the stream gives the holders' bodies. The words made here are drawn by the
 // same drawing as any slide (slide.ts): a title, then lines. No kind is named here: the template says what is read.

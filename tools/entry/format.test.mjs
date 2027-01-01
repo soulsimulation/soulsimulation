@@ -194,7 +194,7 @@ test('A4: no part of the format names a verb, file or field of today\'s engine',
   const shared = [...words].filter(w => today.has(w) && !(w in ENGINE_V2_WORDS));
   assert.deepEqual(shared, [], 'the format names today\'s engine');
   // No file of today's engine, nor its schema tags, in the format, its page or the entries.
-  for (const p of ['tools/entry/format.mjs', 'docs/soul-actions/entry-format.md', ...ENTRIES]) {
+  for (const p of ['tools/entry/format.mjs', 'docs/soul-actions/entry-format.md', ...readdirSync(root + 'docs/soul-actions/entry').map(f => `docs/soul-actions/entry/${f}`), ...ENTRIES]) {
     const body = read(p).replace(/^\/\/.*$/gm, '');
     for (const pat of [/apps\/server\//, /packages\/(?:world-compiler|kernel|engine-|generators)/, /\bdef\/1\b/, /\bkit\/2\b/, /soul-catalog\/1/, /\bcore[-/][a-z]/, /\bew:/]) assert.doesNotMatch(body, pat, `${p} names today's engine`);
   }

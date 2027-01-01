@@ -1,5 +1,5 @@
 // #9130: what a face that follows another thing shows. A face may show a text field of the thing at the end of its own
-// thing's link (`shows: {"link", "field", "else"}`, docs/soul-actions/entry-format.md "faces"): a foyer screen follows a
+// thing's link (`shows: {"link", "field", "else"}`, docs/soul-actions/entry/looks.md): a foyer screen follows a
 // talk, a wall display a scoreboard. Nothing is copied in the world: the words are kept once, on the source. The page
 // resolves the link in the stream it was given, so it can never draw what that stream withholds: a source put away in
 // a closed container, or a field that is not for everyone, is not in the public stream, and neither is a link to it.

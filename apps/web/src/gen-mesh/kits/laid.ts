@@ -1,4 +1,4 @@
-// #9293: what a thing holds laid out on it (`looks.shape.laid`, docs/soul-actions/entry-format.md): each record of one of its
+// #9293: what a thing holds laid out on it (`looks.shape.laid`, docs/soul-actions/entry/looks.md): each record of one of its
 // list fields stands in a cell of a grid and looks as its value says, so a game's pieces stand where the world has them.
 // The world's list is the only source: the page keeps what it was last given, to slide what went from one cell to another,
 // and nothing here knows a game. Fed by creator-kinds.ts, drawn by the sign mesh (sign.mesh.ts), which may build the

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `<folder>/rule`, beside `soul` and `god` in the folder of a local world that stays (`run.sh --copy … --dir <folder>`):
-// switches a rule of one's own, an add-on (docs/development.md, "A weather rule of its own"), on and off with one command.
+// switches a rule of one's own, an add-on (docs/development/own-world.md, "A weather rule of its own"), on and off with one command.
 //
 //   <folder>/rule on <name>             the add-on `v2/addons/<name>` of the checkout the world was started from
 //   <folder>/rule on <folder>           one that lies elsewhere: rule.rs, its module and its own test

@@ -1,5 +1,5 @@
 //! A role's part (#6482): while a body holds a role's link on a thing, the role's entry says a `part`
-//! (`{"act", "while", "on_beat"}`, `docs/soul-actions/entry-format.md`), and the part's `while` holds on the thing
+//! (`{"act", "while", "on_beat"}`, `docs/soul-actions/entry/activities.md`), and the part's `while` holds on the thing
 //! (or is absent), the world keeps the part's act running for that body. This module is the derivation: the parts the
 //! world's entries declare ([`Parts::read`], once at start) and, each tick, the parts due on the tree ([`Parts::due`]):
 //! pure, tree and entries in, a list out. Nothing about a part is stored in the world: after a restart the parts due

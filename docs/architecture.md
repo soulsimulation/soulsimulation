@@ -28,7 +28,7 @@ This page is the overview. The engine's contracts and its operator's runbook are
 
 The engine is Rust (toolchain pinned in `v2/rust-toolchain.toml`). The web app and the launcher are TypeScript and
 JavaScript run by Node ≥ 22.18; the web app is built with Vite. What lies in which folder:
-[repository map](README.md#repository-map); where a change goes: [how Souls is built](how-souls-is-built.md).
+[repository map](repository-map.md); where a change goes: [how Souls is built](how-souls-is-built.md).
 
 ## How a world runs
 

@@ -73,7 +73,7 @@ export function turningParts(e: RideEntry | null): { axis: Axis; role: string; h
 /** The kit's role for what hangs from a turning part, each at a point of its own (gen-mesh/motion.ts `hangsOf`). */
 const HUNG = 'gondola';
 
-/** What a kind's entry says of its ride that this page asks (`ride`, docs/soul-actions/entry-format.md); `apart`: how far its two
+/** What a kind's entry says of its ride that this page asks (`ride`, docs/soul-actions/entry/vehicles.md); `apart`: how far its two
  *  furthest stops are from each other, mm. */
 export type RideFacts = { ground?: unknown; returns?: unknown; apart: number; hung?: true };
 /** That, read from an entry; null when it has no ride. */

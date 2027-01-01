@@ -3700,8 +3700,9 @@ fn edit_form(
 ///   (`bad_input`).
 ///
 /// Without the argument the press is refused `arg-missing`; toward the swings themselves it ends `out-of-reach`. Made
-/// from here because a first move at a point is otherwise walked to first (#3688, `docs/soul-actions/entry-format.md`,
-/// steps): with the walk only left out, the far push walks the 19 m to the swings and ends `done` (#6820).
+/// from here because a first move at a point is otherwise walked to first (#3688,
+/// `docs/soul-actions/entry/steps-and-effects.md`): with the walk only left out, the far push walks the 19 m to the
+/// swings and ends `done` (#6820).
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {

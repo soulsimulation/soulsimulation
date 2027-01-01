@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The tops things are set down on, measured from what is drawn (#10175): an entry's `geometry.tops`, `{top_mm, size_mm:
-// [x, z], at_mm: [x, z]}` in whole mm of the thing's own frame (docs/soul-actions/entry-format.md, section 7).
+// [x, z], at_mm: [x, z]}` in whole mm of the thing's own frame (docs/soul-actions/entry/shape.md).
 //
 // A top is a rectangle, square to the thing, all of which is drawn at one height with room for a cup over it. What
 // stands on the thing (a lamp, a board on its back edge) is left out of it; of a round top it is a square. The entry as it

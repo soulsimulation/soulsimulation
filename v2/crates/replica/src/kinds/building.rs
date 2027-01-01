@@ -1,5 +1,5 @@
 //! What a creator's record says of a building (#11540): its `building` section, in the form the library's entries have
-//! it (`docs/soul-actions/entry-format.md`, section 24), checked when the record is sent. A thing of the kind then gets
+//! it (`docs/soul-actions/entry/plans.md`, section 24), checked when the record is sent. A thing of the kind then gets
 //! its floors, rooms, windows, doorways, doors and stairs by the code a house of the library gets them by
 //! (`import_eden::placed::ops`), so what is let through here is all that code reads.
 //!
