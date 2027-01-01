@@ -115,7 +115,8 @@ export function Subtitles({root,screen:s,state,threads,held,look,build,readInCar
   const clock=performance.now(),places=new Map<string,Place>(),clear=new Set((state?.speechAnchors??[]).filter(a=>a.visible).map(a=>a.soulId));
   for(const [id,h] of headPlaces){const out=h.ahead<=0||Math.abs(h.x)>1||Math.abs(h.y)>1,near=h.distance<=POPUP_NEAR_M;
    places.set(id,{p:h.p,out,near,seen:!out&&near&&(clear.has(id)||bubbleCould(id,clock)),off:Math.hypot(h.x,h.y)+h.distance/POPUP_NEAR_M/2,side:h.x<0?-1:1});}
-  const wide=root.current?.clientWidth||innerWidth;const size=`${wide}/${air}/${inScene}`;if(cuts.current?.for!==size)cuts.current={for:size,cut:cutter(wide,air,inScene?2:1)};
+  const wide=root.current?.clientWidth||innerWidth;// (a stream's lines are cut as if its chat were open, so that none grows a row when it opens: SoulChat.css, 25vw)
+  const room=air?Math.min(wide,innerWidth*.75):wide,size=`${room}/${air}/${inScene}`;if(cuts.current?.for!==size)cuts.current={for:size,cut:cutter(room,air,inScene?2:1)};
   const shown=s.of.at({threads,places,now,clock,tickMs:TICK_MS,past,followed:followedIn(state),subject:state?.broadcastSoulId,scene:inScene?sceneOnAir():null,cut:cuts.current.cut}),up=shown?.up??[];
   // the panel's colour, unless two who talk here have one much alike there; it stays while the conversation is shown
   if(shown&&shown.id!==s.talk){s.talk=shown.id;s.threads.clear();s.colours=new Map([...s.colours].filter(([id])=>up.some(u=>u.soulId===id)));}
