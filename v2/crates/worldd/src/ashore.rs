@@ -11,7 +11,7 @@
 //!   so, and the nearest place to steer to where somebody can ([`sim::slots::Slots::no_shore`]). It is looked at again
 //!   every [`AGAIN`], since somebody may lay a jetty beside it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use replica::ids::Id;
 use replica::pose::{Quat, Vec3};
@@ -48,14 +48,13 @@ pub fn look(
     entries: &Json,
     now: Micros,
 ) -> Found {
-    let mut sits: BTreeMap<Id, BTreeSet<u64>> = BTreeMap::new();
-    for (_, thing, slot) in slots.seated() {
-        if slots.home_of(thing).is_some() {
-            sits.entry(thing).or_default().insert(slot);
-        }
-    }
+    let things: BTreeSet<Id> = (slots.seated().iter())
+        .map(|&(_, thing, _)| thing)
+        .filter(|&thing| slots.home_of(thing).is_some())
+        .collect();
     let mut found = Found::default();
-    for (thing, sits) in sits {
+    for thing in things {
+        let sits: BTreeSet<u64> = slots.settled_on(thing).iter().map(|s| s.0).collect();
         let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
             continue;
         };
