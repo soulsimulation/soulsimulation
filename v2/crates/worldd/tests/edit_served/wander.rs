@@ -1,0 +1,195 @@
+//! Wandering on a thing's own ground (#12300), in a served world with the shipped entries: a Soul told to wander really
+//! covers ground there, stays on the thing and ends `done`; so do several at once, and nobody is left shut in. A wander
+//! dropped half way is over at once, and the next one goes its whole way.
+//! `cargo test -p worldd --test edit_served wander -- --nocapture`.
+
+use super::*;
+
+/// Where the thing stands, µm: on the open square, nothing else near.
+const AT: [i64; 2] = [10 * M, 5 * M];
+const SECOND: i64 = 1_000_000;
+
+/// A thing one wanders on: its entry's file and name, its half width and half depth in µm, and its solids.
+struct Ground {
+    file: &'static str,
+    entry: &'static str,
+    half: [i64; 2],
+    solids: &'static str,
+}
+
+const LAWN: Ground = Ground {
+    file: "floors/lawn.json",
+    entry: "eden:lawn",
+    half: [10 * M, 10 * M],
+    solids: "[]",
+};
+
+/// Its two beds stand in the way, the gravel between them is a metre wide.
+const GARDEN: Ground = Ground {
+    file: "plants/flower_garden.json",
+    entry: "eden:flower_garden",
+    half: [3 * M, 1_500_000],
+    solids: "[[-1700, 0, 1200, 1200, 0, 0, 600, 0, 0], [1700, 0, 1200, 1200, 0, 0, 600, 0, 0]]",
+};
+
+/// The small world with `g` in it and `souls` Souls a little way off; its directory's socket and the thing.
+fn world_with(tag: &str, g: &Ground, souls: u64) -> (Seeded, PathBuf, Served, Id) {
+    let d = scratch(tag);
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    for file in ["body/humanoid.json", g.file] {
+        let name = file.rsplit('/').next().unwrap();
+        std::fs::copy(kinds.join(file), entries.join(name)).unwrap();
+    }
+    let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let [x, z] = AT.map(|v| v / 1000);
+    let kind = format!(
+        r#"{{"ref": "core-ground@1", "hash": "{}", "name": "core:ground", "form": "point"}}"#,
+        "ab".repeat(32)
+    );
+    let thing = format!(
+        r#"{{"id": "e_thing", "def": "core-ground@1", "ref": "core-ground@1", "parent": null,
+          "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "thing",
+          "entry": "{}", "state": {{}}, "solids": {}}}"#,
+        g.entry, g.solids
+    );
+    for (k, v) in top.iter_mut() {
+        if let json::Value::Arr(rows) = v {
+            match k.as_str() {
+                "kinds" => rows.push(json::parse(&kind).unwrap()),
+                "things" => rows.push(json::parse(&thing).unwrap()),
+                _ => {}
+            }
+        }
+    }
+    let w = seed_entries(&d, &f.to_json(), souls, (-5, 20), Some(&entries));
+    let socket = d.join("s");
+    let s = serve_clocked(&w, &socket);
+    s.line("listening ", 120);
+    let (copy, _) = served_copy(&w);
+    let t = copy.tree();
+    let on = t.children(t.handle(w.ground).unwrap()).unwrap();
+    let id = (on.iter().map(|h| t.node(*h).unwrap()))
+        .find(|n| import_eden::entry_name(n.kind().as_str(), n.fields()) == g.entry)
+        .expect("the thing stands")
+        .id();
+    (w, socket, s, id)
+}
+
+/// Every place `body` is logged at, in order.
+fn track(w: &Seeded, body: Id) -> Vec<Vec3> {
+    let mut all = Vec::new();
+    for p in logged_all(w) {
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            let rows = rows.iter().filter_map(worldd::bodies::read_row);
+            all.extend(rows.filter(|(b, ..)| *b == body).map(|(_, p, _)| p.position));
+        }
+    }
+    all
+}
+
+/// How far a track goes on the thing, µm, and how far off its edge it comes at most once it has come onto it.
+fn on_it(track: &[Vec3], g: &Ground) -> (i64, i64) {
+    let off = |p: &Vec3| {
+        let out = |v: i64, k: usize| (v - AT[k]).abs() - g.half[k];
+        out(p.x, 0).max(out(p.z, 1)).max(0)
+    };
+    let from = track.iter().position(|p| off(p) == 0).expect("it comes onto it");
+    let on = &track[from..];
+    let gone = on.windows(2).map(|p| sim::spots::flat(p[0], p[1])).sum();
+    (gone, on.iter().map(off).max().unwrap())
+}
+
+/// `souls` Souls are told to wander on `g` at once: each ends `done` within `most` seconds of world time, having gone
+/// `least` µm there and never off it. Afterwards each walks away freely.
+fn all_wander(tag: &str, g: &Ground, souls: u64, least: i64, most: i64) {
+    let (w, socket, _s, thing) = world_with(tag, g, souls);
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let from = world_tick(&w);
+    for hand in &mut hands {
+        hand.send_for("eden:wander", Some(thing), BTreeMap::new(), 600 * SECOND);
+    }
+    let mut ends = Vec::new();
+    for hand in &mut hands {
+        let got = socket_end(&mut hand.s);
+        ends.push((got.kind, got.reason, world_since(&w, from).as_secs()));
+    }
+    let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
+    let mut wrong = Vec::new();
+    for (k, (kind, reason, secs)) in ends.iter().enumerate() {
+        let t = track(&w, bodies[k]);
+        let (gone, off) = on_it(&t, g);
+        println!(
+            "#12300 | {} | Soul {k} of {souls}: {kind} {reason:?} by {secs} s; {} mm on it, {} mm off it, {} rows",
+            g.entry,
+            gone / 1000,
+            off / 1000,
+            t.len()
+        );
+        if *kind != 1 || gone < least || off > 0 || *secs > most.unsigned_abs() {
+            wrong.push(k);
+        }
+    }
+    assert!(wrong.is_empty(), "these did not wander: {wrong:?}");
+    for (k, hand) in hands.iter_mut().enumerate() {
+        let to = v3(-10 * M + 2 * M * i64::try_from(k).unwrap(), 0, 25 * M);
+        hand.walk_to(w.ground, to);
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "Soul {k} walks away: {got:?}");
+    }
+}
+
+#[test]
+fn i12300_a_soul_wanders_over_the_lawn() {
+    all_wander("wanderlawn", &LAWN, 1, 35 * M, 90);
+}
+
+#[test]
+fn i12300_ten_wander_over_one_lawn() {
+    all_wander("wanderten", &LAWN, 10, 35 * M, 180);
+}
+
+#[test]
+fn i12300_a_soul_wanders_along_the_garden_path() {
+    all_wander("wandergarden", &GARDEN, 1, 5 * M, 90);
+}
+
+#[test]
+fn i12300_three_wander_along_one_garden_path() {
+    all_wander("wanderthree", &GARDEN, 3, 5 * M, 180);
+}
+
+/// A wander dropped half way for a walk elsewhere: the walk is done, the body stays there, and the next wander goes the
+/// whole way again.
+#[test]
+fn i12300_a_wander_dropped_half_way_is_over() {
+    let (w, socket, _s, lawn) = world_with("wanderdropped", &LAWN, 1);
+    let mut hand = Hand::new(&socket, &w, w.souls[0]);
+    hand.send("eden:wander", lawn, BTreeMap::new());
+    pass(&w, Duration::from_secs(25));
+    let body = body_of(&w, w.souls[0]);
+    let (gone, _) = on_it(&track(&w, body), &LAWN);
+    assert!(gone > 2 * M, "it was not under way: {gone}");
+    let away = v3(-10 * M, 0, 22 * M);
+    hand.walk_to(w.ground, away);
+    let dropped = socket_end(&mut hand.s);
+    println!("#12300 | dropped after {} mm | {dropped:?}", gone / 1000);
+    assert_ne!(dropped.kind, 1, "a dropped wander is not done");
+    let walked = socket_end(&mut hand.s);
+    assert_eq!(walked.kind, 1, "{walked:?}");
+    pass(&w, Duration::from_secs(20));
+    let stands = body_at(&w, body);
+    assert!(
+        sim::spots::flat(stands, away) < 300_000,
+        "it went on by itself: {stands:?}"
+    );
+    let before = track(&w, body).len();
+    let got = hand.act("eden:wander", lawn, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    let (again, off) = on_it(&track(&w, body)[before..], &LAWN);
+    assert!(again >= 35 * M && off == 0, "{again} µm, {off} off");
+}
