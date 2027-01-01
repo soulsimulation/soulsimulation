@@ -25,7 +25,7 @@ const manifest = { version: 1 as const, assets: {
 } };
 
 test('the page posts each listed GLB with its CDN route; unlisted ones go to the origin only', async () => {
-  const { setCdnRouteForTest, readCdnManifest } = await import('../cdn-assets.ts');
+  const { setCdnRouteForTest, readCdnManifest } = await import('../start/cdn-assets.ts');
   const { fetchInWorker } = await import('./asset-fetch.ts');
   setCdnRouteForTest(readCdnManifest(manifest));
   const key = `https://cdn.soul.game/assets/${sha256.slice(0, 2)}/${sha256}.glb`;
@@ -68,7 +68,7 @@ test('worker: verified CDN bytes are delivered without touching the origin; anyt
 });
 
 test('worker view jobs retain the mutable origin URL with unchanged CDN content keys, including unpublished/disabled cases', async () => {
-  const { setCdnRouteForTest, readCdnManifest, noteUploadSizes, clearUploadSizesForTest } = await import('../cdn-assets.ts');
+  const { setCdnRouteForTest, readCdnManifest, noteUploadSizes, clearUploadSizesForTest } = await import('../start/cdn-assets.ts');
   const { fetchInWorker } = await import('./asset-fetch.ts');
   const prior = globalThis.location, view = `https://sim.eden.art/w/eden/asset-view/${listed}.glb`;
   (globalThis as { location: unknown }).location = new URL('https://sim.eden.art/worlds/w/bench-hamlet/');
@@ -88,7 +88,7 @@ test('worker view jobs retain the mutable origin URL with unchanged CDN content 
 });
 
 test('CDN4: the asset worker gets the Worker route for a sized god upload on its own /worlds page', async () => {
-  const { setCdnRouteForTest, readCdnManifest, noteUploadSizes, clearUploadSizesForTest } = await import('../cdn-assets.ts');
+  const { setCdnRouteForTest, readCdnManifest, noteUploadSizes, clearUploadSizesForTest } = await import('../start/cdn-assets.ts');
   const { fetchInWorker } = await import('./asset-fetch.ts');
   const up = 'a'.repeat(64), loc = globalThis.location;
   (globalThis as { location: unknown }).location = new URL('https://sim.eden.art/worlds/w/bench-hamlet/');

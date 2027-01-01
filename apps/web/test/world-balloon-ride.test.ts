@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {BALLOON_RIDE,BALLOON,ROUTE,CARRIER,routePoint,routePose,routeSeconds,seatWorld,ridesFromEdge,flightSeconds,previewState,parseRideOverride,WorldBalloonRide} from '../src/WorldBalloonRide.ts';
+import {BALLOON_RIDE,BALLOON,ROUTE,CARRIER,routePoint,routePose,routeSeconds,seatWorld,ridesFromEdge,flightSeconds,previewState,parseRideOverride,WorldBalloonRide} from '../src/things/WorldBalloonRide.ts';
 import {DRIFTERS,drifterAt} from '../src/atmosphere/balloons.ts';
 
 test('the route data file and the renderer agree byte for byte on vehicles and routes', () => {
@@ -119,14 +119,14 @@ test('the ride asset is cheap: four meshes, culled normally, never a camera or p
 });
 
 test('a balloon rider stands with both hands on the rim (carrier activity "ride" is a standing overlay, never a gait)', async () => {
-  const {activityFrame, activityBase, ACTIVITY_OVERLAYS} = await import('../../../mars/viewer/app/engine-view/activity-poses.ts');
+  const {activityFrame, activityBase, ACTIVITY_OVERLAYS} = await import('../src/people/activity-poses.ts');
   assert.ok(ACTIVITY_OVERLAYS.has('ride')); assert.equal(activityBase('ride'), 'idle');
   for (const s of [0, 7, 31]) { const f = activityFrame('ride', 'idle', s, 'soul-a')!; assert.ok(f.hands?.[0] && f.hands[1], 'both hands placed'); assert.ok(f.hands[0][2] < -0.3, 'hands down at the rim'); }
 });
 
 test('#1977: both riders\' hands stay inside the basket, resting on its front rim (both seats, both hands, any time)', async () => {
-  const {activityFrame} = await import('../../../mars/viewer/app/engine-view/activity-poses.ts');
-  const {CATALOG} = await import('../../../mars/viewer/engine/world/catalog.ts');
+  const {activityFrame} = await import('../src/people/activity-poses.ts');
+  const {CATALOG} = await import('../src/things/catalog/catalog.ts');
   const seats = (CATALOG['hot-air-balloon'] as unknown as {capabilities: {carrier: {seats: {local: [number, number]; yaw: number}[]}}}).capabilities.carrier.seats;
   // core/balloon's basket (core-kit transport.mjs): walls 0.65 m out from its centre, rim 0.98-1.06 m up; Eden's is larger
   const WALL = 0.65, RIM = [0.98, 1.06];

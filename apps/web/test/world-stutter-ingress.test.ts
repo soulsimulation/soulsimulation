@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {recordedTakeChunkSchema} from '@souls/protocol';
-import {ownLiveChunk,ownedLiveChunk} from '../src/owned-live-chunks.ts';
-import {validChunks,chunkAt} from '../src/WorldGeometry.ts';
-import {sampleTake} from '../../../mars/viewer/engine/take/replay.ts';
-import {recordedBody} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
+import {ownLiveChunk,ownedLiveChunk} from '../src/world/owned-live-chunks.ts';
+import {validChunks,chunkAt} from '../src/ground/WorldGeometry.ts';
+import {sampleTake} from '../src/replay/take/replay.ts';
+import {recordedBody} from '../src/replay/recorded-body.ts';
 const body={family:'floater',type:'ceramic',model:'verdelis',radius:.5,hoverHeight:1};
 const fixture=(from=0)=>({fromTick:from,toTick:from+20,take:{schema:'mars-take/4',id:'t'+from,baselineStateHash:'start',finalStateHash:'end',rulesVersion:'test/1',keyframeEvery:5,startTick:from,ticks:20,dt:.05,tracks:{a:[[0,0,0,0,0],[20,2000,0,0,0]]},changes:[[0,'a','present',true],[0,'a','body',null],[10,'a','body',body],[18,'a','body',null]],events:[],entities0:{a:{body:null}},finalState:{entities:{a:{body:null}}}}});
 test('owned ingress retains actual old parsed moment when a new window arrives; mutable input remains fresh',()=>{

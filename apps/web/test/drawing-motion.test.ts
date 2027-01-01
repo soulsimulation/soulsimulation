@@ -1,7 +1,7 @@
 import './browser-url-fixture.ts';
 import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';
-import {DECORATIVE_MOTION,DecorativeMotion,decorationAt,nextFerrisAngle,FERRIS_HUB} from '../../../mars/viewer/app/engine-view/content/assets/decorative-motion.ts';
-import {Builder,Materials} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/kit.ts';
+import {DECORATIVE_MOTION,DecorativeMotion,decorationAt,nextFerrisAngle,FERRIS_HUB} from '../src/light/decorative-motion.ts';
+import {Builder,Materials} from '../src/drawing/eden-regions-kit.ts';
 import {DRIFTERS,landingDrifterAt,Balloons} from '../src/atmosphere/balloons.ts';
 test('daytime-only Ferris rotates continuously; cabins remain upright; sea boats move gently and moorings do not drift',()=>{
  const angle=nextFerrisAngle(0,.1,true);assert.ok(angle>0);assert.equal(nextFerrisAngle(angle,1,false),angle);assert.equal(nextFerrisAngle(angle,1,true,true),angle);
@@ -26,7 +26,7 @@ test('landing balloon rests on supported basket bottom, ascends vertically then 
 });
 
 test('mounted atmosphere freezes decorations for reduced motion/history and Ferris at night without altering native clocks',async()=>{
- const {createWorldAtmosphere}=await import('../src/WorldAtmosphere.ts');const scene=new THREE.Scene(),owner=createWorldAtmosphere(scene),camera=new THREE.PerspectiveCamera();
+ const {createWorldAtmosphere}=await import('../src/light/WorldAtmosphere.ts');const scene=new THREE.Scene(),owner=createWorldAtmosphere(scene),camera=new THREE.PerspectiveCamera();
  const frame=(seconds:number,clock:string,eden=true,reducedMotion=false)=>owner.update({seconds,dt:.1,daylight:1,camera,eden,reducedMotion,clock});
  frame(0,'2026-10-07T13:00:00');const dayAngle=DECORATIVE_MOTION.value.y;assert.ok(dayAngle>0);frame(2,'2026-10-07T23:00:00');assert.equal(DECORATIVE_MOTION.value.y,dayAngle);assert.equal(DECORATIVE_MOTION.value.x,2);
  frame(4,'2026-10-07T13:00:00',true,true);assert.deepEqual(DECORATIVE_MOTION.value.toArray(),[2,dayAngle]);frame(10,'2026-10-07T13:00:00',false);assert.deepEqual(DECORATIVE_MOTION.value.toArray(),[2,dayAngle]);assert.equal(owner.inspect().active,false);

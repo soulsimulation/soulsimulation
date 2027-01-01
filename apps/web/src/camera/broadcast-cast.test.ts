@@ -2,7 +2,7 @@
 // take turns. Beside the director's other tests (apps/web/test/world-director.test.ts), which run unchanged.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { WorldDirector, CAST_HOLD, HOLD_LIMIT, MIN_CUT, RETURN, RIDE_SHARE, type DirectorInput, type Landmark } from '../WorldDirector.ts';
+import { WorldDirector, CAST_HOLD, HOLD_LIMIT, MIN_CUT, RETURN, RIDE_SHARE, type DirectorInput, type Landmark } from './WorldDirector.ts';
 
 const L: Landmark[] = [
   { id: 'commons', label: 'Commons', p: [35, 20, 35], target: [8, 1, 0] },

@@ -1,5 +1,5 @@
 // #6355: a browser that blocks site storage throws on reading `localStorage` or `sessionStorage`; one bare read in
-// a part every visitor reaches killed the world page. New code reaches storage through `src/browser-storage.ts`
+// a part every visitor reaches killed the world page. New code reaches storage through `src/start/browser-storage.ts`
 // (`local()`, `session()`). The files below guard every use they have today (each inside a `try`) and keep it; a file
 // not on this list, or a listed file with more uses than its count, fails here.
 import test from 'node:test';
@@ -12,23 +12,23 @@ const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 
 /** Each file allowed to name the stores, with its count of uses today (all guarded). */
 const GUARDED: Record<string, number> = {
-  'browser-storage.ts': 4,
+  'start/browser-storage.ts': 4,
   'god-ui/god-api.ts': 14,
   'god-ui/governance-api.ts': 2,
   'god-ui/HomeSouls.tsx': 3,
-  'GodPanel.tsx': 3,            // the intro and paired marks, each in a `try`
-  'MySouls.tsx': 3,
-  'soul-recency.ts': 3,
+  'hud/GodPanel.tsx': 3,            // the intro and paired marks, each in a `try`
+  'souls/MySouls.tsx': 3,
+  'souls/soul-recency.ts': 3,
   'touch/hints.tsx': 2,
-  'dialogue-threads.ts': 2,
-  'WorldPlacePreviews.ts': 6,
-  'audio-settings.ts': 1,
-  'visitor-counts.ts': 2,
+  'speech/dialogue-threads.ts': 2,
+  'places/WorldPlacePreviews.ts': 6,
+  'score/audio-settings.ts': 1,
+  'start/visitor-counts.ts': 2,
   'v2-engine/stream-format.ts': 1,
-  'BringAgent.tsx': 1,
-  'main.tsx': 3,                // readAsked and writeAsked only
-  'LauncherRoot.tsx': 3,        // readAsked and writeAsked only
-  'useSouls.ts': 1,             // sim.hiddenReleaseMs only
+  'account/BringAgent.tsx': 1,
+  'start/main.tsx': 3,                // readAsked and writeAsked only
+  'start/LauncherRoot.tsx': 3,        // readAsked and writeAsked only
+  'souls/useSouls.ts': 1,             // sim.hiddenReleaseMs only
 };
 
 /** Source text with comments removed (block comments, and line comments not inside a URL or a string's `//`). */
@@ -59,11 +59,11 @@ function* sources(dir: string): Generator<[string, string]> {
 }
 
 test('A3: no file in apps/web/src reaches browser storage except through browser-storage.ts or its guarded list', () => {
-  assert.deepEqual(unguarded(sources(SRC)), [], 'use local() or session() from src/browser-storage.ts, with writes in a try');
+  assert.deepEqual(unguarded(sources(SRC)), [], 'use local() or session() from src/start/browser-storage.ts, with writes in a try');
 });
 
 test('A3: the check catches a bare read added to a file not on the list, and ignores comments', () => {
-  assert.deepEqual(unguarded([['Shell.tsx', "const v = localStorage.getItem('k');"]]), ['Shell.tsx: 1 uses of localStorage/sessionStorage, 0 allowed']);
-  assert.deepEqual(unguarded([['Shell.tsx', '// sessionStorage keeps it\n/* localStorage */ const a = 1;']]), []);
-  assert.deepEqual(unguarded([['GodPanel.tsx', `${readFileSync(join(SRC, 'GodPanel.tsx'), 'utf8')}\nlocalStorage.getItem('x');`]]).length, 1);
+  assert.deepEqual(unguarded([['hud/Shell.tsx', "const v = localStorage.getItem('k');"]]), ['hud/Shell.tsx: 1 uses of localStorage/sessionStorage, 0 allowed']);
+  assert.deepEqual(unguarded([['hud/Shell.tsx', '// sessionStorage keeps it\n/* localStorage */ const a = 1;']]), []);
+  assert.deepEqual(unguarded([['hud/GodPanel.tsx', `${readFileSync(join(SRC, 'hud/GodPanel.tsx'), 'utf8')}\nlocalStorage.getItem('x');`]]).length, 1);
 });

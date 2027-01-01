@@ -8,12 +8,12 @@ import {registerHooks} from 'node:module';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {WorldModel,coreLibrary} from '@souls/world-compiler';
-import {HumanViews,setHumanGround,type SampledHuman} from '../../../../mars/viewer/app/engine-view/humans.ts';
-import {templateFromGltf} from '../../../../mars/viewer/app/engine-view/people.ts';
-import {TakePeople} from '../../../../mars/viewer/app/engine-view/take-replay.ts';
+import {HumanViews,setHumanGround,type SampledHuman} from '../people/humans.ts';
+import {templateFromGltf} from '../people/people.ts';
+import {TakePeople} from '../replay/take-replay.ts';
 import {chunkOf} from './takes.ts';
-import type {Take} from '../../../../mars/viewer/engine/take/types.ts';
-import {CHARACTER_WIRE} from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import type {Take} from '../replay/take/types.ts';
+import {CHARACTER_WIRE} from '../people/character-wire.ts';
 import {CreatorKinds,setHeldKinds,entityId} from './creator-kinds.ts';
 import '../gen-mesh/kit.mesh.ts';
 
@@ -21,11 +21,11 @@ const Q=2**30;
 /** #11345: a bowl held by its rim stands beside the hand, the rim where the fingers close: 25 mm beside the palm and 20 mm back, m. */
 const BESIDE=.025;
 test('canonical held quantity, owner and arrival controls follow production palms without moving the rig',async()=>{
-  const dir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/',import.meta.url));
+  const dir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../public-assets/modular/environment/',import.meta.url));
   const manifest=JSON.parse(readFileSync(new URL('../../../../tools/assets/manifest.json',import.meta.url),'utf8'));
   const loader=new GLTFLoader(); // Production texture-free GLBs retain their real palette materials and merged draw.
   const load=async(file:string)=>{
-    const bytes=await readFile(dir+'/'+file),pin=manifest.files.find((f:{path:string})=>f.path==='mars/viewer/public/modular/environment/'+file);
+    const bytes=await readFile(dir+'/'+file),pin=manifest.files.find((f:{path:string})=>f.path==='apps/web/public-assets/modular/environment/'+file);
     assert(pin);assert.equal(createHash('sha256').update(bytes).digest('hex'),pin.sha256);
     return loader.parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');
   };
@@ -35,7 +35,7 @@ test('canonical held quantity, owner and arrival controls follow production palm
   (globalThis as {location?:unknown}).location??=new URL('http://offline.invalid/w/fixture');
   const index=new URL('../gen-mesh/index.ts',import.meta.url).href;
   const hook=registerHooks({load(url,context,next){return url===index?{format:'module',shortCircuit:true,source:"export {meshFor} from './registry.ts';"}:next(url,context);}});
-  const {WorldEntityLayer}=await import('../WorldEntityLayer.ts').finally(()=>hook.deregister());
+  const {WorldEntityLayer}=await import('../world/WorldEntityLayer.ts').finally(()=>hook.deregister());
   const layer=new WorldEntityLayer(p=>p);
   (layer as unknown as {model:WorldModel}).model=new WorldModel({constants:{ground:'land'},seed:'canonical-held'});
   (layer as unknown as {model:WorldModel}).model.library=coreLibrary();

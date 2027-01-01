@@ -4,7 +4,7 @@
 // goes with the first whole picture, and what comes new after it, or is seen for the first time after a cut, appears when its program is
 // there. A chunk of its own: page code imports it with `import()`.
 import * as THREE from 'three';
-import { cardGone, whenMarked } from '../../arrival-marks.ts';
+import { cardGone, whenMarked } from '../../start/arrival-marks.ts';
 import { FirstPicture, linkRest } from './first-picture.ts';
 
 /** So long at most the card waits for programs, as long as it waited for the linking of the whole scene (`compileSceneAsync`). Then the page

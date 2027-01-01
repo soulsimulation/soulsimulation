@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {authoredBoundarySweepFraction} from '../../../mars/viewer/lib/authored-boundaries.ts';
-import {Builder,Materials} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/kit.ts';
-import {publishedGroundSampler} from '../src/WorldPublishedGround.ts';
+import {authoredBoundarySweepFraction} from '../src/camera/authored-boundaries.ts';
+import {Builder,Materials} from '../src/drawing/eden-regions-kit.ts';
+import {publishedGroundSampler} from '../src/ground/WorldPublishedGround.ts';
 import {WindPatches} from '../src/atmosphere/wind.ts';
-import {decorationGround} from '../../../mars/viewer/app/engine-view/content/assets/eden-imports/assets.ts';
+import {decorationGround} from '../src/old-worlds/content/assets/eden-imports/assets.ts';
 
 test('published native bed wins over clearance ground; upper floors and absent terrain do not grant ground',()=>{
  const info:any={scene:{surfaces:[{level:0,y:0,obb:{c:[1,1],half:[10,10],yaw:0}},{level:1,y:8,obb:{c:[1,1],half:[10,10],yaw:0}}]},shore:{metadata:{terrain:{originXZ:[0,0],spacingMetres:1,columns:2,rows:2,heightMetres:[[-2,-1],[-1,1]]}}}};

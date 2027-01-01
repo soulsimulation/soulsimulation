@@ -8,7 +8,7 @@ choose their pictures is in [The automatic camera](../design/auto-camera.md). Pa
 
 The engine owns where every body and thing is. The camera only observes: it reads positions from the frame the page
 draws and moves nothing in the world. The viewer handle says so in its contract: "Commands never steer or pause the
-world" (`apps/web/src/WorldViewer.ts`, `WorldViewerHandle`). The same rule is in `AGENTS.md` under the engine
+world" (`apps/web/src/world/WorldViewer.ts`, `WorldViewerHandle`). The same rule is in `AGENTS.md` under the engine
 invariants: renderers, pose adapters and cameras observe state and never own a second movement path.
 
 ## What the camera owns
@@ -18,22 +18,22 @@ back to the engine.
 
 | Concern | Where |
 |---|---|
-| The three modes: `broadcast`, `manual` (orbit, or free with WASD), `follow`. A page opens on Broadcast and stays there until the viewer changes it (a world with no Souls too: Broadcast shows its town views; #7530) | `apps/web/src/WorldBroadcast.ts` (`WorldCameraMode`), switched in `apps/web/src/LiveWorld.tsx` |
-| Broadcast: what to show (a Soul, several Souls, a town view) and for how long | `apps/web/src/WorldDirector.ts`, asked by `apps/web/src/WorldBroadcast.ts`; [as built](../design/auto-camera.md) |
+| The three modes: `broadcast`, `manual` (orbit, or free with WASD), `follow`. A page opens on Broadcast and stays there until the viewer changes it (a world with no Souls too: Broadcast shows its town views; #7530) | `apps/web/src/camera/WorldBroadcast.ts` (`WorldCameraMode`), switched in `apps/web/src/world/LiveWorld.tsx` |
+| Broadcast: what to show (a Soul, several Souls, a town view) and for how long | `apps/web/src/camera/WorldDirector.ts`, asked by `apps/web/src/camera/WorldBroadcast.ts`; [as built](../design/auto-camera.md) |
 | Broadcast: filming a Soul or a scene (one path: the planner, beat by beat; the lens is chosen on the cut and stands until the next, #11216) | `apps/web/src/camera/broadcast-page.ts`, `camera/broadcast-sequences.ts`, `camera/broadcast-moves.ts`, over the planner in `camera/planner/`; indoors `camera/interior.ts` |
-| Broadcast: leaving a picture with nothing to see | `apps/web/src/broadcast-empty.ts` |
-| Broadcast's scenes as channels: ← and →, a sideways swipe or the line under the camera button choose a scene, and Broadcast stays there until "Back to automatic" or the scene's end (#10946) | `apps/web/src/scene-channels.ts`, `scene-press.ts`, `scene-stay.ts`, `scene-hold.ts`, `SceneLine.tsx`, loaded by `scenes-load.ts` |
-| Broadcast: the ride shot and the town views | `apps/web/src/WorldBroadcast.ts` (`riderShot`, `tourShot`), `apps/web/src/WorldTour.ts` |
+| Broadcast: leaving a picture with nothing to see | `apps/web/src/camera/broadcast-empty.ts` |
+| Broadcast's scenes as channels: ← and →, a sideways swipe or the line under the camera button choose a scene, and Broadcast stays there until "Back to automatic" or the scene's end (#10946) | `apps/web/src/camera/scene-channels.ts`, `scene-press.ts`, `scene-stay.ts`, `scene-hold.ts`, `SceneLine.tsx`, loaded by `scenes-load.ts` |
+| Broadcast: the ride shot and the town views | `apps/web/src/camera/WorldBroadcast.ts` (`riderShot`, `tourShot`), `apps/web/src/camera/WorldTour.ts` |
 | Follow (the default): choosing and holding the shot round one Soul, a ride, a room | `apps/web/src/camera/follow-page.ts` over `camera/planner/` (planner, shots, subject), `camera/executor.ts`, `camera/world-facts.ts`, `camera/rides.ts`, `camera/interior.ts`, `camera/space-map/` |
 | A drag or a zoom in Follow: today it hands the camera to the old Follow until Follow starts afresh; with `?steer=1` (off by default, #5389) it steers the planner instead: the hand's bearing round the Soul and distance are set at once and preferred until Follow starts afresh | `onUserInput` in `LiveWorld.tsx`, `handTakes` and `NewFollow.steer` in `camera/follow-page.ts`, `FollowPlanner.steer` in `camera/planner/planner.ts`, `HAND` in `camera/planner/shots.ts`, `steerFollow` in `camera/stream-tap.ts` |
-| The old Follow (`?camera=old`): candidates round one Soul, eased to the best | `apps/web/src/WorldFollow.ts` (`FOLLOW_MIN`/`FOLLOW_MAX`, `SPRING`, `DWELL`, `RIDE`), `apps/web/src/WorldFollowMotion.ts`, `apps/web/src/camera-spring.ts` |
+| The old Follow (`?camera=old`): candidates round one Soul, eased to the best | `apps/web/src/camera/WorldFollow.ts` (`FOLLOW_MIN`/`FOLLOW_MAX`, `SPRING`, `DWELL`, `RIDE`), `apps/web/src/camera/WorldFollowMotion.ts`, `apps/web/src/camera/camera-spring.ts` |
 | The stream handed to the camera (Follow's and Broadcast's planner, and the camera log) | `apps/web/src/camera/stream-tap.ts` |
-| Manual camera: drag, wheel, pinch, keys, double-click to go into a building or out of it (`apps/web/src/camera/enter-building.ts` chooses the room, the place and the way: through an open door in the light, else by a short dark) or to land at a person's height before a place (`apps/web/src/camera/landing.ts`) | `apps/web/src/WorldRtsCamera.ts`, `apps/web/src/touch/WorldTouchFree.ts`, `apps/web/src/WorldNavigation.ts` |
-| Manual camera: how fast the keys and the touch stick move it (walking pace at the ground, more with height over the land or an upstairs floor), its soft start and stop | `apps/web/src/WorldCameraSpeed.ts` |
-| Never below the ground; what may block a view (the roots a shot checks its sightline against) | `apps/web/src/WorldCameraGround.ts`, `apps/web/src/WorldCameraRenderRoots.ts` |
+| Manual camera: drag, wheel, pinch, keys, double-click to go into a building or out of it (`apps/web/src/camera/enter-building.ts` chooses the room, the place and the way: through an open door in the light, else by a short dark) or to land at a person's height before a place (`apps/web/src/camera/landing.ts`) | `apps/web/src/camera/WorldRtsCamera.ts`, `apps/web/src/touch/WorldTouchFree.ts`, `apps/web/src/camera/WorldNavigation.ts` |
+| Manual camera: how fast the keys and the touch stick move it (walking pace at the ground, more with height over the land or an upstairs floor), its soft start and stop | `apps/web/src/camera/WorldCameraSpeed.ts` |
+| Never below the ground; what may block a view (the roots a shot checks its sightline against) | `apps/web/src/camera/WorldCameraGround.ts`, `apps/web/src/camera/WorldCameraRenderRoots.ts` |
 | The lens of the viewer's own camera: back to the page's 45° after Broadcast, in 0.8 s | `apps/web/src/camera/free-lens.ts` |
-| Framing a named location (Explore) | `apps/web/src/WorldPlaceCamera.ts`, `frameLocation` in `LiveWorld.tsx` |
-| The first picture: a computer opens on the heart of the world and the camera goes from there to the first scene; a phone opens on a town view or on all there is | `apps/web/src/arrival-shot.ts`, `camera/heart.ts`, `camera/first-move.ts` |
+| Framing a named location (Explore) | `apps/web/src/camera/WorldPlaceCamera.ts`, `frameLocation` in `LiveWorld.tsx` |
+| The first picture: a computer opens on the heart of the world and the camera goes from there to the first scene; a phone opens on a town view or on all there is | `apps/web/src/camera/arrival-shot.ts`, `camera/heart.ts`, `camera/first-move.ts` |
 | A picture an agent asks for (a Soul's `shoot`, a creator's `look`): the camera on a named Soul, place or thing of a v2 world, on a `?shot=1` page | `apps/web/src/v2-engine/capture.ts` exposes `v2.capture` through `LiveWorld.tsx`. The [Soul client's shoot command](https://github.com/soulsimulation/soul/blob/main/src/shoot/shoot.mjs) reads it. |
 
 ## What the page owns
@@ -42,14 +42,14 @@ The page is everything round the picture. It decides *what* to look at; the came
 
 | Concern | Where |
 |---|---|
-| Which world's public stream feeds the picture | `apps/web/src/useSouls.ts` selects the v2 reader in `apps/web/src/v2-engine/use-v2-souls.ts` for listed worlds. |
-| When a v2 world's stream starts loading | with the page's first phase (`apps/web/src/early-entry.ts` calls `v2-engine/early-stream.ts`): the reader's worker and `/v1/scene` leave then, and `use-v2-souls.ts` takes the worker with what it has read so far |
+| Which world's public stream feeds the picture | `apps/web/src/souls/useSouls.ts` selects the v2 reader in `apps/web/src/v2-engine/use-v2-souls.ts` for listed worlds. |
+| When a v2 world's stream starts loading | with the page's first phase (`apps/web/src/start/early-entry.ts` calls `v2-engine/early-stream.ts`): the reader's worker and `/v1/scene` leave then, and `use-v2-souls.ts` takes the worker with what it has read so far |
 | The list of Souls, and each Soul's id, name and take entity id | the `Souls` object `useSouls` returns (`conn.replica.souls`, filled by `use-v2-souls.ts`) |
-| Selecting a Soul, and asking the camera to follow it | the card's Follow button (`apps/web/src/SoulCard.tsx`, `camera.follow`), Explore's search, `follow-soul-request.ts` (the Shell asks the viewer to follow a newly approved Soul) |
-| The commands the page may give the camera | `WorldViewerHandle` in `apps/web/src/WorldViewer.ts`: `setCameraMode`, `flyToSoul`, `selectSoul`, `canFollowSoul`, `frameLocation` and the rest. These are presentation only. |
-| The camera's controls and help on screen | `apps/web/src/ViewerFrame.tsx` |
+| Selecting a Soul, and asking the camera to follow it | the card's Follow button (`apps/web/src/souls/SoulCard.tsx`, `camera.follow`), Explore's search, `follow-soul-request.ts` (the Shell asks the viewer to follow a newly approved Soul) |
+| The commands the page may give the camera | `WorldViewerHandle` in `apps/web/src/world/WorldViewer.ts`: `setCameraMode`, `flyToSoul`, `selectSoul`, `canFollowSoul`, `frameLocation` and the rest. These are presentation only. |
+| The camera's controls and help on screen | `apps/web/src/hud/ViewerFrame.tsx` |
 | Labels, speech, cards over bodies | `LiveWorld.tsx` (labels and the speech layer, which read the same frame as the camera) |
-| Whether speech is shown as subtitles or as bubbles (the camera menu's Conversation; Automatic: subtitles while Broadcast or Follow has the camera, bubbles in Free) | `apps/web/src/subtitles.ts`, `Subtitles.tsx` |
+| Whether speech is shown as subtitles or as bubbles (the camera menu's Conversation; Automatic: subtitles while Broadcast or Follow has the camera, bubbles in Free) | `apps/web/src/speech/subtitles.ts`, `Subtitles.tsx` |
 
 ## From the stream to the picture
 
@@ -68,7 +68,7 @@ adapter turns the engine's public stream into that frame's input.
 4. **Takes.** `apps/web/src/v2-engine/takes.ts` (`chunkOf`) turns those samples into one-second `mars-take/4`
    chunks, the format the renderer and the camera read. Each tick carries the body's position, heading (from its motion),
    its activity (walk, idle, sit, lie or a gesture), its speed, seat height and what it holds: the world's own record of
-   the thing, its place and turn in the hand (`mars/viewer/app/engine-view/held-entry.ts`), so it is drawn as itself.
+   the thing, its place and turn in the hand (`apps/web/src/people/held-entry.ts`), so it is drawn as itself.
    `propOf` (`take-bodies.ts`) only names the pose for it. A held book's `read` form selects the two-hand reading pose
    until its run ends.
    A chunk is built only once the world is past its end, so a body is never pushed past its newest sample.
@@ -78,7 +78,7 @@ adapter turns the engine's public stream into that frame's input.
    A body in its slot rides with it, standing, activity `ride` (hands on the rim), which Broadcast scores as riding.
    What the page adds to a pose of its own is listed under [Stand-ins](people.md#stand-ins).
 5. **The frame.** `LiveWorld.tsx` reads the chunks (`liveChunks`) and samples them at the depicted
-   tick (`sampleTake` in `mars/viewer/engine/take/replay.ts`). It keeps the result as
+   tick (`sampleTake` in `apps/web/src/replay/take/replay.ts`). It keeps the result as
    `shown.current.entities`: a position `p` and heading `yaw` for each take entity.
 6. **The camera.** For each Soul, `LiveWorld.tsx` looks up its entity in that frame (`at.entities[soul.entityId]?.p`).
    For the Soul being followed, that position is the focus. Follow's planner reads it, and the

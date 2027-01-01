@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { EntityInstancer } from '../../EntityInstancer.ts';
+import { EntityInstancer } from '../../drawing/EntityInstancer.ts';
 import { partOf, type GrownKind } from './growth/plan.ts';
 import { grownPlants } from './grown-plants.ts';
 import type { LookFrameContext } from './registry.ts';

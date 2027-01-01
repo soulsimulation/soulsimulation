@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { LookSwitch } from './first-load.ts';
 import { LOOK_WORLDS } from './first-names.ts';
-import { saidOfLook } from '../../inline-config.ts';
+import { saidOfLook } from '../../start/inline-config.ts';
 
 /** A view's switch, and how often it asked for the look's code. */
 function view(search: string, load: () => Promise<typeof import('./runtime.ts')> = () => import('./runtime.ts'), available = true) {
@@ -60,14 +60,14 @@ void test('without a graphics card the look\'s code is never asked for, the addr
   const run = async (noCard: boolean | undefined, search = '', site: 'on' | 'off' | null = null) => { const got: unknown[] = [], s = new LookSwitch({ worldId: 'none', tier: 'full', search, renderer: {} as THREE.WebGLRenderer, scene: new THREE.Scene(), available: true, noCard }, async () => ({ LookNext: class { constructor(o: { tier: string; on: boolean }) { got.push([o.tier, o.on]); } scan() {} dispose() {} } }) as never, site), coming = s.coming; await s.scan(new THREE.Scene()); s.dispose(); return [coming, ...got]; };
   assert.deepEqual([await run(true), await run(true, '', 'on')], [[false], [false]]); assert.deepEqual(await run(true, '?look=next'), [true, ['full', true]]);
   assert.deepEqual([await run(false), await run(undefined)], [[true, ['full', true]], [true, ['full', true]]]);
-  assert.match(readFileSync(new URL('../../LiveWorld.tsx', import.meta.url), 'utf8'), /new LookSwitch\(\{[^}]*noCard:shotMode\|\|softwareRenderer\(rendererName\(renderer\)\)\}/, 'the page says so, and a picture page keeps the simpler light unless its address asks: the client waits 20 s at most');
+  assert.match(readFileSync(new URL('../../world/LiveWorld.tsx', import.meta.url), 'utf8'), /new LookSwitch\(\{[^}]*noCard:shotMode\|\|softwareRenderer\(rendererName\(renderer\)\)\}/, 'the page says so, and a picture page keeps the simpler light unless its address asks: the client waits 20 s at most');
 });
 
 void test('page code takes values from first-load.ts only, so the rest of the look stays out of the first load', () => {
   const src = fileURLToPath(new URL('../../', import.meta.url)), here = join(src, 'rendering/look/'), wrong: string[] = [];
   for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
     const path = join(src, file); if (!/(?<!\.test)\.tsx?$/.test(file) || (path.startsWith(here) && !/first-(load|names)\.ts$/.test(path))) continue;
-    for (const [line, from] of readFileSync(path, 'utf8').matchAll(/^\s*(?:import|export)\s+(?!type\b)(?:[^'"\n]*?\bfrom\s*)?['"]([^'"]+)['"]/gm)) if (path.startsWith(here) ? !(path.endsWith('first-load.ts') && from === './first-names.ts' || /^\.\.\/\.\.\/(quality-tier|inline-config)\.ts$/.test(from) /* the page's own, there from the start */) : /(^|\/)(look\/(?!first-(?:load|names)\.ts)|InstanceOrder\.ts)/.test(from)) wrong.push(`${file}: ${line.trim()}`);
+    for (const [line, from] of readFileSync(path, 'utf8').matchAll(/^\s*(?:import|export)\s+(?!type\b)(?:[^'"\n]*?\bfrom\s*)?['"]([^'"]+)['"]/gm)) if (path.startsWith(here) ? !(path.endsWith('first-load.ts') && from === './first-names.ts' || /^\.\.\/\.\.\/(drawing\/quality-tier|start\/inline-config)\.ts$/.test(from) /* the page's own, there from the start */) : /(^|\/)(look\/(?!first-(?:load|names)\.ts)|InstanceOrder\.ts)/.test(from)) wrong.push(`${file}: ${line.trim()}`);
   }
   assert.deepEqual(wrong, []);
 });

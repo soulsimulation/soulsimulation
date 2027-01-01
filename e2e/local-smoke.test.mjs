@@ -63,7 +63,7 @@ test('browsersDir: the env, then /opt/pw-browsers, then this checkout; never a h
 });
 
 test('preflight selects and checks the actual served overlay, not a complete viewer beside an incomplete lane', () => {
-  const root = '/fixture', lane = join(root, '.lane/mars-web'), viewer = join(root, 'mars/viewer/dist/client');
+  const root = '/fixture', lane = join(root, '.lane/mars-web'), viewer = join(root, 'apps/web/dist-assets');
   const present = new Set([lane, join(root, 'apps/web/dist/index.html'), join(viewer, 'modular/humanoid/kit.json'), join(viewer, 'modular/environment/clips-ual.glb')]);
   const exists = (p) => present.has(p);
   assert.equal(smokeMarsWeb(root, null, {}, exists), lane);
@@ -77,7 +77,7 @@ test('preflight selects and checks the actual served overlay, not a complete vie
 });
 
 test('preflight asks for caddy, which run.sh and the front door need (#6564)', () => {
-  const root = '/fixture', viewer = join(root, 'mars/viewer/dist/client');
+  const root = '/fixture', viewer = join(root, 'apps/web/dist-assets');
   const present = new Set([join(root, 'apps/web/dist/index.html'), join(viewer, 'modular/humanoid/kit.json'), join(viewer, 'modular/environment/clips-ual.glb')]);
   const asked = [];
   const spawnCmd = (cmd, args) => { asked.push(cmd); return { status: cmd.endsWith('caddy') ? 1 : 0 }; };

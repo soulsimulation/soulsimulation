@@ -6,11 +6,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import type { HumanViews, SampledHuman } from '../../../mars/viewer/app/engine-view/humans.ts';
-import { packOf, type PackRest } from '../../../mars/viewer/app/engine-view/pack.ts';
-import { LIE_DOWN } from '../../../mars/viewer/app/engine-view/posture-transition.ts';
-import { TakePeople } from '../../../mars/viewer/app/engine-view/take-replay.ts';
-import type { Take } from '../../../mars/viewer/engine/take/types.ts';
+import type { HumanViews, SampledHuman } from '../src/people/humans.ts';
+import { packOf, type PackRest } from '../src/things/pack.ts';
+import { LIE_DOWN } from '../src/people/posture-transition.ts';
+import { TakePeople } from '../src/replay/take-replay.ts';
+import type { Take } from '../src/replay/take/types.ts';
 // @ts-expect-error the look gate is plain JS.
 import { shapeInMetres } from '../../../tools/entry/look.mjs';
 import { buildKit, parseKitArgs } from '../src/gen-mesh/kit.mesh.ts';
@@ -20,12 +20,12 @@ import { HumanoidKit } from '../src/humanoid/compose.ts';
 import { BODIES } from '../src/humanoid/look.ts';
 import { V2Bridge } from '../src/v2-engine/bridge.ts';
 import { TICK_US } from '../src/v2-engine/takes.ts';
-import { RecordedGaitContinuity } from '../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
+import { RecordedGaitContinuity } from '../src/replay/recorded-gait-continuity.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rot = [Q, 0, 0, 0], CELL = .02, TOUCH = .01, IN = 2, UP = 9, LAST = 14;
 const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null };
 const entry = (name: string) => JSON.parse(readFileSync(new URL(`../../../content/kinds/rest/${name}.json`, import.meta.url), 'utf8')), hammock = entry('hammock');
-const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
+const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../public-assets/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 const LOOKS = { plain: { frame: 'fem', hair: 'bob', height: 1.7 }, 'with a backpack': { frame: 'fem', hair: 'bob', height: 1.7, bag: 'backpack' }, 'with a satchel': { frame: 'fem', hair: 'bob', height: 1.7, bag: 'satchel' }, small: { frame: 'fem', hair: 'short', height: 1.5 }, tall: { frame: 'masc', height: 2 } };
 

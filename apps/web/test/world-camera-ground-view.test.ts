@@ -3,9 +3,9 @@ import {test} from 'node:test';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {authoredBoundaryDeclarationV1} from '../../../packages/engine-contract/src/authored-boundaries-v1.ts';
-import {cameraGround,CAMERA_GROUND_MARGIN} from '../src/WorldCameraGround.ts';
-import {WorldRtsCamera} from '../src/WorldRtsCamera.ts';
-import {WorldAuthoredBoundaries} from '../src/WorldAuthoredBoundaries.ts';
+import {cameraGround,CAMERA_GROUND_MARGIN} from '../src/camera/WorldCameraGround.ts';
+import {WorldRtsCamera} from '../src/camera/WorldRtsCamera.ts';
+import {WorldAuthoredBoundaries} from '../src/camera/WorldAuthoredBoundaries.ts';
 
 // The rule (your camera, called Free): when the ground or a solid thing stops the eye, the view keeps its pitch and its heading.
 type Ground=(x:number,z:number)=>number;

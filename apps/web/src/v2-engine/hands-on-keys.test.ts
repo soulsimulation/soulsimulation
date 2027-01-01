@@ -3,12 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
-import { HumanViews, keysReady, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
-import { pianoHands } from '../../../../mars/viewer/app/engine-view/piano-score.ts';
-import type { Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import { CHARACTER_WIRE } from '../people/character-wire.ts';
+import { HumanViews, keysReady, setHumanGround } from '../people/humans.ts';
+import { pianoHands } from '../people/piano-score.ts';
+import type { Arm } from '../people/rig.ts';
 import { V2Bridge, entityOf } from './bridge.ts';
 import { skinOf, template } from './hand-reach-fixture.ts';
 import { nodeRec } from './history-nodes.ts';

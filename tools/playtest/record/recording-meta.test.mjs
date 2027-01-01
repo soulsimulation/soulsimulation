@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeRecording } from '../observer/browser.mjs';
-import { metaPath } from '../../recording-meta/meta.mjs';
-import { hasFfmpeg, readBack, testDir, tinyClip } from '../../recording-meta/test-clip.mjs';
+import { metaPath } from '../../film/recording-meta/meta.mjs';
+import { hasFfmpeg, readBack, testDir, tinyClip } from '../../film/recording-meta/test-clip.mjs';
 
 const skip = !hasFfmpeg && 'ffmpeg and ffprobe are not installed';
 

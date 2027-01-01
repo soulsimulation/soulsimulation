@@ -97,7 +97,7 @@ published, because agents and other pages link to it.
 - Between pages: site paths, `/docs/concepts`, `/docs/essays/few-rules`, with an optional `#anchor`.
 - To served world files: `https://soul.game/w/<slug>/instructions.md` or the path form `/w/<slug>/skill.md`.
 - Entry points: `/llms.txt`, `/llms-full.txt`, `/docs/for-agents`, `/changelog`.
-- `node tools/docs/lint.mjs` checks every site-relative link resolves.
+- `node tools/check/docs/lint.mjs` checks every site-relative link resolves.
 
 ## The mirror rule
 
@@ -108,7 +108,7 @@ hidden in comments. `/llms.txt` lists every page with its `description`; `/llms-
 
 ## How it is served
 
-`apps/web/src/docs-site.ts` renders these files inside the web build (the `docsSite` plugin in `apps/web/vite.config.ts`;
+`apps/web/src/build/docs-site.ts` renders these files inside the web build (the `docsSite` plugin in `apps/web/vite.config.ts`;
 no second build, no dependency) and the world launcher serves the output. A stub is rendered so links work, but it is
 `noindex`, marked "coming" in the nav, and left out of `/llms.txt`, `/llms-full.txt` and the sitemap until its body is written.
 The renderer supports exactly the subset above: `##`/`###` headings, paragraphs, lists, fenced code, tables, block quotes,
@@ -119,7 +119,7 @@ links, code, bold and italics.
 `docs/site/client/` is generated: one page per help topic of the client release the worlds pin
 (`v2/client/release.json`), each the topic's text as that client prints it. Never edit it by hand. After the pin moves,
 regenerate it from a checkout of the client's repository holding the release's tag:
-`node tools/docs/client-reference.mjs --soul <checkout>` (`--check` only compares). `tools/docs/client-reference.test.mjs`
+`node tools/check/docs/client-reference.mjs --soul <checkout>` (`--check` only compares). `tools/check/docs/client-reference.test.mjs`
 fails while the pages name another release than the pin.
 
 ## Stubs

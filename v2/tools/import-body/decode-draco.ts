@@ -10,7 +10,7 @@ export const DECODER_PINS = {
 };
 export function decoderBytes(): Record<string, Buffer> {
   return Object.fromEntries(Object.entries(DECODER_PINS).map(([name, hash]) => {
-    const bytes = readFileSync(join(ROOT, 'mars/viewer/node_modules/three/examples/jsm/libs/draco/gltf', name));
+    const bytes = readFileSync(join(ROOT, 'apps/web/node_modules/three/examples/jsm/libs/draco/gltf', name));
     if (createHash('sha256').update(bytes).digest('hex') !== hash) throw Error('body.decoder-pin-mismatch');
     return [name, bytes];
   }));

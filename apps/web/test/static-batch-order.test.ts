@@ -6,7 +6,7 @@ import terrainKit from '../../../packages/world-compiler/src/core-kit/terrain.js
 import { meshFor, type MeshCtx } from '../src/gen-mesh/registry.ts';
 import { MaterialLib } from '../src/gen-mesh/materials.ts';
 import '../src/gen-mesh/areas.mesh.ts';
-import { mergedRealismAttributes, mergedRealismMaterial } from '../src/WorldEdenRealism.ts';
+import { mergedRealismAttributes, mergedRealismMaterial } from '../src/ground/WorldEdenRealism.ts';
 import { WebGLRenderLists } from 'three/src/renderers/webgl/WebGLRenderLists.js';
 import { drapeArea, layerOf, Soup, soupMesh, type RGB } from '../src/gen-mesh/soup.ts';
 import { StaticBatchOwner } from '../src/rendering/StaticBatchOwner.ts';

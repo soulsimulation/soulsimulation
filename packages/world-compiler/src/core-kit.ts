@@ -49,7 +49,7 @@ const BASE_KIT: DefInput[] = [
   // --- bodies (families; a Soul's body entity extends one) ---
   { schema: 'def/1', name: 'core-humanoid', version: 1, description: 'A human body on the humanoid rig.', tags: ['body'], form: 'point', make: { kind: 'none' }, size: { box: [0.56, 1.8, 0.56] }, layer: 'solid', anchor: 'base', components: { body: { media: ['walk', 'swim'], radius: 0.28, height: 1.8, landmarks: { eye: [0, 1.65, 0.08], top: [0, 1.8, 0], seat: [0, 0.45, 0] }, carry: { slot: 'hands', maxMass: 25, maxSize: [1.2, 1.2, 1.2] }, settle: 'sit', rig: 'humanoid' } }, slots: [{ id: 'carry', kind: 'carry', p: [0, 1.0, 0.35], yaw: 0, accepts: { tags: ['item'], maxMass: 25 }, capacity: 2 }] },
   // humanoid@2: the same body, with a look composed from the humanoid kit (apps/web/src/humanoid, plan 32).
-  // Four params are physical (engine mars/viewer/engine/bodies/humanoid.ts, same ranges): height (uniform scale by
+  // Four params are physical (engine engine/bodies/humanoid.ts, same ranges): height (uniform scale by
   // height / 1.75: radius, eye height, seat fit), build (girth: radius), walkSpeed (m/s, ≤ WALK_SPEED_CAP 1.4) and
   // headSize (drawn only). At their defaults the body is today's (HUMAN_PROFILE, radius 0.28, eye 1.62 m). The rest is paint.
   HUMANOID2_DEF,

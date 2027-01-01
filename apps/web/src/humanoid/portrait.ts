@@ -4,10 +4,10 @@
 // (node:zlib); the server runs it in a child process (apps/server/src/portrait/render-worker.mjs).
 import * as THREE from 'three';
 import {deflateSync} from 'node:zlib';
-import {createRig} from '../../../../mars/viewer/app/engine-view/people.ts';
+import {createRig} from '../people/people.ts';
 import type {HumanoidKit} from './compose.ts';
 import {resolveLook} from './look.ts';
-import {FACE_FILL, KIT_FACE, portraitTint} from '../SoulAvatars.ts';
+import {FACE_FILL, KIT_FACE, portraitTint} from '../souls/SoulAvatars.ts';
 
 export const PORTRAIT_SIZE = 256;
 // A change to framing or light here must bump AUTO_PORTRAIT_STYLE (apps/server/src/portrait/auto-portraits.ts) so stored portraits redraw.
@@ -83,7 +83,7 @@ function trianglesOf(mesh: THREE.SkinnedMesh, out: Tri[], camera: THREE.Vector3,
 
 /** A straight-on head-and-shoulders portrait of the look as an 8-bit RGB PNG (PORTRAIT_SIZE square). */
 /** `soulId` picks the background tint (portraitTint); without one the background is the first tint. */
-/** `pose` (for look sheets, tools/humanoid/render-looks.mjs): `yaw` turns the camera that many degrees about the body's
+/** `pose` (for look sheets, tools/make/humanoid/render-looks.mjs): `yaw` turns the camera that many degrees about the body's
  *  vertical axis (35 is three-quarter); `clip` at `time` seconds poses the body. Without them the output is today's, byte for byte. */
 export type PortraitPose = {yaw?: number; clip?: string; time?: number};
 export async function humanoidPortraitPNG(kit: HumanoidKit, params: unknown, size = PORTRAIT_SIZE, view: 'portrait' | 'full' | 'side' = 'portrait', soulId = '', pose: PortraitPose = {}): Promise<Uint8Array> {

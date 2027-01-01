@@ -1,6 +1,6 @@
 /**
  * Camera log (camera tranche C03, #5343): with `?camera-log=1` the page keeps one row of flat numbers per drawn frame,
- * the fields of `log` in tools/camera-reel/catalogue.json (format camera-reel-log/1). `tools/camera-reel/score.mjs`
+ * the fields of `log` in tools/film/camera-reel/catalogue.json (format camera-reel-log/1). `tools/film/camera-reel/score.mjs`
  * turns saved logs into the scorecard. Without the flag this chunk never loads and the page pays one null check at each
  * of its three call sites.
  *
@@ -43,8 +43,8 @@
  * the viewport's projection); keep new camera code inside that span.
  */
 import * as THREE from 'three';
-import { WorldRenderedVisibility } from '../WorldRenderedVisibility.ts';
-import { cameraGround } from '../WorldCameraGround.ts';
+import { WorldRenderedVisibility } from './WorldRenderedVisibility.ts';
+import { cameraGround } from './WorldCameraGround.ts';
 import { entityOf } from '../v2-engine/bridge.ts';
 import type { PartRec, SnapshotRec } from '../v2-engine/source/source.ts';
 import { logTakesStream, takeCameraStream } from './stream-tap.ts';

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { springAngle, springStep } from '../src/camera-spring.ts';
-import { WorldFollow } from '../src/WorldFollow.ts';
+import { springAngle, springStep } from '../src/camera/camera-spring.ts';
+import { WorldFollow } from '../src/camera/WorldFollow.ts';
 
 /** Frames of `hz` for `seconds`; frame i (0-based) steps toward goal(i), the goal held over that frame. */
 const run = (hz: number, seconds: number, goal: (frame: number) => number) => {

@@ -311,7 +311,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/mars-static" && cp tools/assets/mars-web/*.json "$RUNNER_TEMP/mars-static/"
           node tools/playtest/arena/assets-overlay.mjs "$RUNNER_TEMP/mars-static" --only draco,browser --origin "$SIM_ORIGIN"
           web="$RUNNER_TEMP/mars-web"; mkdir -p "$web"
-          for e in mars/viewer/dist/client/*; do ln -sfn "$PWD/$e" "$web/${e##*/}"; done
+          for e in apps/web/dist-assets/*; do ln -sfn "$PWD/$e" "$web/${e##*/}"; done
           for e in static-manifest.json campus-manifest.json draco browser; do ln -sfn "$RUNNER_TEMP/mars-static/$e" "$web/$e"; done
           echo "MARS_WEB_SRC=$web" >> "$GITHUB_ENV"
           if [ -n "$(git status --porcelain --untracked-files=no)" ]; then echo "::error::the build changed tracked files; ship.sh ships exactly HEAD"; git status --short; exit 1; fi

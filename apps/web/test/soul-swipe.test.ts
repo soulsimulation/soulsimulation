@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { directed } from '../src/WorldBroadcast.ts';
+import { directed } from '../src/camera/WorldBroadcast.ts';
 import { swipeStep, soulRing, interestScores, SoulSwipe, RING_FRESH_MS, SWIPE_MAX_MS } from '../src/touch/soul-swipe.ts';
 
 // #892: a fast one-finger flick switches Souls; a slow or vertical drag is Follow's orbit.

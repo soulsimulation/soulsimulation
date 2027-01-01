@@ -70,14 +70,14 @@ paths:
   - { glob: "packages/engine-*/**", tier: T3 }
   # T2: anything a visitor sees
   - { prefix: "apps/web/", tier: T2 }
-  - { prefix: "mars/", tier: T2 }
+  - { prefix: "packages/camera/", tier: T2 }
   - { prefix: "worlds/", tier: T2 }
   - { prefix: "packages/client/", tier: T2 }
   # T1: logic with no visible change
   - { prefix: "packages/", tier: T1 }
   - { prefix: "tools/client-eval/", tier: T1 }
   - { prefix: "tools/world-launcher/", tier: T1 }
-  - { prefix: "tools/body-authoring/", tier: T1 }
+  - { prefix: "tools/make/body-authoring/", tier: T1 }
   - { prefix: "vendor/", tier: T1 }
   - { prefix: "infra/", tier: T1 }
   - { prefix: "e2e/", tier: T1 }

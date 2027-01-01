@@ -4,8 +4,8 @@ import { decode, encode } from 'cborg';
 import { moveRec } from './move-record.ts';
 import { endGesture, gestureFrom } from '../take-gestures.ts';
 import { chunkOf, TICK_US, type Body } from '../takes.ts';
-import { sampleTake } from '../../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../../mars/viewer/engine/take/types.ts';
+import { sampleTake } from '../../replay/take/replay.ts';
+import type { Take } from '../../replay/take/types.ts';
 
 // Recorded two-member hold: preserve its actual start, phase boundary, open end and release time/reason.
 // Scope bytes are neutral fixtures; neither the decoder nor release matching may depend on a world's identity.

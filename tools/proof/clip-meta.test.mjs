@@ -5,8 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { proofClipFields, writeProofClipMeta } from './clip-meta.mjs';
-import { metaPath } from '../recording-meta/meta.mjs';
-import { hasFfmpeg, readBack, testDir, tinyClip } from '../recording-meta/test-clip.mjs';
+import { metaPath } from '../film/recording-meta/meta.mjs';
+import { hasFfmpeg, readBack, testDir, tinyClip } from '../film/recording-meta/test-clip.mjs';
 
 const skip = !hasFfmpeg && 'ffmpeg and ffprobe are not installed';
 // The recorder's own sidecar (record.mjs `meta`): local address and all. Its plan asks 1280x720; the file decides.

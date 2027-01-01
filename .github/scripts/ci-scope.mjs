@@ -7,8 +7,8 @@
 // merge train reads as proof that main is green (mainCiState in merge-train.mjs). Pull request, merge_group and push
 // runs (ci.yml only takes pushes to main) stay scoped to their paths (a merge group's diff is every PR in it).
 // A diff confined to the low-risk paths (LOW_RISK: entry, content, form-rules, docs, changelog fragments) runs only
-// their own tests; any other diff goes through the path map, where paths no rule names (root files, the lockfile, mars/,
-// worlds/, vendor/, .github/ ...) run every job (mars/: every job but the v2 legs that never read it, KNOWN_READERS); docs and tools-only changes run none (ci-ok still reports). A changelog
+// their own tests; any other diff goes through the path map, where paths no rule names (root files, the lockfile,
+// worlds/, vendor/, .github/ ...) run every job (the character set, apps/web/public-assets/: every job but the v2 legs that never read it, KNOWN_READERS); docs and tools-only changes run none (ci-ok still reports). A changelog
 // fragment beside other files selects nothing itself. The v2 legs each run on their own inputs (V2_PATHS).
 // No diff, an unreadable one or an empty one runs every job. Writes `matrix`, `any`, `scope` and `smoke` to $GITHUB_OUTPUT.
 // `smoke` (the browser local smoke, e2e/local-smoke.mjs) runs when apps/web, e2e, v2/ (the world's programs) or
@@ -53,7 +53,7 @@ export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', '
  * Every leg: the Rust workspace (v2/crates, v2/tools, the files at v2/'s root, any v2 folder not named below) and the
  * content the Rust tests and the served world load (content/kinds, moves, worlds). On top of that:
  * rust: its node steps import the pinned client (tools/origin); sim: whatever runs rust, whose
- * Clippy and form rules in WASM it took over (#9490), and the hatch step runs tools/hatch; wasm: tools/facts reads the
+ * Clippy and form rules in WASM it took over (#9490), and the hatch step runs tools/check/hatch; wasm: tools/check/facts reads the
  * pinned client's history (client/test/compat/pinned/source.mjs); client: the client's steps, and the page's own
  * stream reader and owner's box on a real world (apps/web/served). v2/docs is read by no leg (#7364: the pinned client carries its own
  * page of the MCP tools; the old copy in this repository that read this one is gone).
@@ -65,12 +65,14 @@ const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})
 // runs it too (#7969: a pin once merged with its walk unrun), and the optimised leg, whose showcase plans are applied
 // with that client. The rust leg reads it too: its small Node tests measure the pinned release's turn prompt (ci.sh
 // away-scale), and a pin once merged with that row red (#12128). So does the wasm leg, whose history of facts
-// is read with the pinned client's decoder (tools/facts/history.mjs). The other legs of a pull request never read it.
+// is read with the pinned client's decoder (tools/check/facts/history.mjs). The other legs of a pull request never read it.
 // Outside v2/ the pin picks the jobs whose tests run the pinned client too (JOBS: client-cli, playtest, decoder, launcher-fast);
 // ci-scope.test.mjs holds this to the jobs ci.yml gives the token that fetches it (#12128).
 // rust and sim also read the Soul Actions cases (packages/form-rules/cases): replica's rules and who-may tests and
 // sim's who-may test check each case on the Rust rules (#6364).
 const FORM_CASES = String.raw`packages/form-rules/cases/`;
+/** What the prepared bodies are made from outside v2 (v2/tools/import-body): the creatures, their poses and the water they swim in, and the motion's numbers. */
+const BODY_SOURCES = String.raw`apps/web/src/(?:people/(?:bodies/|creatures\.ts$)|ground/spatial/ground\.ts$)|packages/protocol/src/(?:body-motion|action-profile|math)\.ts$`;
 export const V2_PATHS = {
   rust: v2Paths(String.raw`v2/client/|${FORM_CASES}`),
   // sim runs whenever rust does, but for the client pin alone (#9490): Clippy and the form rules in WASM moved to it from there.
@@ -88,19 +90,19 @@ export const V2_PATHS = {
   // optimised applies the Eden showcase plans to current Eden with the pinned client (ci.sh showcase-plans, #7058), makes
   // the page's bodies, and builds the entries runner and runs its tests on the kinds' cases (tools/entry/v2, v2.mjs and
   // v2-runner.test.mjs; #7672).
-  optimised: v2Paths(String.raw`v2/client/|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)|${FORM_CASES}|tools/entry/v2`),
+  optimised: v2Paths(String.raw`v2/client/|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)|${FORM_CASES}|tools/entry/v2|${BODY_SOURCES}`),
 };
 const WORLDD_LEGS = V2_LEGS.filter(leg => leg.startsWith('worldd'));
 /** Folders whose readers among the v2 legs are known (#9723): a file here runs those legs. A file in none of them runs the
  * legs V2_PATHS names, or every job when the path map does not name it. ci-scope.test.mjs finds each reader in the code, and
  * fails on one that no line of its table accounts for: a new reader's leg goes in here, or its file comes off the list.
- * mars/: the page and the prepared bodies are built from it; every other job of a full scope still runs.
+ * apps/web/public-assets/: the prepared bodies are built from it; every other job of a full scope still runs.
  * worldd's tests: worldd's own legs, and Clippy and the format check on the sim leg. Off the list: the files that the
  *   crowd gate's check (rust), gatewayd's tests (rust) and the prepared bodies (optimised) read.
  * tools/ops: the small Node checks and the crate's tests (rust), Clippy (sim), and the served checks (client). Off the list:
  *   the backup crate and stores.json, which worldd is built with, and the crate's manifest. */
 export const KNOWN_READERS = [
-  { path: /^mars\//, legs: ['client', 'optimised'] },
+  { path: /^apps\/web\/public-assets\//, legs: ['client', 'optimised'] },
   { path: /^v2\/crates\/worldd\/tests\/(?!acts\/crowd_gate\.rs$|end_group\/|wear\.rs$)/, legs: ['sim', ...WORLDD_LEGS] },
   { path: /^v2\/tools\/ops\/(?!backup\/|stores\.json$|Cargo\.toml$)/, legs: ['rust', 'sim', 'client'] },
 ];
@@ -113,7 +115,7 @@ const legRuns = files => {
 /** What the sim crate's tests and the hatch step, which reads what they write, never read (#9723). When every changed file
  * lies here the sim leg leaves those two steps out (`skip`, ci.sh V2_SKIP) and keeps the rest: Clippy, the format check, the
  * form rules in WASM. A full run has no list of files, so it skips nothing. */
-export const NOT_SIM = /^(?:v2\/crates\/(?:worldd|gatewayd|directoryd|supervisor|assets|machines|listen)\/|v2\/tools\/ops\/|v2\/client\/|v2\/docs\/|apps\/|mars\/|docs\/)/;
+export const NOT_SIM = /^(?:v2\/crates\/(?:worldd|gatewayd|directoryd|supervisor|assets|machines|listen)\/|v2\/tools\/ops\/|v2\/client\/|v2\/docs\/|apps\/|docs\/)/;
 /** What the pick-up job reads: the pin, the pick-up, K43's switch and the served addresses it uses, and the
  * compatibility tests against released clients (docs/process/versioning.md, "Compatibility tests"). */
 /** The modules the world kit carries, from the kit's own list (tools/kit/pack.mjs SHARE): the kit's test, which
@@ -127,8 +129,8 @@ const KIT_MODULES = SHARE.flatMap(path => {
 }).join('|');
 /** What the ops-tools job tests (#6362): the release tools, the runner setup, v2's release and proxy tools, the world
  * kit's pack and the modules it carries, and the release, client-ship and kit workflows; the connector's install, its
- * unit, and the client pin (0.159) with the switch client-ship runs (#6099). */
-export const OPS_PATHS = new RegExp(String.raw`^(?:tools/(?:release|ci|kit)/|v2/tools/ops/(?:release|proxy|tests)/|v2/tools/ops/(?:install\.sh|units/souls-mcp\.service)$|v2/client/(?:release\.json|pin\.mjs|served/(?:serve|switch)\.mjs)$|\.github/workflows/(?:release(?:-v2)?|client-ship|kit)\.yml$|(?:${KIT_MODULES})$)`);
+ * unit, and the client pin (0.159) with the switch client-ship runs (#6099); the camera, which a release's stage draws with. */
+export const OPS_PATHS = new RegExp(String.raw`^(?:tools/(?:release|ci|kit)/|v2/tools/ops/(?:release|proxy|tests)/|v2/tools/ops/(?:install\.sh|units/souls-mcp\.service)$|v2/client/(?:release\.json|pin\.mjs|served/(?:serve|switch)\.mjs)$|packages/(?:camera/src/|protocol/src/math\.ts$)|\.github/workflows/(?:release(?:-v2)?|client-ship|kit)\.yml$|(?:${KIT_MODULES})$)`);
 export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$|test\/compat\/|served\/(?:switch|serve)\.mjs$)/;
 
 export const JOBS = [
@@ -146,15 +148,16 @@ export const JOBS = [
   // #6362: the release and operations tools' own tests, when they or the release workflows change, and in the full runs.
   { name: 'ops-tools', kind: 'ops-tools', light: true, assets: false, steps: [], paths: OPS_PATHS },
   // paths: search-facts.test.mjs pins a hash of Eden's exported facts, which the exporter makes from the kinds and these packages (#11205).
-  { name: 'client-cli', kind: 'client-cli', light: true, assets: true, steps: ['V3-client-cli'], paths: /^(?:(?:content\/kinds|packages\/(?:world-compiler|ground|generators)\/src|v2\/tools\/import-eden\/export)\/|v2\/client\/release\.json$)/ },
-  // V3-mars-engine (`pnpm test:mars`): the page imports the renderer's engine modules under mars/viewer/engine. Picked by
-  // apps/web (the scope map) and mars/ (unmapped: every job), and in the full runs. Never heavy: as the native leg it
+  // Its search tests also draw with the camera and make the prepared bodies.
+  { name: 'client-cli', kind: 'client-cli', light: true, assets: true, steps: ['V3-client-cli'], paths: new RegExp(String.raw`^(?:(?:content/kinds|packages/(?:world-compiler|ground|generators|camera)/src|v2/tools/import-eden/export)/|${BODY_SOURCES}|v2/client/release\.json$)`) },
+  // V3-mars-engine (`pnpm test:mars`): the tests of the page's people, things and replay. Picked by
+  // apps/web (the scope map), and in the full runs. Never heavy: as the native leg it
   // replaces (#1162), its camera budgets are wall time, which a shared host under load misses.
   { name: 'mars-engine', kind: 'mars-engine', assets: true, steps: ['V3-mars-engine'] },
   // Also no suite of the path map (#1111). It runs the tools' own tests (tool-tests.mjs, #8840); one holds docs/site/client
   // to the client the pin names, so the pin picks it. Others import about a hundred of the page's modules, and with them the
-  // kit's (core-kit), or read their files by their text, so both pick it (#11205).
-  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: new RegExp(String.raw`^(?:(?:content|packages/form-rules|packages/world-compiler/src/core-kit|docs/site/client|apps/web/(?:src|test)|${TOOL_DIRS.join('|')})/|v2/client/release\.json$)`) },
+  // kit's (core-kit), the camera's and six of protocol's, or read their files by their text, so both pick it (#11205).
+  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: new RegExp(String.raw`^(?:(?:content|packages/camera/src|packages/form-rules|packages/world-compiler/src/core-kit|docs/site/client|apps/web/(?:src|test)|${TOOL_DIRS.join('|')})/|packages/(?:protocol/src/(?:action-profile|body-motion|hash|math|rng|spatial)|engine-contract/src/office-stair-guards)\.ts$|v2/client/release\.json$)`) },
   // The kinds' case files (packages/form-rules/cases) and the entry gates that run them (tools/entry): only when a kind,
   // an activity's short file (content/activities, #6478), a case, the form rules or the entry tools change (`pathsOnly`:
   // full scope on a pull request, merge group or push never adds it), and in the daily full run on main. Two entry tests
@@ -162,19 +165,19 @@ export const JOBS = [
   { name: 'kinds', kind: 'kinds', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(?:(?:content\/kinds|content\/activities|packages\/form-rules|tools\/entry)\/|apps\/web\/src\/(?:creatures\/looks|v2-engine\/creator-kinds)\.ts$)/ },
   // Where a thing set down rests against the top that is drawn (#9806): when an entry, a kind of the kit, a template or a
   // map that names them, or what draws them changes. It pulls the few stored meshes it reads itself. `pathsOnly`.
-  { name: 'set-down', kind: 'set-down', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(content\/(kinds\/|worlds\/[^/]+\/map\.json$)|worlds\/(templates\/[^/]+\.json$|core-assets\/)|packages\/(world-compiler|generators)\/src\/|apps\/web\/src\/gen-mesh\/|v2\/tools\/import-eden\/(export|bake)\/|tools\/set-down\/|tools\/entry\/look\.mjs$|tools\/mesh-floors\/tops\.mjs$)/ },
+  { name: 'set-down', kind: 'set-down', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(content\/(kinds\/|worlds\/[^/]+\/map\.json$)|worlds\/(templates\/[^/]+\.json$|core-assets\/)|packages\/(world-compiler|generators)\/src\/|apps\/web\/src\/gen-mesh\/|v2\/tools\/import-eden\/(export|bake)\/|tools\/check\/set-down\/|tools\/entry\/look\.mjs$|tools\/make\/mesh-floors\/tops\.mjs$)/ },
   // Where a world template lays something where it can't lie (#10061): when a template, the check, or what a template's facts
   // come from changes: a map, a kind, the kit, a maker or the exporter. Under half a minute for all templates. `pathsOnly`.
-  { name: 'template-clear', kind: 'template-clear', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(worlds\/templates\/(?:[^/]+|[^/]+\/facts)\.json$|content\/(known-kinds\.json$|kinds\/|worlds\/[^/]+\/map\.json$)|packages\/(world-compiler|generators)\/src\/|v2\/tools\/import-eden\/export\/|tools\/template-clear\/)/ },
+  { name: 'template-clear', kind: 'template-clear', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(worlds\/templates\/(?:[^/]+|[^/]+\/facts)\.json$|content\/(known-kinds\.json$|kinds\/|worlds\/[^/]+\/map\.json$)|packages\/(world-compiler|generators)\/src\/|v2\/tools\/import-eden\/export\/|tools\/check\/template-clear\/)/ },
   // tools/playtest's own unit tests (#6669; .github/scripts/playtest-tests.mjs): `pathsOnly`, so only a change under
   // tools/playtest (or the list itself), to a kind or an activity's short file, which its tests read (#9454 left
   // meal.test.mjs red on main), and the daily full run add it. It
   // also runs the media tools' tests (MEDIA), which need its ffmpeg or models, so a change to their folders adds it (#7684),
   // and the proof tools' page-reading tests (BROWSER), which need the Chromium it installs (#6497).
-  { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|content\/(kinds|activities)\/|tools\/(camera-reel|cdn|launch-video|mars-fidelity|mesh-floors|recording-meta|stream)\/|tools\/proof\/clip-(meta|privacy)|worlds\/core-assets\/[^/]*\.json$|\.github\/scripts\/playtest-tests\.mjs$|v2\/client\/release\.json$)/ },
-  // tools/floaters (#8771): its own npm package, outside the pnpm workspace, so no other job installs its lock file.
+  { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|content\/(kinds|activities)\/|tools\/(cdn|film|make\/(?:mars-fidelity|mesh-floors))\/|tools\/proof\/clip-(meta|privacy)|worlds\/core-assets\/[^/]*\.json$|\.github\/scripts\/playtest-tests\.mjs$|v2\/client\/release\.json$)/ },
+  // tools/make/floaters (#8771): its own npm package, outside the pnpm workspace, so no other job installs its lock file.
   // `pathsOnly`: only a change in the folder and the full runs.
-  { name: 'floaters', kind: 'floaters', light: true, assets: false, steps: [], pathsOnly: true, paths: /^tools\/floaters\// },
+  { name: 'floaters', kind: 'floaters', light: true, assets: false, steps: [], pathsOnly: true, paths: /^tools\/make\/floaters\// },
   // Engine v2 (#2635, K15 #2637): no suite of the path map (v2/ is scope `none`), picked by its own paths. It builds and tests the
   // Rust workspace with v2/tools/ci.sh, on the toolchain v2/rust-toolchain.toml pins, without the pnpm install, in
   // V2_LEGS parallel legs (`ci.sh <leg>`): together the same checks as one `ci.sh` run, in about half the wall time.
@@ -258,7 +261,7 @@ export const LOW_RISK = /^(?:tools\/entry|content\/(?:kinds|asks|moves|activitie
 const LOW_RISK_ROOT = file => /^[^/]+\.md$/.test(file) && !['AGENTS.md', 'CLAUDE.md'].includes(file);
 export const lowRisk = files => Array.isArray(files) && files.length > 0 && files.every(f => LOW_RISK.test(f) || LOW_RISK_ROOT(f));
 /** apps/web/src/gen-mesh/vocab-look.ts imports packages/form-rules/src/looks.ts: a change there keeps the web
- * typecheck, build and bundle comparison (types-web) and the web unit suite. */
+ * typecheck, build and bundle comparison (types-web) and the page's tests (the web unit suite and mars-engine). */
 export const LOW_RISK_WEB = /^packages\/form-rules\/src\//;
 
 /** Changelog fragments (changes/README.md). */
@@ -275,7 +278,7 @@ export function jobsFor(all, reason = all === null ? 'no usable base' : 'an empt
   // path map reads changes/ as unmapped and every PR with a fragment ran every job.
   const files = all.some(f => !FRAGMENT.test(f)) ? all.filter(f => !FRAGMENT.test(f)) : all;
   if (lowRisk(files)) {
-    const web = files.some(f => LOW_RISK_WEB.test(f)) ? ['types-web', 'web'] : [];
+    const web = files.some(f => LOW_RISK_WEB.test(f)) ? ['types-web', 'web', 'mars-engine'] : [];
     const include = JOBS.filter(job => web.includes(job.kind) || files.some(f => job.paths?.test(f))).map(strip).map(withTests(files));
     return { scope: include.length ? 'low-risk' : 'none', steps: [], include, diff: { files: files.length, lowRisk: true } };
   }
@@ -291,7 +294,7 @@ export const smokeFor = files => !files?.length || files.some(f => SMOKE_PATHS.t
 
 /** The release bundle check (#6367: release.sh bundle with the release's own install, no cargo): changes to what the
  *  bundle reads or installs, the release scripts and workflows; no diff or an empty one runs it too. */
-export const BUNDLE_PATHS = /^(?:v2\/client\/|packages\/|v2\/tools\/ops\/|v2\/tools\/origin\/|v2\/tools\/import-body\/|mars\/viewer\/package\.json$|tools\/world-launcher\/(?:canonical-appearance|world-machines|owner-overview-data)\.mjs$|tools\/world-launcher\/deploy\/|tools\/lib\/|worlds\/templates\/|\.github\/workflows\/(?:release|release-v2|ci)\.yml$|package\.json$|pnpm-(?:lock|workspace)\.yaml$)/;
+export const BUNDLE_PATHS = /^(?:v2\/client\/|packages\/|v2\/tools\/ops\/|v2\/tools\/origin\/|v2\/tools\/import-body\/|apps\/web\/package\.json$|tools\/world-launcher\/(?:canonical-appearance|world-machines|owner-overview-data)\.mjs$|tools\/world-launcher\/deploy\/|tools\/lib\/|worlds\/templates\/|\.github\/workflows\/(?:release|release-v2|ci)\.yml$|package\.json$|pnpm-(?:lock|workspace)\.yaml$)/;
 export const bundleFor = files => !files?.length || files.some(f => BUNDLE_PATHS.test(f));
 
 /** Events whose runs check everything regardless of the changed paths. */
@@ -315,10 +318,10 @@ export const UNCHECKED = /\.md$|^docs\/|^changes\/|\.(?:png|jpe?g|gif|webp|avif|
 /** The tool tests the repo job runs (ci.yml) outside .github/ (which every job reads): each covers its source too. */
 export const REPO_TESTS = ['tools/assets/manifest.test.mjs', 'tools/assets/mars-web.test.mjs', 'tools/test-harness/browser-channel.test.mjs',
   'tools/proof/tier.test.mjs', 'tools/proof/gate.test.mjs', 'tools/proof/acceptance.test.mjs', 'tools/proof/upload.test.mjs',
-  'tools/look-proof/look-proof.test.mjs',
+  'tools/page/look-proof/look-proof.test.mjs',
   'tools/coordinator/status.test.mjs', 'tools/changelog/compile.test.mjs', 'tools/playtest/conference/owned-seats.test.mjs', 'e2e/local-smoke.test.mjs',
-  'tools/speed/intent.test.mjs', 'tools/speed/texture-storage.test.mjs', 'tools/speed/profile-arrival.test.mjs', 'tools/first-day/first-day.test.mjs',
-  'tools/first-day/break.test.mjs', 'tools/worlds/purpose.test.mjs', 'tools/worlds/extend/extension.test.mjs', 'tools/test-harness/e2e-controls/controls.test.mjs',
+  'tools/page/speed/intent.test.mjs', 'tools/page/speed/texture-storage.test.mjs', 'tools/page/speed/profile-arrival.test.mjs', 'tools/first-day/first-day.test.mjs',
+  'tools/first-day/break.test.mjs', 'tools/make/worlds/purpose.test.mjs', 'tools/make/worlds/extend/extension.test.mjs', 'tools/test-harness/e2e-controls/controls.test.mjs',
   'v2/tools/ops/runbook-check.test.mjs'];
 /** The sources a repo test imports from its own folder (`from './x.mjs'`, or data `from './x.json'`): it checks them too (#6679: first-day.test.mjs
  * tests report.mjs and script.mjs, which were called checked by nothing). */
@@ -471,7 +474,7 @@ export async function greenCommand({ repo, sha, self, events = [] }, opts = {}) 
  * `tsc -p apps/web` when a file the web app type-checks changed. No diff (null), the workflows or this script: both.
  */
 export const GROUP_RUST = /^(v2\/(?!client\/|docs\/)|content\/(moves|kinds)\/|tools\/ops\/)/;
-export const GROUP_WEB = /^(apps\/web\/|packages\/|mars\/|tsconfig[^/]*\.json$|package\.json$|pnpm-lock\.yaml$)/;
+export const GROUP_WEB = /^(apps\/web\/|packages\/|tsconfig[^/]*\.json$|package\.json$|pnpm-lock\.yaml$)/;
 const GROUP_BOTH = /^\.github\/(workflows\/ci\.yml|scripts\/ci-scope\.mjs)$/;
 export function groupChecks(files) {
   if (!files) return { rust: true, web: true };

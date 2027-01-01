@@ -3,11 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
-import * as handsFollow from '../../../../mars/viewer/app/engine-view/hands-follow.ts';
-import { HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
-import { palm, type Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
-import { handsAtPlace, WorldIdleLife, type IdleSoul } from '../WorldIdleLife.ts';
+import { CHARACTER_WIRE } from '../people/character-wire.ts';
+import * as handsFollow from '../people/hands-follow.ts';
+import { HumanViews, setHumanGround } from '../people/humans.ts';
+import { palm, type Arm } from '../people/rig.ts';
+import { handsAtPlace, WorldIdleLife, type IdleSoul } from '../people/WorldIdleLife.ts';
 import { template } from './hand-reach-fixture.ts';
 
 type Seen = { arms: Arm[]; prop?: { kind: string; obj: THREE.Object3D } };

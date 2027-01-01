@@ -2,7 +2,7 @@
 //! the form runner, and the chess-move check shipped beside it (`content/kinds/games/chess_move.wasm`, built from
 //! `hatch/chess-move` by its `build.sh`; #7333) runs on 1,000 generated cases
 //! in `replica`'s interpreter. The cases and the world's answers are written for the daemon's and the page's runs of
-//! the same WASM build (soul's `src/hatch` in its CI, `v2/tools/hatch` run by v2/tools/ci.sh), which must give the
+//! the same WASM build (soul's `src/hatch` in its CI, `v2/tools/check/hatch` run by v2/tools/ci.sh), which must give the
 //! same verdicts at the same counted steps. Over its budget a hatch ends `hatch-over-budget`; a module with a float
 //! instruction or an import is refused at load; a fault is contained in its call. A hatch may answer several fields
 //! (#3713): an echo module's words come back as the chess table's own values, enums by name, and a word that does not

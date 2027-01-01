@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {readWorldBootstrap,whyNoWorld,WorldBootstrapError} from '../src/world-discovery.ts';
+import {readWorldBootstrap,whyNoWorld,WorldBootstrapError} from '../src/start/world-discovery.ts';
 const config=(key:string)=>Response.json({worldKey:key,worldPath:'/w/'+key,worldId:key+'-actual'});
 test('world bootstrap still refuses HTML fallback and a different namespace after legacy cards retire',async()=>{
  await assert.rejects(()=>readWorldBootstrap(new Response('<!doctype html>App',{headers:{'content-type':'text/html'}}),'mars'),WorldBootstrapError);

@@ -30,15 +30,15 @@ and JavaScript:
 ```sh
 pnpm typecheck                               # every package (tsc --noEmit)
 node --test tools/world-launcher/agents-relay.test.mjs   # one file
-node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/WorldEntityLayer.water.test.ts   # one web file, as CI runs it
-pnpm test:mars                               # the tests of mars/viewer/engine, whose drawing modules the page uses
+node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/world/WorldEntityLayer.water.test.ts   # one web file, as CI runs it
+pnpm test:mars                               # the tests of engine, whose drawing modules the page uses
 pnpm test:client                             # the client-eval suite
 pnpm test                                    # everything (slow; prefer the focused forms)
 ```
 
 The Pip authoring example's renderer test is manual, not part of CI: it needs pulled media and loads renderer code
-with parameter properties, so run `node --experimental-transform-types --test tools/body-authoring/robot/robot.test.mjs`
-when you change `tools/body-authoring/robot/` or the humanoid renderer it fits.
+with parameter properties, so run `node --experimental-transform-types --test tools/make/body-authoring/robot/robot.test.mjs`
+when you change `tools/make/body-authoring/robot/` or the humanoid renderer it fits.
 
 Web unit tests (`apps/web/src`, `apps/web/test`) run in CI through `tools/test-harness/web-suite.sh`, all of them, with
 the web loader: it gives the page a `location` and stands in for Vite's `import.meta.glob`. Without it, some layer tests
@@ -246,7 +246,7 @@ and custom journeys with owned attempts.
   or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669; none is today).
 - **`proof-ok` and `fragment` never block.** Both report success on every PR and merge group: no proof tier, journal
   entry, maintainer sign-off or changelog fragment is required. `fragment` logs a warning for a malformed fragment.
-- **`contract` names the contracts a PR changes** (`.github/workflows/contracts.yml`, `tools/contracts/check.mjs`): one line
+- **`contract` names the contracts a PR changes** (`.github/workflows/contracts.yml`, `tools/check/contracts/check.mjs`): one line
   per contract whose files it touches, with the owner lane; a warning, never a failure, when the description lacks `Contract: C<n>`.
 - **The full battery runs daily at 06:23 UTC, not per change.** No `pull_request` or push run runs the `qualify` legs
   that `ci-scope.mjs` marks `heavy: true` (`packages`, which includes the walk, and `launcher-0` to `-2`). They run in the
@@ -267,7 +267,7 @@ and custom journeys with owned attempts.
   form-rules tests over `packages/form-rules/cases`. Only a change under `content/kinds/`, `content/activities/`,
   `packages/form-rules/` or `tools/entry/`, or to one of two files of the page that read the kinds, picks it; a full-scope diff (the lockfile, `.github/`, an unmapped path) does not (`pathsOnly` in
   `ci-scope.mjs`). The daily full run always runs it.
-- **A change in a folder whose readers are known runs only the v2 legs that read it** (#9723): `mars/`, worldd's own tests
+- **A change in a folder whose readers are known runs only the v2 legs that read it** (#9723): `apps/web/public-assets/`, worldd's own tests
   and `v2/tools/ops/` (`KNOWN_READERS` in `ci-scope.mjs`). Any other file runs what it did, and one no rule names runs every
   job. `ci-scope.test.mjs` looks for each reader in the code: when it names a new one, find the leg that runs it, then add
   that leg to the folder's or take the file off the list. The sim leg also leaves out the sim crate's tests and the hatch
@@ -275,7 +275,7 @@ and custom journeys with owned attempts.
 - **The decoder tests run in the `decoder` leg.** It builds the replica WASM package, sets `SOULS_REPLICA_PKG` and runs
   the two tests that skip without it (`canonical-appearance.test.mjs`, `creator-build.test.ts`), failing if either skips;
   only a change to `v2/crates/replica/`, `v2/Cargo.lock` or those tests' files picks it, and the daily full run (#5744).
-- **The Little Martians model tools run in the `floaters` leg** (#8771). `tools/floaters` is an npm package outside the
+- **The Little Martians model tools run in the `floaters` leg** (#8771). `tools/make/floaters` is an npm package outside the
   pnpm workspace: the leg installs it from its lock file with install scripts off, rebuilds the models from a made-up
   archive, bundles the preview page and runs the policy table. Only a change in that folder picks it, and the daily run.
 - **The release bundle is built in the `release-bundle` job** (#6367): the release job's own install

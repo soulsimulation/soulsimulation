@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { browserQuality } from '../quality-tier.ts';
-import { pageWorldId } from '../inline-config.ts';
+import { browserQuality } from '../drawing/quality-tier.ts';
+import { pageWorldId } from '../start/inline-config.ts';
 import { lookHere } from './look/first-names.ts';
 import { sameTextOnPhones } from './phone-same-text.ts';
 /** The look pass for entity (god) worlds — presentation only, deterministic for shots (no time, no randomness):

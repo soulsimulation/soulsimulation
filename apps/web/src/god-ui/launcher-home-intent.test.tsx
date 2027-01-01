@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { act } from 'react';
-import { publishSession, type Session } from '../auth-session.ts';
+import { publishSession, type Session } from '../account/auth-session.ts';
 
 // Keep the mounted homepage and its real creation form; unrelated video and Soul-list effects are inert.
 registerHooks({ resolve(specifier, context, next) {

@@ -542,7 +542,7 @@ Tests: `node --test tools/world-launcher/ship-root.test.mjs` (a fake host).
 2. **Checks the build**: every asset URL is under the base; with the CDN on, the bundle carries the CDN origin and a
    `cdn-manifest-*.json`; the Eden experience pin is compiled in. Hashed assets get `.br`/`.gz` siblings.
 3. **Adds the Mars web assets** from `MARS_WEB_SRC` (default `.lane/mars-web`; `tools/playtest/arena/assets-overlay.mjs
-   <dir>` builds one). `/modular` is linked to the commit's own `mars/viewer/public/modular`.
+   <dir>` builds one). `/modular` is linked to the commit's own `apps/web/public-assets/modular`.
 4. **Writes `RELEASE-MANIFEST.json`**: every file, symlink and mode.
 5. **Uploads** to the host. A directory that already holds the same build is reused only when its manifest matches and
    verifies; a partial or different upload is refused, never overwritten. Use a new commit instead.
@@ -840,7 +840,7 @@ has run for a build, pages load the host's own files.
 ## The changelog page and the proof manifest
 
 The site's public changelog page (`<base>/changelog`, currently `https://soul.game/changelog`) is `CHANGELOG.md`
-rendered into the web build (`apps/web/changelog.html`, `apps/web/src/changelog-page.ts`). So that the page shows the
+rendered into the web build (`apps/web/changelog.html`, `apps/web/src/build/changelog-page.ts`). So that the page shows the
 release being shipped, the ship job first compiles the shipped fragments into a copy outside the tree
 (`tools/changelog/compile.mjs --out`) and the build renders that copy (`SIM_CHANGELOG_FILE`); the tree stays exactly
 HEAD. Publish then writes the same section, with the same date from preflight, into the committed `CHANGELOG.md`.

@@ -21,7 +21,7 @@
 // Panes throw no shadow: the sun comes in between the ribs' shadows.
 // On phones there is one draw, of the faces turned to the eye: the same colour, and the mirrored light in the glass's hue.
 import * as THREE from 'three';
-import type { Daylight } from '../../daylight.ts';
+import type { Daylight } from '../../light/daylight.ts';
 import { placedChanges } from '../../gen-mesh/placed-models.ts';
 import { isPane, paneWears as wears } from './glass-film.ts';
 import { lookMatches } from './groups/subjects.ts';

@@ -1,11 +1,11 @@
 // #6505: Broadcast's rundown (window.__soulsRundown): one record per framing, contiguous, each with a scale and a move.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Rundown, shotScale, WorldBroadcast, type Framing, type RundownRecord } from '../src/WorldBroadcast.ts';
+import { Rundown, shotScale, WorldBroadcast, type Framing, type RundownRecord } from '../src/camera/WorldBroadcast.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
-import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
-import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
-import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
+import type { Entity } from '../src/things/catalog/types.ts';
+import type { SampledEntity } from '../src/replay/take/replay.ts';
+import type { CameraPose } from '../../../packages/camera/src/shots.ts';
 
 const pose = (x: number, y: number, z: number): CameraPose => ({ position: [x, y, z], target: [0, 1, 0], fov: 45 });
 const body = { p: [0, 0, 0], height: 1.75 };

@@ -1,9 +1,9 @@
-//! B19's checks (#3340), on the test world's yard and build site (B17's sizes and places, `v2/tools/testworld`): the
+//! B19's checks (#3340), on the test world's yard and build site (B17's sizes and places, `v2/crates/testworld`): the
 //! rack kinds are B17's entries in `content/kinds/construction/`, read at run time, the 8 ft frames standing on the
 //! yard's stand and the 9 ft beams lying beside it, an empty bay 25 m east. Six Souls in three crews of two (B5)
 //! seat two frames and two beams and take them out again, and each refusal is returned before anyone moves.
 //! `cargo test -p sim seating -- --nocapture` prints each step. With `SEATING_TRACE=<prefix>` the run is also written
-//! as bird's-eye traces (V14's `v2/tools/birdseye/view.html`), one a phase (`<prefix>-frames-in.trace`, `-beams-in`,
+//! as bird's-eye traces (V14's `v2/tools/measure/birdseye/view.html`), one a phase (`<prefix>-frames-in.trace`, `-beams-in`,
 //! `-beams-out`, `-frames-out`), so each clip is under the proof policy's 90 s: each tick the four parts and the six
 //! carriers.
 //!
@@ -55,7 +55,7 @@ const CREW_KIND: &str =
 const ROLES: [&str; 2] = ["mars:crew-front", "mars:crew-back"];
 /// The crew's role several take beside its part (0.135 C5's sides), after its front and its back.
 const SIDE: &str = "mars:crew-side";
-/// The test world's yard and site (`v2/tools/testworld`, B17), µm on the ground.
+/// The test world's yard and site (`v2/crates/testworld`, B17), µm on the ground.
 const YARD: Vec3 = Vec3 {
     x: 40_000_000,
     y: 0,
@@ -1344,7 +1344,7 @@ fn a5_each_refusal_is_returned_before_anyone_moves() {
     assert_eq!(r.0, "crew.over-most");
 }
 
-/// The run as V14's trace (`v2/tools/birdseye/README.md`): a `u32` header length, the header, zero bytes to a
+/// The run as V14's trace (`v2/tools/measure/birdseye/README.md`): a `u32` header length, the header, zero bytes to a
 /// multiple of four, then per tick `x[n]` and `z[n]` as `i16` centimetres about the yard and site's middle, and
 /// `node[n]` as `u8`. Bodies 0 and 1 are the frames, 2 and 3 the beams, then the six carriers.
 fn trace(out: &str, rows: &[Vec<Vec3>]) {

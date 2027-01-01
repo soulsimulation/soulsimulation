@@ -2,12 +2,12 @@
 
 Where a body is, what it does and what its hands touch comes from the world. This page says how the page turns that
 into a pose, and lists what the page adds of its own ([stand-ins](#stand-ins)). The rules that bind this code are
-in [`mars/AGENTS.md`](../../mars/AGENTS.md). How the world's stream reaches the page is in
+in [`apps/web/AGENTS.md`](../../apps/web/AGENTS.md). How the world's stream reaches the page is in
 [The camera and the page](camera-and-page.md).
 
 ## Where it is
 
-| What | File in `mars/viewer/app/engine-view/` |
+| What | File in `apps/web/src/people/` |
 | --- | --- |
 | All people of a frame: which layer runs, in which order, arms | `humans.ts` |
 | The recorded moment (a take) in, poses out; live, rewind and replay use the same path | `take-replay.ts` (`TakePeople`) |
@@ -17,14 +17,14 @@ in [`mars/AGENTS.md`](../../mars/AGENTS.md). How the world's stream reaches the 
 | Pure solvers (numbers in, numbers out, no three.js) | `posture.ts`, `stair-gait.ts`, `frame-gait.ts` |
 | Things in hands | `held-entry.ts`, `held-projection.ts`, `held-hold.ts` |
 
-The page reaches this folder through `apps/web/src/people-kit.ts`. The composed characters of today's Souls (body, hair,
+The page reaches this folder through `apps/web/src/people/people-kit.ts`. The composed characters of today's Souls (body, hair,
 clothes) are made in `apps/web/src/humanoid/compose.ts` from the kit in
-[`mars/viewer/public/modular/humanoid`](../../mars/viewer/public/modular/humanoid/README.md).
+[`apps/web/public-assets/modular/humanoid`](../../apps/web/public-assets/modular/humanoid/README.md).
 
 ## The body
 
-- `BODY_MODEL` in `rig.ts` is an adult of 1.75 m: shoulders at 1.34 m, 0.62 m from shoulder to palm. `viewer/engine/body/model.ts`
-  holds the same measures for the modules still used there; `viewer/engine/test/body-model.test.ts` pins them.
+- `BODY_MODEL` in `rig.ts` is an adult of 1.75 m: shoulders at 1.34 m, 0.62 m from shoulder to palm. `people/body/model.ts`
+  holds the same measures for the modules still used there; `people/body/model.test.ts` pins them.
 - A character is scaled once, when it is loaded, so that its shoulders stand at that height, and its arms are fitted to that
   length. A composed look may have a height of its own; its measures scale with it.
 - The shoulder rises up to 5 cm for a hand well above it. The palm is a fixed point in the wrist's frame, so closing the
@@ -48,7 +48,7 @@ Each frame starts again from the clip's own pose, so nothing adds up.
 5. **Things in hand** are drawn as themselves, at the place and turn the world gives them in that hand.
 
 **Reach.** An arm that reaches bends at least a little: the reach is held at 0.97 arm lengths, for a carrier at 0.88. What
-happens beyond it is a rule in [`mars/AGENTS.md`](../../mars/AGENTS.md).
+happens beyond it is a rule in [`apps/web/AGENTS.md`](../../apps/web/AGENTS.md).
 
 **Postures** (`posture.ts`). From where the hands must go the solver picks how far the knees bend, the torso leans, the
 heels rise and whether one knee goes down: first the hands in reach, then the least effort. An activity has a style:
@@ -75,7 +75,7 @@ depends only on the body's height, so climbing down is the same motion reversed.
 
 ## Tests
 
-`mars/viewer/app/engine-view/*.test.ts` beside the code, `apps/web/test/world-activity-poses.test.ts` for the page's
+`apps/web/src/people/*.test.ts` beside the code, `apps/web/test/world-activity-poses.test.ts` for the page's
 activities, `apps/web/test/humanoid-*` for the composed characters.
 
 ## Stand-ins
@@ -94,7 +94,7 @@ plank), the body's feet stay on the ground the thing stands on, however low the 
 The stand-ins: how the way in and out is eased, and where the feet are then.
 
 **Rowing.** Whoever sits in the slot named by `vehicle.drive` of a thing with two hand levers (a boat's oars) has a hand
-on each while it goes (`mars/viewer/app/engine-view/levers.ts`). The entry says which: two `contact` points, each on a
+on each while it goes (`apps/web/src/people/levers.ts`). The entry says which: two `contact` points, each on a
 part of its shape with the role `lever` and a `pivot`. The stand-in: the world says that the thing goes and from when to
 when, not how it is rowed, so the stroke is the page's own, one in 2 s by the world's clock. It moves nothing in the
 world; replay and a page opened late draw the same instant alike.
@@ -107,7 +107,7 @@ side) is the page's. So is the lean of whoever sits too far from it to reach (a 
 both hands need, 40 degrees at most.
 
 **Whoever plays an instrument** they hold (a guitar) is seen strumming it from its first to its last tick
-(`mars/viewer/app/engine-view/held-strum.ts`, fetched with the first such instrument in a hand). The stand-in: the world
+(`apps/web/src/people/held-strum.ts`, fetched with the first such instrument in a hand). The stand-in: the world
 says who holds it, in which hand and from when to when it plays, not how it lies against the player: the broad end 44 cm
 below the shoulders and 14 cm to the strumming side, its face turned 40 degrees to that hip and leant back 26, the neck
 rising to the other hand (`STANDS`); on the thighs of one who sits 22 and 10 cm, 46 and 43 degrees (`SITS`); and the
@@ -122,7 +122,7 @@ the edge. A load at the hip or one that stands is held as the world says it. It 
 thing's surface that says which way the palm faces (#11590).
 
 **A place that hangs** (a swing, a hammock) goes to and fro with whoever is in it
-(`mars/viewer/app/engine-view/hanging.ts`). The entry says which: a part of its shape over the place, with the role
+(`apps/web/src/people/hanging.ts`). The entry says which: a part of its shape over the place, with the role
 `hang` and a `pivot`, the height it is hung at. Two `contact` points on what it hangs by are where the hands hold on.
 The stand-in: the world says who is in the place from when to when, not that it moves. The beat is that of a pendulum as
 long as the part hangs, by the world's clock, so a live page, a page opened late and a replay have the same angle. It
@@ -138,7 +138,7 @@ they get up, and the near hand is drawn on it as it goes down and up. The stand-
 world knows neither of it nor of where it stands, so it may stand in something that is close to that side of a bed.
 
 **A thing that is thrown** from hand to hand is in the hand of whoever has it, then in the air, then in the hand of the
-next (`mars/viewer/app/engine-view/thrown-hands.ts`; the entry says which part it is with a `throw` row of its looks
+next (`apps/web/src/people/thrown-hands.ts`; the entry says which part it is with a `throw` row of its looks
 table). The stand-in: the world says who threw it, who has it and since when it is on its way, not which hand or how the
 arm goes. Holding it at the side, drawing back, letting go, reaching for it, picking it up in 0.9 s where it lies and
 letting it fall when its holder leaves are the page's own, and so is the arc, as high as the entry says. All of it

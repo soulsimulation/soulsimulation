@@ -20,7 +20,7 @@
 // The origin runs as its unit does: killed past --origin-memory-mb resident (its MemoryMax; 0 for no cap) and
 // restarted a second after it ends. A window with no viewers follows the ladder too: the tick bar
 // (B6) is judged against the mean of the two.
-// --agents <n> (#4152) adds n scripted agents (v2/tools/driver, `ladder-<n>-<shape>`, n of 10, 50, 100, 200, 350 or 500)
+// --agents <n> (#4152) adds n scripted agents (v2/tools/measure/driver, `ladder-<n>-<shape>`, n of 10, 50, 100, 200, 350 or 500)
 // over the whole ladder, signed in through the agent path production gives them: --agent-path relay (default: the
 // agents' relay, v2/tools/origin/agents.mjs) or origin (the viewers' origin's own relay, as before #4152), both reading
 // the world's gateway from a placement file as the units do. Its report (sockets closed, act latency, errors) is
@@ -325,7 +325,7 @@ async function agentRun(s, dir) {
   const out = join(dir, 'agents'), seconds = Math.ceil((WARM_MS + WINDOW_MS * (STEPS.length + 2) + (WAVE_MS + SETTLE_MS) * STEPS.length) / 1000);
   mkdirSync(join(out, 'run'), { recursive: true });
   writeFileSync(join(out, 'agents.tokens'), readFileSync(join(s.w, 'souls.tokens'), 'utf8').trim().split('\n').slice(SOULS).join('\n') + '\n', { mode: 0o600 });
-  execFileSync(process.execPath, [join(V2, 'tools/driver/loads.mjs'), `ladder-${AGENTS}-${AGENT_SHAPE}`, '--seconds', String(seconds), '--seed', '1', '--out', join(out, 'schedule.txt')], { stdio: 'ignore' });
+  execFileSync(process.execPath, [join(V2, 'tools/measure/driver/loads.mjs'), `ladder-${AGENTS}-${AGENT_SHAPE}`, '--seconds', String(seconds), '--seed', '1', '--out', join(out, 'schedule.txt')], { stdio: 'ignore' });
   log(`agents: ${AGENTS} (${AGENT_SHAPE}) for ${seconds} s through the ${AGENT_PATH === 'relay' ? "agents' relay" : "viewers' origin"} at ${s.agentsAt}`);
   const d = await started(DRIVER, ['--schedule', join(out, 'schedule.txt'), '--dir', join(out, 'run'), '--remote', s.agentsAt, '--tokens', join(out, 'agents.tokens')], /^/, join(out, 'driver.log'));
   procs.splice(procs.indexOf(d.p), 1); // its own end, not the ladder's: never killed early

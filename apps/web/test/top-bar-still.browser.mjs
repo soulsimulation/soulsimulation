@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 const root=process.cwd(),run=root+'/.e2e/runs/top-bar-still-'+new Date().toISOString().replaceAll(':','-');mkdirSync(run,{recursive:true});
 const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
 const MOVE_PX=2;
-const entry=`import {createRoot} from 'react-dom/client';import {useState} from 'react';import {ViewerFrame} from './ViewerFrame.tsx';import './world-chrome.css';
+const entry=`import {createRoot} from 'react-dom/client';import {useState} from 'react';import {ViewerFrame} from './hud/ViewerFrame.tsx';import './hud/world-chrome.css';
 const base={shownTick:12000,loading:false,presentation:'live',playback:'live',cameraMode:'broadcast',selection:{soulId:null,entityId:null}};
 function App(){const [mode,setMode]=useState('broadcast');const [status,setStatus]=useState(null);const [camera,setCamera]=useState(null);window.__mode=setMode;
  return <div className="human-world" style={{position:'relative',height:'100vh',background:'linear-gradient(#8fb08a,#4d6e4a)'}}>

@@ -1,14 +1,14 @@
 // #4175: what a v2 Soul says reaches the old page's speech layer (its `talk` lines) and the take's events, in order, once.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { takeEvents } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { takeEvents } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
 import { V2Bridge } from './bridge.ts';
 import { TICK_US } from './takes.ts';
 import { hearersOf, isPublic, talkOf } from './take-speech.ts';
-import { candidates } from '../WorldDirector.ts';
-import { channelChip, speechFromEdge } from '../WorldSpectatorSpeech.ts';
-import { createDialogueStore, ingestDialogue } from '../dialogue-threads.ts';
+import { candidates } from '../camera/WorldDirector.ts';
+import { channelChip, speechFromEdge } from '../speech/WorldSpectatorSpeech.ts';
+import { createDialogueStore, ingestDialogue } from '../speech/dialogue-threads.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000;
 const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null };

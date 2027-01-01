@@ -1,8 +1,8 @@
 // #11134: the parts of a thing that hang (the role `hang`, with a pivot of their own at the height they are hung at) turn with
-// whoever is in them (mars/viewer/app/engine-view/hanging.ts), about a level line through the pivot, and hang as they are built while
+// whoever is in them (apps/web/src/people/hanging.ts), about a level line through the pivot, and hang as they are built while
 // nobody is.
 import type * as THREE from 'three';
-import { hangers, type Hanger } from '../../../../mars/viewer/app/engine-view/hanging.ts';
+import { hangers, type Hanger } from '../people/hanging.ts';
 
 /** The hanger lives as long as the picture it turns. */
 const kept = new WeakMap<THREE.Object3D, Hanger>();

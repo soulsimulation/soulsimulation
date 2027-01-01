@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 
 (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');  // world-path.ts reads it on import
-const { Daylight } = await import('../../../daylight.ts');
-const { createWorldAtmosphere } = await import('../../../WorldAtmosphere.ts');
+const { Daylight } = await import('../../../light/daylight.ts');
+const { createWorldAtmosphere } = await import('../../../light/WorldAtmosphere.ts');
 const { LookNext } = await import('../index.ts');
 const { SKIES, airNow, luma, readAir } = await import('./air.ts');
 const { domeUniforms, drawAir, isFarLand, isSkyDome, lightFar } = await import('./dome.ts');

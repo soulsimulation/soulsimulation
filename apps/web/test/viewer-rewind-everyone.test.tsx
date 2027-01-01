@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ViewerFrame } from '../src/ViewerFrame.tsx';
+import { ViewerFrame } from '../src/hud/ViewerFrame.tsx';
 import { setV2History, type V2History } from '../src/v2-engine/history.ts';
 import { TICK_US } from '../src/v2-engine/tick.ts';
-import type { WorldViewerHandle, WorldViewerState } from '../src/WorldViewer.ts';
+import type { WorldViewerHandle, WorldViewerState } from '../src/world/WorldViewer.ts';
 
 // The arrival light looks for the boot page's progress bar while it renders; this file has no page.
 (globalThis as { document?: unknown }).document ??= { querySelector: () => null };

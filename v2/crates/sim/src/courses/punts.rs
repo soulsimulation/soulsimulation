@@ -361,7 +361,7 @@ fn shelf(
     None
 }
 
-// Steering (#3603): today's `carrier_steer` on a punt (`mars/viewer/engine/vehicles/carrier.ts`). A seated rider
+// Steering (#3603): today's `carrier_steer` on a punt (`apps/web/src/things/vehicles/carrier.ts`). A seated rider
 // steers toward a point: one straight leg over water deep enough to float it, ending 3 m short of the first shore on
 // the way. Landing rows it back along its wake, then on round the rest of the lap it left, to its home. Every steer is
 // a new course run once ([`Shape::Once`]) from where the punt is, so every copy reads the same positions.

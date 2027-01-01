@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // Lane W3 (2026-10-19): the character GLBs on the wire, shared instead of sent three times.
 //   node tools/blobs/character-wire.mjs [--check]
-// The three source GLBs (mars/viewer/public/modular/environment/animated-{casual,punk,woman}.glb) stay byte-identical:
+// The three source GLBs (apps/web/public-assets/modular/environment/animated-{casual,punk,woman}.glb) stay byte-identical:
 // presets, the body-admission rig, golden tests and the studio read them. Beside them this writes what the viewer loads:
 //   animated-<name>.mesh.glb  the source without its animations (the raw glTF JSON with `animations` removed and the
 //                             unused accessors/bufferViews dropped: every node, mesh, primitive, material and skin index
 //                             is unchanged, so the appearance presets' bindings hold)
 //   clips-<rig>.glb           the 51 animations once per rig, with only the nodes they animate (and their ancestors):
 //                             casual and punk share one rig and bit-identical clips (checked), woman has her own
-//   character-wire.ts         (mars/viewer/app/engine-view/) the file names, sizes and sha256s; people.ts maps a mesh
+//   character-wire.ts         (apps/web/src/people/) the file names, sizes and sha256s; people.ts maps a mesh
 //                             file's sha256 back to its source's for the presets' pin
 // Deterministic: --check rebuilds in memory and fails if a committed file differs.
 import { isMain } from '../lib/is-main.mjs';
@@ -18,8 +18,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
-export const DIR = join(ROOT, 'mars/viewer/public/modular/environment');
-export const MODULE = join(ROOT, 'mars/viewer/app/engine-view/character-wire.ts');
+export const DIR = join(ROOT, 'apps/web/public-assets/modular/environment');
+export const MODULE = join(ROOT, 'apps/web/src/people/character-wire.ts');
 export const RIGS = { casual: 'ual', punk: 'ual', woman: 'ual-woman' };
 
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');

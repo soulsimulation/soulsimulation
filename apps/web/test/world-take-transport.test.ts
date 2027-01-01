@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {authoredBoundaryDeclarationV1,hashOf} from '@souls/engine-contract';
 import {stringifyTakeBoundaryWireV1,TAKE_BOUNDARY_WIRE_V1} from '@souls/protocol';
-import {historyTakePage,historyTakePath} from '../src/WorldTakeTransport.ts';
-import {sampleTake,replayFinalState} from '../../../mars/viewer/engine/take/replay.ts';
+import {historyTakePage,historyTakePath} from '../src/replay/WorldTakeTransport.ts';
+import {sampleTake,replayFinalState} from '../src/replay/take/replay.ts';
 
 const fact={...authoredBoundaryDeclarationV1('history-ingress-fixture',Array.from({length:4},(_,i)=>({id:'wall-'+i,buildingId:'room',kind:'wall',c:[i*3,1,0],half:[.1,1,2],yaw:0}))),acceptedAtTick:1};
 function chunk(startTick:number){

@@ -2,19 +2,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from 'three';
-import { WorldBroadcast } from '../src/WorldBroadcast.ts';
-import { channels } from '../src/scene-channels.ts';
-import { HOLD } from '../src/scene-hold.ts';
-import { SceneStay } from '../src/scene-stay.ts';
+import { WorldBroadcast } from '../src/camera/WorldBroadcast.ts';
+import { channels } from '../src/camera/scene-channels.ts';
+import { HOLD } from '../src/camera/scene-hold.ts';
+import { SceneStay } from '../src/camera/scene-stay.ts';
 import { freeLens } from '../src/camera/free-lens.ts';
-import { loadScenes } from '../src/scenes-load.ts';
-import { MAX_HOLD, WorldDirector, type DirectorInput } from '../src/WorldDirector.ts';
+import { loadScenes } from '../src/camera/scenes-load.ts';
+import { MAX_HOLD, WorldDirector, type DirectorInput } from '../src/camera/WorldDirector.ts';
 import { setBuildNodes } from '../src/v2-engine/creator-build.ts';
-import { speakingNow } from '../src/dialogue-speaking.ts';
-import { arrivalMark } from '../src/arrival-marks.ts';
+import { speakingNow } from '../src/speech/dialogue-speaking.ts';
+import { arrivalMark } from '../src/start/arrival-marks.ts';
 import { fakeStage, loaded, type FakeStage } from './broadcast-stage-fake.ts';
-import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
-import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
+import type { Entity } from '../src/things/catalog/types.ts';
+import type { SampledEntity } from '../src/replay/take/replay.ts';
 
 // (the page's clock runs with the frames, not with the machine)
 let clock = 0; performance.now = () => clock * 1000; Date.now = () => 1.7e12 + clock * 1000;

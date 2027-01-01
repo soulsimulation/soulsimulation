@@ -2,7 +2,7 @@
 // the new world opens at #god, which opens God Mode for its owner only.
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { publishSession } from '../auth-session.ts';
+import { publishSession } from '../account/auth-session.ts';
 import { defaultTemplate, godArrival, NewWorldDialog, suggestName, type LauncherTemplate } from './LauncherHome.tsx';
 import { ASKING_AGAIN, askForWorld, CANT_TELL, CANT_TELL_OLD, notYetMade, wishFor, type WorldWish } from './make-world.ts';
 import { opensGodOnArrival } from './GodButton.tsx';

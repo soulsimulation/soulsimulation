@@ -11,12 +11,12 @@ import {worldPoint} from './recorded-carry.ts';
 import {V2Bridge} from './bridge.ts';
 import {TICK_US} from './takes.ts';
 import type {PartRec, SnapshotRec} from './source/source.ts';
-import {TakePeople} from '../../../../mars/viewer/app/engine-view/take-replay.ts';
-import {RecordedGaitContinuity} from '../../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
-import {setHumanGround} from '../../../../mars/viewer/app/engine-view/humans.ts';
-import {templateFromGltf} from '../../../../mars/viewer/app/engine-view/people.ts';
-import {CHARACTER_WIRE, CHARACTER_CLIPS} from '../../../../mars/viewer/app/engine-view/character-wire.ts';
-import type {Take} from '../../../../mars/viewer/engine/take/types.ts';
+import {TakePeople} from '../replay/take-replay.ts';
+import {RecordedGaitContinuity} from '../replay/recorded-gait-continuity.ts';
+import {setHumanGround} from '../people/humans.ts';
+import {templateFromGltf} from '../people/people.ts';
+import {CHARACTER_WIRE, CHARACTER_CLIPS} from '../people/character-wire.ts';
+import type {Take} from '../replay/take/types.ts';
 
 type Point = readonly number[];
 type Drawn = {root: Point; left?: Point; right?: Point};
@@ -172,7 +172,7 @@ const revive = (_: string, v: unknown) => {
 };
 
 async function productionTemplates() {
-  const dir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+  const dir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
   const loader = new GLTFLoader();
   const load = async (file: string, hash: string) => {
     const bytes = readFileSync(dir + '/' + file);

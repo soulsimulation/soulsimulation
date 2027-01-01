@@ -1,21 +1,21 @@
 // #4153: the bridge turns what the v2 reader's worker posts into the page's takes and Souls (bridge.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
 import { BEHIND_US, CHUNK, LATE_PART_MS, PLAY_DELAY, V2Bridge, soulIdOf } from './bridge.ts';
 import { doingOf } from './doing.ts';
 import { handOver, type HandedTo } from './hand-over.ts';
 import { DT, TICK_US } from './takes.ts';
-import { validChunks } from '../WorldGeometry.ts';
+import { validChunks } from '../ground/WorldGeometry.ts';
 import { defaultLookOf, entityWithLook, seededLookOf, seededLooksReady } from './take-bodies.ts';
 await seededLooksReady();
 import { setCarryHeading } from './carry-heading.ts';
 import { Group, Quaternion, Vector3 } from 'three';
-import { groundPoses } from '../../../../mars/viewer/app/engine-view/recorded-body.ts';
-import { FloaterView } from '../../../../mars/viewer/app/engine-view/floaters.ts';
+import { groundPoses } from '../replay/recorded-body.ts';
+import { FloaterView } from '../people/floaters.ts';
 import { readFileSync } from 'node:fs';
-import { play } from '../../../../tools/smooth/holds.mjs';
+import { play } from '../../../../tools/page/smooth/holds.mjs';
 
 /** The body's take entity: its id with the letter that gives it the v2 page's default look (take-bodies.ts). */
 const E = entityWithLook('v2_b_7', defaultLookOf('b.7'));
@@ -397,7 +397,7 @@ test('B3-4: a walker\'s chunks are made 0.3 s behind the newest part and played 
 });
 
 /** The frames the page holds at the newest chunk's end (nothing on it moves), played by the freeze yardstick
- *  (tools/smooth/holds.mjs: the live clock and its target rule, 60 frames a second) `delay` ticks behind, each chunk
+ *  (tools/page/smooth/holds.mjs: the live clock and its target rule, 60 frames a second) `delay` ticks behind, each chunk
  *  handed over as it is made; the first 5 s are left out. */
 const heldFrames = (arrivals: { at: number; m: Parameters<V2Bridge['receive']>[0] }[], delay: number): number =>
   play(arrivals, { delay }).filter((f) => f.held && f.at > arrivals[0].at + 5000).length;
@@ -738,7 +738,7 @@ test('a body the world has as a thing is marked as nobody\'s; a Soul\'s never is
 });
 
 test('a default body takes its hands from the world node\'s default family; with none published it draws as before', async () => {
-  const { nativeHandsOf } = await import('../../../../mars/viewer/app/engine-view/held-projection.ts');
+  const { nativeHandsOf } = await import('../people/held-projection.ts');
   const family = { kind: 'souls:body@1', resources: [{ name: 'souls:leg-left', class: 1 }, { name: 'souls:hand-left', class: 2, slot: 1 }, { name: 'souls:hand-right', class: 2, slot: 2 }] };
   const recordOf = (published: object | null, extra: object = {}) => {
     const b = new V2Bridge({ rulesVersion: 'test/1' });

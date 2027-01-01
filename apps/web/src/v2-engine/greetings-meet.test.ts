@@ -12,14 +12,14 @@ import { seededLooksReady } from './take-bodies.ts';
 import { HumanoidKit } from '../humanoid/compose.ts';
 import { appearanceFromSeed } from '../humanoid/look-seeded.ts';
 import { BODIES } from '../humanoid/look.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
-import { type HumanViews, hugReady, lapReady, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
-import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
-import { type Hugger, hugOf as hugPose } from '../../../../mars/viewer/app/engine-view/hug-pose.ts';
-import type { Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
-import { RecordedGaitContinuity } from '../../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
-import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import { CHARACTER_WIRE } from '../people/character-wire.ts';
+import { type HumanViews, hugReady, lapReady, setHumanGround } from '../people/humans.ts';
+import { templateFromGltf } from '../people/people.ts';
+import { type Hugger, hugOf as hugPose } from '../people/hug-pose.ts';
+import type { Arm } from '../people/rig.ts';
+import { RecordedGaitContinuity } from '../replay/recorded-gait-continuity.ts';
+import { TakePeople } from '../replay/take-replay.ts';
 
 await seededLooksReady();
 await hugReady();
@@ -32,7 +32,7 @@ const phases = async (move: string): Promise<number[]> => {
   const { phases: p } = JSON.parse(await readFile(new URL(`../../../../content/moves/${move}.json`, import.meta.url), 'utf8')) as { phases: { start_up_us: number; slide_us?: number; recovery_us: number } };
   const out = [p.start_up_us]; if (p.slide_us) out.push(out[0] + p.slide_us); return [...out, out.at(-1)! + p.recovery_us].map((us) => us / S);
 };
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: string) {
   const loader = new GLTFLoader();
   loader.register(() => ({ name: 'greetings-meet-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }));
@@ -45,7 +45,7 @@ const templates = new Map(await Promise.all(['casual', 'woman'].map(async (n) =>
 
 /** Dressed bodies of the page's own kit, by a seed: 0, 1 and 7 wear a backpack, 5 none; 18 is the tallest of the first two dozen (1.99 m)
  *  and 14 the smallest (1.55 m). */
-const kit = new HumanoidKit(new GLTFLoader(), 'humanoid/', async (url: string) => { const b = await readFile(new URL(url, new URL('../../../../mars/viewer/public/modular/', import.meta.url))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
+const kit = new HumanoidKit(new GLTFLoader(), 'humanoid/', async (url: string) => { const b = await readFile(new URL(url, new URL('../../public-assets/modular/', import.meta.url))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 const dressed = new Map(await Promise.all([1, 7, 18, 14, 0, 5].map(async (n) => [`dressed-${n}`, await kit.template(appearanceFromSeed(n * 7919 + 3) as never)] as const)));
 /** 30 and 31: a small Soul and a tall, broad one with a big backpack, as they hugged in a running world. */
 const both = { preset: 'none', shoes: 'sneakers', hat: 'none', bag: 'backpack', pattern: 'plain', sleeves: 'auto', hem: 'auto', legs: 'auto', feet: 'shoes', legFit: 'regular', skirt: 'none', overshirt: 'none', facialHair: 'none', beardLength: 0.35, hairTone: 'solid', scarf: 'none', gloves: 'none', mask: 'none', jewellery: 'none', accessory: '#a03a3a', walkSpeed: 1.35 };

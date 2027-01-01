@@ -9,8 +9,8 @@ description = "Helpers that several of worldd's test files share (#12300). For t
 replica = { path = "../../crates/replica" }
 sim = { path = "../../crates/sim" }
 worldd = { path = "../../crates/worldd" }
-import-eden = { path = "../import-eden" }
-testworld = { path = "../testworld" }
+import-eden = { path = "../../crates/import-eden" }
+testworld = { path = "../../crates/testworld" }
 libc = "0.2"
 tokio = { version = "1", features = ["net", "time"] }
 tokio-tungstenite = "0.29"

@@ -11,8 +11,8 @@
 // narrowing to views with a Soul near stays the director's, WorldDirector.drawLandmark). An aerial's id is
 // `area:<cell>` (the 30 m cell holding the cluster's middle), so the memory of #6507 tells areas apart and an area's
 // view keeps its id while its Souls mill about. Pure logic over plain data; its own lazy chunk (WorldBroadcast loads it).
-import { makeMove, type MoveType, type TourView } from '../WorldTour.ts';
-import { entityArrivalPose } from '../entity-arrival.ts';
+import { makeMove, type MoveType, type TourView } from './WorldTour.ts';
+import { entityArrivalPose } from './entity-arrival.ts';
 import { cellOf, peopled, placeBox, settle, type Box, type Settlement } from './places.ts';
 
 export type ViewKind = 'named' | 'area' | 'world';

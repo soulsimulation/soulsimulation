@@ -1,5 +1,5 @@
 // #12026: where on a thing whoever plays it by hand has its hands: the place the thing's entry names, from where the body is.
-import type { Does, PlayedHand, PlayedHands } from '../../../../mars/viewer/app/engine-view/played-hands.ts';
+import type { Does, PlayedHand, PlayedHands } from '../people/played-hands.ts';
 import { instrumentOf, type Plays } from './take-bodies.ts';
 
 /** #12026: a place a thing's entry names to be touched at: in the world, mm like the samples; how many times its kind's size the thing is; and

@@ -13,7 +13,7 @@ import { openSea } from './scenery.mesh.ts';
 import { MARS_FAR_LAND, MARS_PANORAMA } from '../fixtures/marsland-far-data.mjs';
 const index = new URL('./index.ts', import.meta.url).href, hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
 Object.assign(globalThis, { location: new URL('http://offline.invalid/w/fixture?quality=phone') });
-const { WorldEntityLayer } = await import('../WorldEntityLayer.ts').finally(() => hook.deregister());
+const { WorldEntityLayer } = await import('../world/WorldEntityLayer.ts').finally(() => hook.deregister());
 Object.assign(globalThis, { window: globalThis });   // the page's parts are loaded: from here on it is a phone's
 
 function world(extent = 1200, farLand: unknown = MARS_FAR_LAND) {

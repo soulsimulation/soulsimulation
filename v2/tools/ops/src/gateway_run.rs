@@ -1,5 +1,5 @@
 //! The O16 run (Engine v2 O16, #2809): the gateway is upgraded, then killed outright, under 1,000 scripted agents
-//! acting from a schedule `v2/tools/driver/loads.mjs` writes from the shared shapes (even: `target-even`; uneven:
+//! acting from a schedule `v2/tools/measure/driver/loads.mjs` writes from the shared shapes (even: `target-even`; uneven:
 //! `target`). It prints one row of the upgrade table and one of the kill table.
 //!
 //! - **Upgrade** at `--upgrade-at` s: SIGTERM to the gateway, as `systemctl restart` sends it. It stops accepting,

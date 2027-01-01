@@ -111,7 +111,7 @@ none stated, the tops of its walk boxes are used. Tops change nothing else: not 
 the thing already. There are 1 to 16 of them, each within the thing's `bounds_mm` but for 50 mm; a new definition is asked
 for both, a kind a world already holds is not. A thing that has walk boxes of its own is still set down on the box where
 one covers the top and reaches higher, since no thing's box may stand in another's; and a tilted thing has no stated top.
-`node tools/set-down/tops.mjs` measures them from the drawn mesh.
+`node tools/check/set-down/tops.mjs` measures them from the drawn mesh.
 
 **What is walked along its line** (section 7's `deck`, [#11070](https://github.com/soulsimulation/soulsimulation/issues/11070)).
 A thing may be laid along a line (`place --path`): a bridge, a pier, a raised path. With `deck` the world gives it one floor
@@ -2015,7 +2015,7 @@ The page draws a move from its drawing file, `content/draws/<move>.json` ([#6486
 page data beside the catalog, read by no engine, so it changes without a new move hash or a world upgrade. It is one of
 
 - `{"pose": "<id>", "whole_body": bool, "loop": bool, "seated_ok": bool, "pair": bool}`: a pose the page already has,
-  by its id (`POSE_IDS` in `mars/viewer/app/engine-view/activity-poses.ts`);
+  by its id (`POSE_IDS` in `apps/web/src/people/activity-poses.ts`);
 - `{"keys": [{"at_permille": n, "hands": [[x, y, z], [x, y, z]] | null, "lean_mrad": n, "look_mrad": n, "hop_mm": n}], "loop": bool, "whole_body": bool}`:
   a new pose as data. Each key is at a thousandth of the move's own length (its phases, a held last one left out);
   each hand's goal is from its shoulder (forward, outward, up) in whole millimetres, or `null` to leave that arm to the
@@ -2029,7 +2029,7 @@ page data beside the catalog, read by no engine, so it changes without a new mov
 - `{"clip": "<name>", "mode": "loop" | "once", "fit_us": n, "body": "stand" | "seat"}`
   ([#8128](https://github.com/soulsimulation/soulsimulation/issues/8128)): a library clip the rig carries, a whole-body
   animation as data. `clip` must be one the humanoid kit's manifest lists for every frame
-  (`mars/viewer/public/modular/humanoid/kit.json`, each frame's `clipNames`); `loop` repeats it, `once` plays it from the
+  (`apps/web/public-assets/modular/humanoid/kit.json`, each frame's `clipNames`); `loop` repeats it, `once` plays it from the
   move's start and holds its last frame (`fit_us`, only with `once`: stretched to end that long after the start);
   `body` says where it is drawn, standing or on a seat, and the body's own posture is drawn anywhere else. Its activity
   id is `clip:<move>`; it takes no pose flags (it is whole-body, loops by its mode and may overlay a seat when its body
@@ -2117,7 +2117,7 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
 
 `node tools/entry/own-moves.mjs <entry.json>` makes the same check in the same words, and `format.mjs` runs it on every
 entry; both and the world are tested against `packages/form-rules/cases/words/own-moves.json`. The page checks the
-numbers again before it draws (`mars/viewer/app/engine-view/own-drawings.ts`).
+numbers again before it draws (`apps/web/src/things/own-drawings.ts`).
 
 **Only a kind defined in a world brings movements.** A kind of `content/kinds` or `content/activities` does not: the world
 reads no `moves` there and would leave the whole kind out. `tools/entry/own-moves.test.mjs` refuses one that has them. Such

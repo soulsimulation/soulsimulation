@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WorldFollow } from '../src/WorldFollow.ts';
-import { WorldFollowMotion } from '../src/WorldFollowMotion.ts';
+import { WorldFollow } from '../src/camera/WorldFollow.ts';
+import { WorldFollowMotion } from '../src/camera/WorldFollowMotion.ts';
 
 // VF4: a Soul walks along a street lined with houses that pass between it and the camera.
 function street(){

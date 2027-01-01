@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
 import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {WorldPlaceCamera} from '../src/WorldPlaceCamera.ts';
-import {WorldRtsCamera} from '../src/WorldRtsCamera.ts';
-import {WorldPlacePreviews} from '../src/WorldPlacePreviews.ts';
-import {WORLD_PLACE_VIEWS,worldPlaceView} from '../src/WorldPlaces.ts';
-import {WorldAuthoredBoundaries} from '../src/WorldAuthoredBoundaries.ts';
+import {WorldPlaceCamera} from '../src/camera/WorldPlaceCamera.ts';
+import {WorldRtsCamera} from '../src/camera/WorldRtsCamera.ts';
+import {WorldPlacePreviews} from '../src/places/WorldPlacePreviews.ts';
+import {WORLD_PLACE_VIEWS,worldPlaceView} from '../src/places/WorldPlaces.ts';
+import {WorldAuthoredBoundaries} from '../src/camera/WorldAuthoredBoundaries.ts';
 import {authoredBoundaryDeclarationV1} from '../../../packages/engine-contract/src/authored-boundaries-v1.ts';
 
 // Test ID kept from main; Explore now replaces a pending RTS flight and a pending re-aim (head-look blend).

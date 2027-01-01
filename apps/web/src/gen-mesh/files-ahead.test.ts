@@ -11,7 +11,7 @@ class FakeWorker { onmessage: ((ev: { data: unknown }) => void) | null = null; o
   postMessage(m: Msg) { if (m.cancel) cancelled.push(m.id); else if (m.url) asked.push(m); } }
 Object.defineProperty(globalThis, 'Worker', { configurable: true, value: FakeWorker });
 Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('https://world.example/w/files-ahead') });
-const { deferLoad, early } = await import('./lazy-assets.ts'), { arrivalMark } = await import('../arrival-marks.ts'), { assetFailed, loadAsset, setAssetLoader } = await import('./gltf-assets.ts');
+const { deferLoad, early } = await import('./lazy-assets.ts'), { arrivalMark } = await import('../start/arrival-marks.ts'), { assetFailed, loadAsset, setAssetLoader } = await import('./gltf-assets.ts');
 
 const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 5)), sha = (c: string) => c.repeat(64), of = (s: string) => asked.filter((m) => m.url!.includes(s));
 const answer = (m: Msg, bytes: number) => { page.onmessage!({ data: { id: m.id, total: bytes } }); page.onmessage!({ data: { id: m.id, loaded: bytes, buffer: new ArrayBuffer(bytes), images: [] } }); };

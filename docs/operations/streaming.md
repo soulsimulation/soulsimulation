@@ -8,9 +8,9 @@ captures that window and its sound and sends them to X. Nobody works the OBS win
 Do the one-time setup below once. Then, for each stream, in Terminal on the stream machine:
 
 ```sh
-# 1. Fetch the tool (any checkout of this repo has it at tools/stream/stream.mjs).
+# 1. Fetch the tool (any checkout of this repo has it at tools/film/stream/stream.mjs).
 mkdir -p ~/.souls && cd ~/.souls
-gh api 'repos/soulsimulation/soulsimulation/contents/tools/stream/stream.mjs' -H 'Accept: application/vnd.github.raw' > stream.mjs
+gh api 'repos/soulsimulation/soulsimulation/contents/tools/film/stream/stream.mjs' -H 'Accept: application/vnd.github.raw' > stream.mjs
 
 # 2. Rehearse: record a minute to a file, check it, stop. Needs no X key.
 node stream.mjs start https://soul.game/w/<world>/ --record
@@ -27,7 +27,7 @@ node stream.mjs stop
 
 ## Stream tool
 
-`tools/stream/stream.mjs` is one dependency-free Node script (Node 22 or later). It runs **on the stream machine**,
+`tools/film/stream/stream.mjs` is one dependency-free Node script (Node 22 or later). It runs **on the stream machine**,
 so copy that one file there; it needs nothing else from the repo.
 
 ### One-time setup on the stream machine
@@ -117,7 +117,7 @@ repository's ignored `.local/stream-recordings/` when the tool runs from a check
   ([recording metadata](../testing/recording-metadata.md)): `kind: live`, the world's id from its URL (never the
   address), the wall-clock time from when the recording started to `stop`, the camera mode (`page`, the page's own
   camera, unless the URL names one with `?camera=` or `?track=`) and the size and frame rate measured from the file.
-  This needs `tools/recording-meta/`, so run the tool from a checkout; a copied `stream.mjs` keeps the recording and
+  This needs `tools/film/recording-meta/`, so run the tool from a checkout; a copied `stream.mjs` keeps the recording and
   says it wrote no metadata. After a crash there is no `stop` for that recording, so it has no metadata file.
 - The watchdog restarts the stream, or a `--record` recording, as above; it does not restart a `--keep` recording.
 
@@ -170,6 +170,6 @@ adds to the page itself and logs that warning once.
 - soul.game's music starts by itself (Chrome is launched with autoplay allowed), but the world's soundscape waits
   for a click and is muted by default, so a stream carries the music only.
 - The page has no stream mode. It reads `?stream=<metres>` as how far from the camera it draws things
-  (`streamOption` in `apps/web/src/WorldEntityLayer.ts`), so the `?stream=1` the tool adds asks for one metre. Rehearse with
+  (`streamOption` in `apps/web/src/world/WorldEntityLayer.ts`), so the `?stream=1` the tool adds asks for one metre. Rehearse with
   `--record` and look at the picture before going live.
 - macOS only; one stream per machine.

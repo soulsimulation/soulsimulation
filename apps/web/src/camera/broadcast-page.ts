@@ -17,8 +17,8 @@ import { bustInView, Moves, onScreen, want, type MoveIn, type MoveKind, SHARES }
 import { INTERIOR, sizeFor, spanLens } from './interior-numbers.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
-import { loadAlone } from '../quietly.ts';
-import { errorText } from '../retry-import.ts';
+import { loadAlone } from '../start/quietly.ts';
+import { errorText } from '../start/retry-import.ts';
 
 /** `souls` (#6883): the Souls the shot films. `scale` (#6509, the sequences only): the scale its beat asked. `move`:
  *  the stage's own move on the planner's pose, else (#6512) the planner's arc or push round a still subject, asked by the
@@ -29,7 +29,7 @@ export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: Mov
 export type StageRound = { round: Step; lead: string; souls: string[] };
 /** What a body is drawn doing that is no beat (follow-page.ts `PLAIN`): a change to anything else is a Soul acting. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
-/** The activity of one asleep on the ground (engine-view/asleep-pose.ts), and how much lower than one who stands it is measured (m). */
+/** The activity of one asleep on the ground (people/asleep-pose.ts), and how much lower than one who stands it is measured (m). */
 const ASLEEP = 'sleep', HUDDLED = .6;
 /** #11216: acts of the whole body: a picture wider than a close shows the feet too. */
 const WHOLE = /^(mars:|clip:)*(dance|jump|stretch|yoga|pushups|situps|pull-ups|dips|lift-weights|play-)/;

@@ -72,7 +72,7 @@ export function input(argv) {
 /** The first run's page filmed by the take path, from a fixed camera south of the site, until stop(). */
 async function filming(dir) {
   await mkdir(dir, { recursive: true });
-  const { capture } = await import('../../launch-video/capture.mjs'), { cameraShot } = await import('../../launch-video/scene.mjs');
+  const { capture } = await import('../../film/launch-video/capture.mjs'), { cameraShot } = await import('../../film/launch-video/scene.mjs');
   let end, take;
   const until = new Promise(done => { end = done; });
   return {

@@ -5,18 +5,18 @@ import { isMain } from '../../../tools/lib/is-main.mjs';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { FLOATER_MODELS } from '../../../mars/viewer/engine/bodies/models.ts';
-import { CREATURE_IDS, creatureBody } from '../../../mars/viewer/engine/bodies/creatures.ts';
-import { LITTLE_MARTIANS_MOTION } from '../../../mars/viewer/engine/bodies/motion.ts';
-import { authorCentaur } from '../../../tools/body-authoring/centaur/author.mjs';
-import { authorGhost } from '../../../tools/body-authoring/ghost/author.mjs';
-import { authorMonster } from '../../../tools/body-authoring/monster/author.mjs';
-import { authorPip } from '../../../tools/body-authoring/robot/author.mjs';
-import { bindBodyDefinition, admitBodyGLB } from '../../../tools/body-authoring/admit/admission.ts';
-import { validateUpload, BODY_UPLOAD_POLICY } from '../../../tools/body-authoring/admit/validate.ts';
-import { coreAsset } from '../../../tools/body-authoring/admit/core-revisions.ts';
-import { PIP_PRESET } from '../../../tools/body-authoring/admit/pip.ts';
-import { MONSTER_PRESET, GHOST_PRESET, CENTAUR_PRESET } from '../../../tools/body-authoring/admit/shared-bodies.ts';
+import { FLOATER_MODELS } from '../../../apps/web/src/people/bodies/models.ts';
+import { CREATURE_IDS, creatureBody } from '../../../apps/web/src/people/bodies/creatures.ts';
+import { LITTLE_MARTIANS_MOTION } from '../../../packages/protocol/src/body-motion.ts';
+import { authorCentaur } from '../../../tools/make/body-authoring/centaur/author.mjs';
+import { authorGhost } from '../../../tools/make/body-authoring/ghost/author.mjs';
+import { authorMonster } from '../../../tools/make/body-authoring/monster/author.mjs';
+import { authorPip } from '../../../tools/make/body-authoring/robot/author.mjs';
+import { bindBodyDefinition, admitBodyGLB } from '../../../tools/make/body-authoring/admit/admission.ts';
+import { validateUpload, BODY_UPLOAD_POLICY } from '../../../tools/make/body-authoring/admit/validate.ts';
+import { coreAsset } from '../../../tools/make/body-authoring/admit/core-revisions.ts';
+import { PIP_PRESET } from '../../../tools/make/body-authoring/admit/pip.ts';
+import { MONSTER_PRESET, GHOST_PRESET, CENTAUR_PRESET } from '../../../tools/make/body-authoring/admit/shared-bodies.ts';
 import { BODY_SOURCE_FILES } from './body-assets.ts';
 import { decodeBaked } from './bake.ts';
 import { decoderBytes } from './decode-draco.ts';
@@ -106,7 +106,7 @@ export async function importPresets(out: string, media = REPO) {
       const m = await measure(bytes, LITTLE_MARTIANS_MOTION);
       installRevisions(model.id, medium([imported(bytes, report, m, SIZES_1)], imported(bytes, report, m)), { yaw: model.facingYaw, motion: LITTLE_MARTIANS_MOTION });
     }
-    const casual = join(media, 'mars/viewer/public/modular/environment/animated-casual.glb');
+    const casual = join(media, 'apps/web/public-assets/modular/environment/animated-casual.glb');
     const authors: [string, () => { bytes: Uint8Array; manifest: object }][] = [
       ['pip', () => authorPip({ source: casual })], ['monster', () => authorMonster({ source: casual })],
       ['ghost', () => authorGhost()], ['centaur', () => authorCentaur({ source: casual })],
@@ -152,7 +152,7 @@ export async function importPresets(out: string, media = REPO) {
     const defaults = ['animated-casual.mesh.glb', 'animated-punk.mesh.glb', 'animated-woman.mesh.glb', 'clips-ual.glb', 'clips-ual-woman.glb'];
     const manifest = JSON.parse(readFileSync(join(REPO, 'tools/assets/manifest.json'), 'utf8'));
     for (const file of defaults) {
-      const path = 'mars/viewer/public/modular/environment/' + file, pin = manifest.files.find((f: { path: string }) => f.path === path), bytes = readFileSync(join(media, path));
+      const path = 'apps/web/public-assets/modular/environment/' + file, pin = manifest.files.find((f: { path: string }) => f.path === path), bytes = readFileSync(join(media, path));
       if (!pin || pin.symlink || bytes.length !== pin.bytes || sha(bytes) !== pin.sha256) throw Error('body.default-source-pin');
       copyFileSync(join(media, path), join(out, file));
     }

@@ -72,6 +72,7 @@ description = "Placeholders written by the history rewrite's replace-text.txt"
 regexes = ['''REDACTEDREDACTEDREDACTEDREDACTED''']
 
 [[allowlists]]
+# These files stand in history only, under the path they had then: the nightly scan reads the whole history.
 description = "sha256 file pins in Mars eden-expansion-assets release notes"
 condition = "AND"
 paths = ['''mars/viewer/app/engine-view/content/assets/eden-expansion-assets/[^/]+\.md$''']

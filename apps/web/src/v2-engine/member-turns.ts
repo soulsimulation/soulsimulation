@@ -12,7 +12,7 @@
 // utterance is R4's addressed item `{1: 9, 2: entry, 3: words}` (replica::speech `heard`). Nothing is stored: the words
 // go to the bridge, which shows them in the dock as the old page showed a member its conversation.
 import { decode, encode } from 'cborg';
-import { session, watchSession } from '../auth-session.ts';
+import { session, watchSession } from '../account/auth-session.ts';
 import { Backoff, NothingOwned, v2MailboxPlace, viewToken, whenVisible, type MailboxPlace } from './owner-mailbox.ts';
 
 /** A private turn as a member's page reads it: its conversation, the body that spoke, when (µs) and its words. */

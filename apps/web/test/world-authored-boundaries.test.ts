@@ -2,7 +2,7 @@ import {authoredBoundaryDeclarationV1} from '../../../packages/engine-contract/s
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
-import {WorldAuthoredBoundaries} from '../src/WorldAuthoredBoundaries.ts';
+import {WorldAuthoredBoundaries} from '../src/camera/WorldAuthoredBoundaries.ts';
 const box={id:'wall',buildingId:'house',kind:'guard' as const,c:[0,3.625,0] as[number,number,number],half:[1,.525,.04] as[number,number,number],yaw:0};
 const captured=(collision?:string)=>({body:{scene:{authoredBoundaries:{...authoredBoundaryDeclarationV1('fixture-source',[{...box,...(collision?{collision}:{})}]),acceptedAtTick:20}}}});
 void test('same accepted captured prism constrains manual camera body extent and preserves gaze; old/tick-before/decorative are inert',()=>{

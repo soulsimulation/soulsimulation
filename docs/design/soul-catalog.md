@@ -116,7 +116,7 @@ coordinates. Every way ends as coordinates in the same edit; the node stores coo
    arrive beside them (key 27 of the records answer, which carries the public words of any field of a public record).
 4. The page reads the same nodes from the public stream and their words from the stream's text files. Its stream worker
    (`apps/web/src/v2-engine/source/worker.ts`) reads fields 4, 101, 106, 107 and 108, and Explore lists the stream's
-   `eden:place` and `eden:part` nodes (`apps/web/src/named-locations.ts`).
+   `eden:place` and `eden:part` nodes (`apps/web/src/places/named-locations.ts`).
 
 So a new name is in every connected Soul's `find` within seconds, and on an open page too, with no restart and no
 release of the client or the world. A Soul that was away gets it at its next sync.

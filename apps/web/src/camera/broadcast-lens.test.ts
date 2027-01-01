@@ -2,7 +2,7 @@
 // used to follow the Soul's distance, so the world bent round a Soul the camera came near to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bodyPoints } from '../broadcast-empty.ts';
+import { bodyPoints } from './broadcast-empty.ts';
 import { SpaceMap } from './space-map/space-map.ts';
 import { SpaceWorkerState } from './space-map/space-map.worker.ts';
 import type { MapNode } from './space-map/inputs.ts';

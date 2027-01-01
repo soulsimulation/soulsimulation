@@ -13,7 +13,7 @@
 // the alarm daemon, the host agent, the watcher's look and the MCP endpoint. The units that start, do one thing and end
 // (cost, place, usage, watch-ask, watch-hear) hold nothing between runs and are not here.
 //
-// The load: --souls scripted Souls through the agents' relay (v2/tools/driver, 2 to 5 acts a minute each, uneven,
+// The load: --souls scripted Souls through the agents' relay (v2/tools/measure/driver, 2 to 5 acts a minute each, uneven,
 // speech on), every one signed in anew each ten minutes; --clients Souls each run by a real Soul client that looks,
 // finds, walks, speaks and gets its owner's messages; --hosted Souls played through the MCP endpoint; a visitor who
 // pairs, joins, looks and leaves every ten minutes; --readers readers of the public stream; one page left open; and the
@@ -157,7 +157,7 @@ try {
     for (let k = 0; !ending && minute() < minutes; k++) {
       const d = join(out, 'driver', `d${String(k).padStart(3, '0')}`), secs = Math.max(60, Math.min(600, Math.ceil((minutes - minute()) * 60)));
       mkdirSync(d, { recursive: true });
-      execFileSync(process.execPath, [join(REPO_ROOT, 'v2/tools/driver/loads.mjs'), `mix-${souls}-uneven-gene42`, '--agents', String(souls), '--seconds', String(secs), '--seed', String(k + 1), '--out', join(d, 'schedule.txt')], { stdio: 'ignore' });
+      execFileSync(process.execPath, [join(REPO_ROOT, 'v2/tools/measure/driver/loads.mjs'), `mix-${souls}-uneven-gene42`, '--agents', String(souls), '--seconds', String(secs), '--seed', String(k + 1), '--out', join(d, 'schedule.txt')], { stdio: 'ignore' });
       const fd = openSync(join(d, 'driver.out'), 'a');
       const p = spawn(join(bin, 'driver'), ['--schedule', join(d, 'schedule.txt'), '--dir', d, '--tokens', join(out, 'driver.tokens'), '--remote', gatewayWs, '--speech', '--reconnect', '--stream', stream], { stdio: ['ignore', fd, fd] });
       closeSync(fd); children.push(p);
@@ -171,7 +171,7 @@ try {
   if (souls) drive().catch((e) => say(`driver: ${e.message}`));
   if (readers) spawnReaders();
   function spawnReaders() {
-    const p = spawn(process.execPath, [join(REPO_ROOT, 'v2/tools/readers/readers.mjs'), `${world.origin}/`, stream.slice(world.origin.length + 1), String(readers), String(minutes * 60)], { stdio: ['ignore', openSync(join(out, 'logs/readers.log'), 'a'), 'inherit'] });
+    const p = spawn(process.execPath, [join(REPO_ROOT, 'v2/tools/check/readers/readers.mjs'), `${world.origin}/`, stream.slice(world.origin.length + 1), String(readers), String(minutes * 60)], { stdio: ['ignore', openSync(join(out, 'logs/readers.log'), 'a'), 'inherit'] });
     children.push(p);
   }
 

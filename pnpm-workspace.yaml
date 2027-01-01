@@ -1,7 +1,6 @@
 packages:
   - packages/*
   - apps/*
-  - mars/viewer
   - tools/world-launcher
 
 # Security overrides (SEC 2026-10-20, pnpm audit): transitive deps pinned to patched releases.

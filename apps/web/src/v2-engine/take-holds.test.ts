@@ -5,10 +5,10 @@ import { moveRec } from './source/move-record.ts';
 import { holdClimbFrom, holdLineAt, onLineAt, recordHoldClimb, standsAfter, type HoldClimb } from './take-holds.ts';
 import { activityAt, chunkOf, TICK_US, type Body } from './takes.ts';
 import { doingOf } from './doing.ts';
-import { doingText } from '../place-names.ts';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { holdLinePose, limbAt, RAMP, type HoldLineTake } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
+import { doingText } from '../places/place-names.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import { holdLinePose, limbAt, RAMP, type HoldLineTake } from '../people/hold-line-pose.ts';
 
 // A climb up a line of three holds into a place (#7373's record, `MoveRecord::to_value` field 11), on a floor placed
 // 2 m along x and turned a quarter about y. Neutral ids; the line and contacts are as the world writes them.

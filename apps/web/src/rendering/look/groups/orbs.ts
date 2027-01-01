@@ -1,6 +1,6 @@
 // #9595: round glass bodies, clear in the middle and bright at the rim. The same film as panes with values of its own, and
 // the pools they are drawn from (MotionInstancer.ts, EntityInstancer.ts) sorted back to front by ../../../InstanceOrder.ts.
-import { drawOrder } from '../../../InstanceOrder.ts';
+import { drawOrder } from '../../../drawing/InstanceOrder.ts';
 import { glassFilm, isFilm, registerGlassFilm } from '../glass-film.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 

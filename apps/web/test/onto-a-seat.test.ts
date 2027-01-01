@@ -5,18 +5,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import type { HumanViews, SampledHuman } from '../../../mars/viewer/app/engine-view/humans.ts';
-import { legsOf } from '../../../mars/viewer/app/engine-view/rig.ts';
-import { TakePeople } from '../../../mars/viewer/app/engine-view/take-replay.ts';
-import { RecordedGaitContinuity } from '../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
-import type { Take } from '../../../mars/viewer/engine/take/types.ts';
+import type { HumanViews, SampledHuman } from '../src/people/humans.ts';
+import { legsOf } from '../src/people/rig.ts';
+import { TakePeople } from '../src/replay/take-replay.ts';
+import { RecordedGaitContinuity } from '../src/replay/recorded-gait-continuity.ts';
+import type { Take } from '../src/replay/take/types.ts';
 import { HumanoidKit } from '../src/humanoid/compose.ts';
 import { V2Bridge, waysReady } from '../src/v2-engine/bridge.ts';
 import { seededLooksReady } from '../src/v2-engine/take-bodies.ts';
 import { TICK_US } from '../src/v2-engine/takes.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, IN = 2;
-const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
+const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../public-assets/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 await waysReady(); // (the page has them by the time somebody is at the seat)
 await seededLooksReady(); // (else the first body's record names no look, and the later ones' do)

@@ -42,13 +42,14 @@ step toolchain bash -c 'rustup component add rustfmt clippy && rustup target add
 # names (N1, #2649; `sim::ground::scene`, `sim::links`), which the engine is built on, not a library's kinds; the
 # release canary's verb (`supervisor::deploy`); and `"carry"`, the format's word for how a need moves a thing
 # (`replica::rules`' `moves`, `"by": "carry" | "push"`), which the carry activity's plain name shares.
+# Two crates name kinds on purpose and are left out of both searches: the importer of a world's facts and the test world.
 ENGINE_OWN='"eden:(ground|floor|room|window|place|doorway|water|door|door_opened|stairs|ramp|ladder|describe)[@"]|"carry"'
 library_kinds() {
   local plain
   plain=$(node -e 'const fs = require("fs"), d = process.argv[1];
     for (const f of fs.readdirSync(d)) console.log(JSON.parse(fs.readFileSync(`${d}/${f}`, "utf8")).kind.split(":")[1]);' \
     ../content/kinds/construction | paste -sd'|' -)
-  find crates/*/src -name '*.rs' ! -name tests.rs ! -name '*_tests.rs' ! -path '*/tests/*' | sort |
+  find crates/*/src -name '*.rs' ! -name tests.rs ! -name '*_tests.rs' ! -path '*/tests/*' ! -path 'crates/import-eden/*' ! -path 'crates/testworld/*' | sort |
     xargs awk -v pat="\"(mars|eden):|\"($plain)\"" -v own="$ENGINE_OWN" '
       FNR == 1 { skip = 0 }
       # A `#[cfg(test)]` item, as rustfmt lays it out: one line ending `;`, `,` (a field) or `}`, or a block closed by
@@ -72,17 +73,17 @@ library_kinds() {
 }
 kind_names() {
   ! grep -rniEw --include="*.rs" "lamps?|seats?|cups?" crates/*/src |
-    grep -vE "^[^:]+:[0-9]+:[[:space:]]*//" | grep -v "include_str!" || return 1
+    grep -vE "^crates/(import-eden|testworld)/|^[^:]+:[0-9]+:[[:space:]]*//" | grep -v "include_str!" || return 1
   library_kinds
 }
 no_kind_names() { step no-kind-names kind_names; }
 rust_checks() {
 step format cargo fmt --all --check
 no_kind_names
-# The architecture's own rules (K14, #2648): a self-test on seeded violations, then the tree (v2/tools/arch/README.md).
-step arch node tools/arch/check.mjs
+# The architecture's own rules (K14, #2648): a self-test on seeded violations, then the tree (v2/tools/check/arch/README.md).
+step arch node tools/check/arch/check.mjs
 # Every path a document names exists (V3, #4039; every document since #12300). ci.yml's `repo` job runs it on every change.
-step no-dead-paths node tools/ci/no-dead-paths.mjs
+step no-dead-paths node tools/check/no-dead-paths.mjs
 }
 # On the sim leg, with rust_checks: every change that runs the rust leg runs it too. With them the rust leg took 15 to 18 minutes (#9490).
 lints() {
@@ -131,7 +132,7 @@ SH
   chmod +x "$queued/runner"
   cargo --config "target.$host.runner=[\"$queued/runner\"]" test "$@"
 }
-# The last by name first: the longest file of all (tools/gates/team's carry) would otherwise start among the last.
+# The last by name first: the longest file of all (tools/check/gates/team's carry) would otherwise start among the last.
 run_queued() {
   local f
   [[ -n $(find "$queued" -name '*.sh') ]] || { echo "v2: no test was queued" >&2; return 1; }
@@ -471,7 +472,7 @@ small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
 # The test files by name: Node 24 on CI reads a bare folder as one file, not as the tests inside it.
 # processes.test.mjs: the origin's several processes on one port, which need SO_REUSEPORT (Linux, as here; #7684).
-step origin-headers node --test tools/readers/check.test.mjs tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs
+step origin-headers node --test tools/check/readers/check.test.mjs tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs
 # The shared engine build's key and its cargo check (#7626), which needs cargo (as here; #7684).
 step engine-build node --test tools/dev/engine-build.test.mjs
 # What a local world lacks is said, then fetched (#9473): a made-up kit from a file server on loopback, nothing built.
@@ -530,7 +531,7 @@ step ops-watch node --test tools/ops/watch/watch.test.mjs tools/ops/watch/beat.t
 # The log's sync table on this runner's disk (K4, #2668): one append and one sync per tick, 1,000 ticks, two repeats.
 step log-sync cargo run -p log-crash --locked --quiet -- sync target/log-sync 1000 2
 # The driver's loads (I10, #2693): the shared shapes imported, the stretch merged, every kind given a verb.
-step driver-loads node --test tools/driver/loads.test.mjs
+step driver-loads node --test tools/measure/driver/loads.test.mjs
 # Away at scale's bench (#5888): its owner-message schedules, arms, the stub's reading of the turn prompt, its table.
 step away-scale node --test tools/bench/away-scale/away-scale.test.mjs
 # Fifty Soul clients' bench (#8108): the scripted mind's day is the same for the same seed, and its report counts right.
@@ -558,16 +559,16 @@ wasm_loads() {
 input=2638
 native=$(cargo run -p wasm-load --locked --quiet -- "$input")
 echo "native: load_probe($input) = $native"
-step load-node node tools/wasm-load/node.mjs target/wasm-load/pkg "$input" "$native"
-step load-browser node tools/wasm-load/browser.mjs target/wasm-load/pkg "$input" "$native"
+step load-node node tools/check/wasm-load/node.mjs target/wasm-load/pkg "$input" "$native"
+step load-browser node tools/check/wasm-load/browser.mjs target/wasm-load/pkg "$input" "$native"
 # Where a thing the world itself moves is, read by both builds from the same fields (#10179).
 step roam-reads bash -c 'cargo run -p wasm-load --locked --quiet -- roam 400 > target/wasm-load/roam.jsonl &&
-  node tools/wasm-load/roam.mjs target/wasm-load/pkg target/wasm-load/roam.jsonl'
+  node tools/check/wasm-load/roam.mjs target/wasm-load/pkg target/wasm-load/roam.jsonl'
 
 # The encoding vectors (T0, #2639) through the same WASM build and the cborg library, in Node. The native build runs
 # them in `cargo test` (crates/replica/tests/encoding.rs).
-step encoding-vectors bash -c 'npm ci --prefix tools/encoding-vectors --no-audit --no-fund &&
-  node tools/encoding-vectors/run.mjs target/wasm-load/pkg crates/replica/fixtures/encoding'
+step encoding-vectors bash -c 'npm ci --prefix tools/check/encoding-vectors --no-audit --no-fund &&
+  node tools/check/encoding-vectors/run.mjs target/wasm-load/pkg crates/replica/fixtures/encoding'
 
 }
 body_presets() {
@@ -753,7 +754,7 @@ step together-clear node --test tools/import-eden/export/together-clear.test.mjs
 # Eden's things, on the same linked packages (#8840).
 step export-with node --test tools/import-eden/export/with.test.ts tools/import-eden/export/road.test.ts tools/import-eden/export/upstairs-pieces.test.ts tools/ops/fountain-rim-seats.test.mjs tools/ops/tennis-court-gate.test.mjs
 # The standing sweep's plan step (#8468): a showcase plan's place, move and remove applied to a template's facts.
-step standing-sweep-plans node --test tools/standing-sweep/plans.test.mjs
+step standing-sweep-plans node --test tools/check/standing-sweep/plans.test.mjs
 }
 driver_served() {
 # The driver on a served world (X7, #4015): N2's test world seeded with ten Souls (`worldd seed`), run by `worldd serve`
@@ -776,7 +777,7 @@ step driver-served bash -c 'set -euo pipefail
   for _ in $(seq 300); do grep -q "listening " "$d/worldd.log" && break; sleep 0.1; done
   "$t"/gatewayd --listen 127.0.0.1:0 --world "$d/w.sock" --tokens "$d/w/tokens" --build 1220 >"$d/g.out" 2>"$d/g.log" &
   for _ in $(seq 100); do grep -q "^listening " "$d/g.out" && break; sleep 0.1; done
-  node tools/driver/loads.mjs ladder-10-uneven --seconds 60 --out "$d/schedule.txt"
+  node tools/measure/driver/loads.mjs ladder-10-uneven --seconds 60 --out "$d/schedule.txt"
   "$t"/driver --schedule "$d/schedule.txt" --dir "$d/run" --tokens "$d/w/souls.tokens" --speech \
     --remote "ws://$(sed -n "s/^listening //p" "$d/g.out")"
   node -e "const r = JSON.parse(require(\"fs\").readFileSync(process.argv[1], \"utf8\")), m = r.perMinute;
@@ -807,19 +808,19 @@ step rules-equal node --input-type=module -e '
 }
 facts() {
 # The fact sheet (V10, #2720): a 20 s recording's live and history sheets and one factsAt record, the same bytes
-# from the same WASM build in Node as natively (tools/facts/wasm.mjs).
+# from the same WASM build in Node as natively (tools/check/facts/wasm.mjs).
 step facts-wasm bash -c 'cargo run -p facts --release --locked --quiet -- vectors target/facts-vectors &&
-  node tools/facts/wasm.mjs target/wasm-load/pkg target/facts-vectors'
+  node tools/check/facts/wasm.mjs target/wasm-load/pkg target/facts-vectors'
 # R16's history against the sheet (R16b, #3480): a 120 s recording's event index, asked by place, thing and Soul.
 step facts-history bash -c 'cargo run -p facts --release --locked --quiet -- record target/facts-history 120 &&
   cargo run -p facts --release --locked --quiet -- sheet target/facts-history history 0 120 target/facts-history/sheet &&
-  node tools/facts/history.mjs target/facts-history target/facts-history/sheet 120'
+  node tools/check/facts/history.mjs target/facts-history target/facts-history/sheet 120'
 }
 # Reads target/tmp/hatch, which crates/sim/tests/hatch.rs (tests_sim) writes.
 hatch() {
 # The code hatch (F8, #2823): the world's 1,000 chess-move cases (crates/sim/tests/hatch.rs, in the tests step) through
 # the same WASM build in Node, the daemon's runtime, and in a headless browser, each giving the world's table exactly.
-step hatch-three-hosts bash -c 'node tools/hatch/hatch.node.mjs && node tools/hatch/hatch.browser.mjs'
+step hatch-three-hosts bash -c 'node tools/check/hatch/hatch.node.mjs && node tools/check/hatch/hatch.browser.mjs'
 }
 # The daily full run on main (schedule) or V2_FULL=1 (ci.yml sets it on a manual run with no `pr`, and on the facts legs,
 # which a change of Eden's template runs too, #10448), else never per change:

@@ -2,16 +2,16 @@
 // node apps/web/test/drawing-contact.cpu.mjs (GLB_DIR=… for an explicitly selected export)
 import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
 import*as THREE from 'three';
-const M=new URL('../../../mars/viewer/',import.meta.url).pathname;
+const M=new URL('../../../',import.meta.url).pathname;
 {const {registerHooks,createRequire}=await import('node:module');const esbuild=createRequire(new URL('../package.json',import.meta.url))('esbuild');
  registerHooks({resolve(spec,ctx,next){try{return next(spec,ctx);}catch(e){if(ctx.parentURL?.startsWith('file://'+M)&&spec.startsWith('.'))return next(spec+'.ts',ctx);throw e;}},load(url,ctx,next){if(url.startsWith('file://'+M)&&url.endsWith('.ts')){const src=readFileSync(new URL(url),'utf8');return {format:'module',source:esbuild.transformSync(src,{loader:'ts',format:'esm'}).code,shortCircuit:true};}return next(url,ctx);}});}
 // loadTemplates fetches /modular/environment/…: serve those from the GLB directory
-const DIR=process.env.GLB_DIR??M+'public/modular/environment/';
+const DIR=process.env.GLB_DIR??M+'apps/web/public-assets/modular/environment/';
 globalThis.location??={href:'http://local/'};
 globalThis.fetch=async url=>{const name=String(url).split('/').pop().split('?')[0];const b=readFileSync(DIR+name);return new Response(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength));};
-const {loadTemplates}=await import(M+'app/engine-view/people.ts');
-const {HumanViews}=await import(M+'app/engine-view/humans.ts');
-const {ThreeResources}=await import(M+'lib/three-resources.ts');
+const {loadTemplates}=await import(M+'apps/web/src/people/people.ts');
+const {HumanViews}=await import(M+'apps/web/src/people/humans.ts');
+const {ThreeResources}=await import(M+'apps/web/src/drawing/three-resources.ts');
 const ts=await loadTemplates(new AbortController().signal,new ThreeResources());
 
 const views=new HumanViews(false);views.setTemplates(ts);

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 // @ts-expect-error a build tool without types
-import { fingerNames } from '../../../tools/humanoid/finger-joints.mjs';
+import { fingerNames } from '../../../tools/make/humanoid/finger-joints.mjs';
 
 const sides = (names: string[]) => names.flatMap((n) => [`${n}L`, `${n}R`]);
 const three = sides(['Hand', ...['Index', 'Middle', 'Ring', 'Pinky', 'Thumb'].flatMap((f) => [1, 2, 3].map((k) => f + k))]);
@@ -16,7 +16,7 @@ test('a finger with three bones rides on the kit\'s last three, one with four on
 });
 
 test('with its arms out, every top reaches as far as the others: no hand is short of its palm', () => {
-  const { parts } = JSON.parse(readFileSync(new URL('../../../mars/viewer/public/modular/humanoid/kit.json', import.meta.url), 'utf8')) as { parts: { top: Record<string, { landmarks: Record<string, { min: number[]; max: number[] }> }> } };
+  const { parts } = JSON.parse(readFileSync(new URL('../public-assets/modular/humanoid/kit.json', import.meta.url), 'utf8')) as { parts: { top: Record<string, { landmarks: Record<string, { min: number[]; max: number[] }> }> } };
   for (const frame of ['fem', 'masc']) {
     const reach = Object.entries(parts.top).map(([id, t]) => [id, Math.min(t.landmarks[frame].max[0], -t.landmarks[frame].min[0])] as const), most = Math.max(...reach.map(([, m]) => m));
     for (const [id, m] of reach) assert.ok(most - m < 0.01, `${id}, ${frame}: ${((most - m) * 100).toFixed(1)} cm short`);

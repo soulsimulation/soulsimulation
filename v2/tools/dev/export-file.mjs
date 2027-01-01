@@ -96,7 +96,7 @@ function laid(v) {
   return { frame: frame.id, ...(slot === undefined ? {} : { slot }), at, orientation, support: { which: s.get(1), ...(s.has(2) ? { node: s.get(2)?.id } : {}), ...(s.has(3) ? { height: s.get(3) } : {}) } };
 }
 
-/** What of an export goes into the copy: `nodes` and `names` as the world's facts give them (`v2/tools/import-eden/src/
+/** What of an export goes into the copy: `nodes` and `names` as the world's facts give them (`v2/crates/import-eden/src/
  *  given.rs`), the kinds its creator made among them, `models` the uploads those are drawn by (hash to bytes), `at` where
  *  Souls arrive (mm; null when it does not say), and `left`, how many of what stayed behind. Words a creator gave are named
  *  by their record in the file. In a world's facts a title goes by its hash (`hex`), as its own names do, and other words

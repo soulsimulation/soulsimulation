@@ -282,7 +282,7 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
     }, 10_000));
     const filming = film ? (async () => {
       await sleep(Math.max(0, startAt - 90_000 - Date.now()));   // the page takes up to a minute to load
-      const { capture } = await import('../../launch-video/capture.mjs'), { cameraShot } = await import('../../launch-video/scene.mjs');
+      const { capture } = await import('../../film/launch-video/capture.mjs'), { cameraShot } = await import('../../film/launch-video/scene.mjs');
       const seconds = cast.lasts_min * 60 + 45, shot = cameraShot(cameraOf(cast.camera), seconds, 16 / 9);
       const side = await capture({ url: eden.world.page, music: true, out: join(dir, `film${live ? '' : DRY_NAME}.mp4`), seconds, size: '1280x720', fps: 30, mbps: 8, hour: '12:00', shot, preset: 'veryfast', onReady: () => startAt - FILM_BEFORE * 1000, onPlay: clocked, log: say });
       const { slowBySecond: _each, ...pacing } = side.pacing ?? {};

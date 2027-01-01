@@ -1,5 +1,5 @@
 //! History bundles (Engine v2 V3, #2712; contract T7): what a browser plays back, packed from the archive. A bundle is
-//! a view (T7), so its format may change; the archive it is made from (`v2/tools/archive`) is the format kept for
+//! a view (T7), so its format may change; the archive it is made from (`v2/crates/archive`) is the format kept for
 //! ever. The layout is in `v2/docs/archive.md`.
 //!
 //! 1. **A bundle** is one window of world time, one to five minutes, of the public view at the history level, with
@@ -7,12 +7,12 @@
 //!    The view is T7's output form (`views.rs`); the snapshot is `{1: [[id, node], ...], 2: [[id, link], ...]}` in
 //!    T6's state layout, the public nodes and links only, each reference passed through the redaction list.
 //! 2. **A day index** names a day's bundles: `{1: format, 2: day, 3: [[start µs, key, SHA-256], ...]}`. The store
-//!    holds each bundle deflated (`v2/tools/archive`, #3284); the SHA-256 is of its bytes here, before deflate.
+//!    holds each bundle deflated (`v2/crates/archive`, #3284); the SHA-256 is of its bytes here, before deflate.
 //!    Once a world let minutes of the day go (#10378), `4: µs` too: before it only the first of each hour is there.
 //! 3. **No words.** A bundle carries text references (`{21: id}`), never the words (T8): words reach a viewer only
 //!    beside a reference, at delivery.
 //!
-//! Not here: building bundles from the log and storing them (`v2/tools/archive`), seeking (V4), the page (V9).
+//! Not here: building bundles from the log and storing them (`v2/crates/archive`), seeking (V4), the page (V9).
 
 pub mod events;
 pub mod seek;

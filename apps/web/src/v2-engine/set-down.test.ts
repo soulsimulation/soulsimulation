@@ -19,9 +19,9 @@ import { registerHooks } from 'node:module';
 import * as THREE from 'three';
 import { encode, decode } from 'cborg';
 import { WorldModel, coreLibrary } from '@souls/world-compiler';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { arrivalMark } from '../arrival-marks.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import { arrivalMark } from '../start/arrival-marks.ts';
 import { carryHeadingAt, carryPageAt } from './carry-page.ts';
 import { CreatorKinds, entityId } from './creator-kinds.ts';
 import { V2Bridge } from './bridge.ts';
@@ -98,7 +98,7 @@ type How = { step?: number; things?: number[]; flat?: boolean; released?: number
 
 const BODIES = new Map([[key(FRONT), 'front'], [key(BACK), 'back'], [key(NEXT), 'next']]);
 
-const layerModule = import('../WorldEntityLayer.ts').then(async (l) => { await import('../gen-mesh/kit.mesh.ts'); return l; });
+const layerModule = import('../world/WorldEntityLayer.ts').then(async (l) => { await import('../gen-mesh/kit.mesh.ts'); return l; });
 let workers = 0;
 
 /** Plays the set-down of a `kind` and what else happens (`more`), and draws it. */

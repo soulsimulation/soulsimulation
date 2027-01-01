@@ -14,13 +14,13 @@
 import * as THREE from 'three';
 import type { GLTFLoader, GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { apiPath } from '../world-path.ts';
+import { apiPath } from '../start/world-path.ts';
 import { mergeStatic } from './static-merge.ts';
 import { preciseBounds } from './fast-geometry.ts';
 import { addShadowProxy } from './shadow-proxy.ts';
 import { mirrorPlainLight } from './plain-metal.ts';
 import { LOOK_WORLDS } from '../rendering/look/first-names.ts';
-import { pageWorldId } from '../inline-config.ts';
+import { pageWorldId } from '../start/inline-config.ts';
 import { captureTexturePreparation, compileModel, fitTextures, uploadTextures } from './texture-budget.ts';
 import { decodedImagesOf, fetchInWorker, warmAssetWorker } from './asset-fetch.ts';
 import { early } from './lazy-assets.ts';
@@ -64,7 +64,7 @@ function load(sha: string, prepare: (g: GLTF) => void, ready?: Promise<unknown>)
   if (hit && (hit.settled || hit.by === r.key)) { ready?.catch(() => {}); return hit.p; }
   // lane PERF (texture-budget.ts): oversized textures are fitted before upload, and uploads are paced across frames
   const G = globalThis as unknown as { __assetStages?: Record<string, string>; __assetTimes?: Record<string, Record<string, number>> };
-  const st = (G.__assetStages ??= {}), times: Record<string, number> = ((G.__assetTimes ??= {})[sha] = { start: performance.now() });   // probes (tools/speed)
+  const st = (G.__assetStages ??= {}), times: Record<string, number> = ((G.__assetTimes ??= {})[sha] = { start: performance.now() });   // probes (tools/page/speed)
   const stage = (s: string) => { st[sha] = s; times[s] = performance.now(); };
   // A download/resize may outlive its view. It may populate the shared asset cache, but must not prepare GPU work in
   // whichever unrelated world happens to be current when it finishes.

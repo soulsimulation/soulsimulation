@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { installNightLighting } from '../../WorldNightLights.ts';
-import { drawOrder } from '../../InstanceOrder.ts';
+import { installNightLighting } from '../../light/WorldNightLights.ts';
+import { drawOrder } from '../../drawing/InstanceOrder.ts';
 import { lookFrames, lookPatches, type LookShader } from './registry.ts';
 import { resolveLook, LOOK_DEFAULTS } from './record.ts';
 import { findBodies } from './groups/halos.ts';

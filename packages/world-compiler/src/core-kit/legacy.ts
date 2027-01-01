@@ -79,7 +79,7 @@ import lightMotion from './light-motion.json' with { type: 'json' };
 // body def is refused as body.protected, and that refusal points here (apps/server/src/god/engine-bridge.ts).
 import figures from './figures.json' with { type: 'json' };
 // Z2: distant versions (lod1) of over-budget core meshes, keyed by the source GLB sha: the original stays the near model
-// (tools/core-lods/build-lod1.mjs writes the files and worlds/core-assets/lods.index.json; the viewer switch is mesh-lod.ts)
+// (tools/make/core-lods/build-lod1.mjs writes the files and worlds/core-assets/lods.index.json; the viewer switch is mesh-lod.ts)
 import meshLods from '../core-mesh-lods.json' with { type: 'json' };
 import type { DefInput } from '../schemas.ts';
 

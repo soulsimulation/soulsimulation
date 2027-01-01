@@ -2,10 +2,10 @@
  * next (left) or previous (right) Soul here; a slower drag is still Follow's orbit. The order is a ring made on a swipe only
  * (never per frame): the followed Soul first, then the others by the director's interest score, then by distance from the
  * followed Soul. Later swipes walk the same ring, so left, left, right visits three different Souls and comes back. */
-import { candidates, type DirectorBody, type DirectorInput } from '../WorldDirector.ts';
-import { RING_FRESH_MS } from '../presses.ts';
+import { candidates, type DirectorBody, type DirectorInput } from '../camera/WorldDirector.ts';
+import { RING_FRESH_MS } from '../hud/presses.ts';
 
-export { RING_FRESH_MS, SWIPE_MAX_MS, SWIPE_MIN_PX, SWIPE_RATIO, swipeStep } from '../presses.ts';
+export { RING_FRESH_MS, SWIPE_MAX_MS, SWIPE_MIN_PX, SWIPE_RATIO, swipeStep } from '../hud/presses.ts';
 
 export type SwipeSoul = { id: string; entityId: string; p: readonly number[]; activity?: string };
 

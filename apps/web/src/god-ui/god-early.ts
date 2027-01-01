@@ -3,11 +3,11 @@
 // God before then did nothing. Now a returning owner's button is drawn with the page, from this browser's last answer
 // for this world, and the panel mounts the moment God is opened. The world's answer still decides: a hint is only
 // shown until the sign-in or the answer says otherwise, and never opens anything by itself.
-import { worldKey } from '../world-path.ts';
-import { BASE } from '../base-path.ts';
-import { worldKeyFrom } from '../snapshot-prefetch.ts';
-import { local } from '../browser-storage.ts';
-import { loadAlone } from '../quietly.ts';
+import { worldKey } from '../start/world-path.ts';
+import { BASE } from '../start/base-path.ts';
+import { worldKeyFrom } from '../start/snapshot-prefetch.ts';
+import { local } from '../start/browser-storage.ts';
+import { loadAlone } from '../start/quietly.ts';
 
 /** The page's sign-in as far as the hint needs it (auth-session.ts Session). */
 export type HintSession = { ready: boolean; authed: boolean; scope?: string | null; label: string | null };
