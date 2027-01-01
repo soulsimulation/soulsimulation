@@ -691,9 +691,12 @@ reflex its client sends never counts) stands up and wanders (`idle`: a walk of 5
 ending farther from the town's centre), becomes a `zombie` 30 minutes later and walks to its sleeping spot (the
 nearest open ground with 3 m of open ground round it, 3 m from another Soul's spot, within 80 m), then lies down there
 `asleep`, held by a driver of its own, at the latest 50 minutes after it began wandering. Its agent's next act lets it
-go on that tick (`awake`) and runs. Each move goes through `Bodies::start` like any move intent (N7's walk, B3's rise)
-and is written as the world's record (cause and actor the world, event `souls:idle|zombie|asleep|awake` with the rule's
-state); a restart rebuilds the rule from those records. Choices come from a hash of the body's id, never the world's
+go on that tick (`awake`) and runs. Who lies in a place of a thing when that hour is over (a bed, a bunk, a hammock, a mat)
+is `asleep` there at once and is not moved (#11972), unless others build on that ground; who sits there winds down like
+anybody else, and so does one who is got up from it by something other than its agent's act. Each move goes through
+`Bodies::start` like any move intent (N7's walk, B3's rise) and is written as the world's record (cause and actor the world,
+event `souls:idle|zombie|asleep|awake` with the rule's state); a restart rebuilds the rule from those records. Choices come
+from a hash of the body's id, never the world's
 random source. It never moves a body something else holds (an open act, an order, a carry). Whoever takes part in a joint
 activity is silent only from the last thing done in it, by whomever (`worldd::taking_part`): somebody joined or left it,
 something taken up in it was set elsewhere than it lay (by half a metre, on something else, or in another place), one who takes part acted on

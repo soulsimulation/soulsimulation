@@ -1,6 +1,6 @@
 ---
 name: activity
-description: Add a group activity Souls do together (a toast, a bell, a class, a game round) as data, with a new move and its animation when none fits, and prove it end to end - the short file in content/activities, the move and its drawing, the cases, `pnpm entry prove`, a served test from the template, a still from the real page on a local Eden and a run with two live seats. Extends the `entry` skill. Use when a task says "add an activity", "a new activity", "a new move with its animation" or names a kind of thing Souls do together.
+description: Use when a task says "add an activity", "a new activity", "a new move with its animation" or names a thing Souls do together (a toast, a bell, a class, a game round). Adds it as data, with a new move and its animation when none fits, and proves it end to end - the short file in content/activities, the move and its drawing, the cases, `pnpm entry prove`, a served test from the template, a still from the real page on a local Eden and a run with two live seats. Extends the `entry` skill.
 ---
 
 # activity: from one file to Souls doing it together

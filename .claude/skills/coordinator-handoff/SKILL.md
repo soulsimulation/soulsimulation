@@ -1,6 +1,6 @@
 ---
 name: coordinator-handoff
-description: Pause the Souls development coordinator and hand the running agenda to a fresh coordinator in any harness (Claude, Codex, other), or take one over. Use when Gene says to hand off, migrate, switch provider, or that usage is about to run out, or when a takeover prompt names this skill. Not for a first-time orientation; that is the fresh-session starter in docs/process/development-coordinator.md.
+description: Use when the maintainer says to hand off, migrate or switch provider, when usage is about to run out, or when a takeover prompt names this skill. Pauses the Souls development coordinator and hands the running agenda to a fresh coordinator in any harness (Claude, Codex, other), or takes one over. Not for a start or a compaction; that is docs/process/development-coordinator.md.
 ---
 
 # Coordinator handoff

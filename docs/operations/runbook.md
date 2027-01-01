@@ -50,7 +50,7 @@ node $R/tools/world-launcher/op.mjs audit --port $P --base / [--slug <slug>]
 ## Restarting
 
 - `systemctl reload sim-worlds@<stage>` hands over to a fresh launcher from the current release without closing the port
-  (see [release](../release.md#activation-and-handover)).
+  (see [release](../release/ship.md#activation-and-handover)).
 - `systemctl restart sim-worlds@<stage>` restarts the keeper and the launcher; needed after changing the unit or the stage's settings
   file. Neither stops a world: worlds are the new engine's units
   ([stop and start a world](../../v2/docs/runbook/world-restarting.md#held-only-when-no-retry-can-help)).
@@ -109,10 +109,12 @@ Off, a `POST` to an upload route is answered by the launcher `503 site.uploads-p
 retriable code. Reads of assets, art and thumbnails, acts, viewing and existing worlds are never refused. Sign-ups are
 not paused here: pause them in the sign-in provider's dashboard ([auth](auth.md)).
 
-`--uploads off` stops only the uploads the launcher answers (`/v1/god/assets`, `/v1/art/media`, `/v1/edge/body/uploads`,
-world thumbnails). A creator's upload to a new-engine world (`POST /w/<slug>/v2/creator-upload`) goes from the front door
-straight to the world's gateway, which has its own limit for each world
-([install](../../v2/docs/runbook/install.md#what-it-makes)).
+The launcher answers `/v1/god/assets`, `/v1/art/media`, `/v1/edge/body/uploads` and world thumbnails itself. A creator's
+upload to a new-engine world (`POST /w/<slug>/v2/creator-upload`) goes from the front door straight to the world's gateway,
+which also has its own limit for each world ([install](../../v2/docs/runbook/install.md#what-it-makes)). The gateway asks
+the launcher's `/__sim/healthz` at each such upload (`GATEWAYD_SITE` in its unit) and refuses it with the same code and
+`Retry-After`; when it gets no answer it refuses `503 site.uploads-unread`, to be sent again in a minute. A gateway started
+without `GATEWAYD_SITE` is not stopped by the switch: its log says at start `uploads: never paused by the site`.
 
 ## Backups
 
@@ -203,7 +205,7 @@ directory stands in for the off-site bucket; skips without restic).
 Release backups (`ship.sh` step `backup`) are separate: row-verified compact copies in
 `/srv/sim-worlds-data/release-backups/pre-r<label>-<stage>-<date>-<time>-XXXXXX` (a random six-character suffix; older
 copies have none). `deploy/retention.sh` lists and prunes old ones, newest first by the date and time in the name, dry
-run by default ([release](../release.md#retention)).
+run by default ([release](../release/ship.md#retention)).
 
 ### Off-site copy
 

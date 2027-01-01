@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Writes core-kit/<family>.json from the authoring modules and reports triangle counts
+// Writes core-kit/<family>.json, and recipes/furnish/<name>.json of each furnished type in vocab-w3.mjs, from the authoring
+// modules (the other recipes there are written by hand) and reports triangle counts
 // (kit estimate and the real three.js geometry) against the Eden budgets
 // (creature ≤ 600, prop ≤ 400, structures ≤ 6000).
 //   node packages/world-compiler/src/core-kit/authoring/build.mjs [--check [--against <dir>]]
-// --check writes no kit file and exits 1 when one differs from what the authoring modules produce; --against compares
-// with the files in <dir> in place of the committed ones. kit-build.test.ts runs it in CI.
+// --check writes no file and exits 1 when one differs from what the authoring modules produce; --against compares
+// with the kit files in <dir> in place of the committed ones. kit-build.test.ts runs it in CI.
 import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +15,7 @@ import { connectorProblem } from '../../joints.ts';
 import { lintDef, triBudget, categoryOf } from '../../vocab/index.ts';
 import { PARTS, withParts } from './parts.mjs';
 import { asEntry } from './as-entry.mjs';
+import { recipes } from './vocab-w3.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAMILIES = ['creatures', 'furniture', 'props', 'plants', 'transport', 'civic', 'play', 'kitchen', 'work', 'signage', 'vocab', 'vocab-2', 'vocab-w1', 'vocab-w2', 'vocab-w3'];
@@ -34,6 +36,10 @@ function realTris(def) {
 const budgetOf = (d) => d.category ? triBudget(categoryOf(d)) : (d.tags.includes('creature') ? 600 : d.tags.includes('structure') || d.tags.includes('ride') || d.tags.includes('large') ? 6000 : d.tags.includes('vehicle') ? 1200 : 400);
 
 let total = 0, over = 0, stale = 0, lintErrors = 0;
+const put = (name, out, json) => {
+  if (existsSync(out) && readFileSync(out, 'utf8') === json) return;
+  if (check) { stale++; console.error(`stale: ${name}`); } else writeFileSync(out, json);
+};
 const rows = [], placed = new Set();
 for (const fam of FAMILIES) {
   const file = resolve(here, `${fam}.mjs`);
@@ -50,11 +56,10 @@ for (const fam of FAMILIES) {
     if (Math.max(real, est) > budget) over++;
     rows.push({ fam, name: d.name, real, est, budget, shapes: d.make.args.shapes.length, roles: [...new Set(d.make.args.shapes.map((s) => s.role).filter(Boolean))].length });
   }
-  const out = resolve(against, `${fam}.json`), json = JSON.stringify(defs) + '\n';
-  if (check) { if (!existsSync(out) || readFileSync(out, 'utf8') !== json) { stale++; console.error(`stale: ${fam}.json`); } }
-  else writeFileSync(out, json);
+  put(`${fam}.json`, resolve(against, `${fam}.json`), JSON.stringify(defs) + '\n');
   total += defs.length;
 }
+for (const [name, json] of recipes) put(`recipes/furnish/${name}`, resolve(here, '../../../recipes/furnish', name), json);
 for (const r of rows) console.log(`${Math.max(r.real, r.est) > r.budget ? '✖' : ' '} ${r.fam.padEnd(9)} ${r.name.padEnd(26)} tris ${String(r.real).padStart(5)} (est ${String(r.est).padStart(5)}) / ${r.budget}  shapes ${r.shapes} roles ${r.roles}`);
 for (const p of Object.values(PARTS)) if (!placed.has(p)) throw new Error(`${p}: no picture of the library takes its parts`);
 console.log(`${total} defs, ${over} over budget, ${lintErrors} lint errors${check ? `, ${stale} stale json` : ''}`);

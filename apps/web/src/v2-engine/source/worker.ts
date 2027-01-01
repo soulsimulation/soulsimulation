@@ -477,7 +477,9 @@ async function run(stream: URL) {
     here: () => ({ generation: active, next: Number(player.next()), version }),
     record: (id, row) => {
       const r = nodeRec(asQueried(idOf(id), row)), was = known.get(id);
-      if (/:(humanoid|body)$/.test(r.kind.split('@')[0]!) || r.tiles || r.far || r.course || r.seats || r.roam || was?.course) return null;
+      // field 88 is a ride's seats on their courses, but on the world's own node its sky's date: only a seat that is named waits
+      const rides = (n?: NodeRec) => Object.keys(n?.seats ?? {}).length > 0;
+      if (/:(humanoid|body)$/.test(r.kind.split('@')[0]!) || r.tiles || r.far || r.course || rides(r) || r.roam || was?.course || rides(was)) return null;
       return wordsIn({ ...r, soul: was?.soul ?? null, ...(was?.links ? { links: was.links } : {}) });
     },
     drawn: (id) => drawn.has(id),

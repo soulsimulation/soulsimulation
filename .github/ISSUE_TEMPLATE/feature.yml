@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Acceptance is written **before** the work, here in the issue. The PR copies it, marks each criterion met or
-        unmet with evidence, and links the proof. How agents run it: `.claude/skills/journal/SKILL.md`.
+        unmet with evidence, and links the proof. How agents run it: `docs/process/milestone.md`.
   - type: textarea
     id: problem
     attributes:

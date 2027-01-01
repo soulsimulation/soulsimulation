@@ -2851,6 +2851,36 @@ impl PublicPlayer {
     pub fn holds(&self, id: Id) -> R<bool> {
         Ok(row_index(arr(field(map(&self.state)?, 2)?)?, id)?.is_some())
     }
+    /// [`PublicPlayer::row_delta`] of `rows` alone, to be told and never played: the root's own row (its sky, its weather)
+    /// is among them too, which a part that is played in place leaves to the whole cut.
+    pub fn told_delta(
+        &self,
+        next: u64,
+        mut rows: Vec<(Id, Option<Value>)>,
+        made: &BTreeSet<Id>,
+    ) -> R<Option<Value>> {
+        let zone = self.header.zone;
+        let root = rows.iter().position(|(id, _)| *id == zone);
+        let root = root.map(|i| rows.swap_remove(i).1);
+        let delta = self.row_delta(next, rows, Vec::new(), Vec::new(), made)?;
+        let (Some(root), Some(Value::Map(mut delta))) = (root, delta.clone()) else {
+            return Ok(delta);
+        };
+        let live = arr(field(map(&self.state)?, 2)?)?;
+        let (Some(v), Some(i)) = (root, row_index(live, zone)?) else {
+            return Ok(None);
+        };
+        if arr(&live[i])?[1] != v {
+            validate_node(&self.header, &BTreeSet::new(), zone, &NodeState::read(&v)?)?;
+            let mut told = match delta.remove(&2) {
+                Some(Value::Array(told)) => told,
+                _ => Vec::new(),
+            };
+            told.insert(0, Value::Array(vec![zone.to_value(), v]));
+            delta.insert(2, Value::Array(told));
+        }
+        Ok(Some(Value::Map(delta)))
+    }
     /// The delta from the state to one at version `next` whose node rows `rows`, timers `timers` and links `links` (by
     /// id; `None`, gone) replace the live ones, those equal to the live ones left out (#3799, #4192): as [`context`]
     /// works it out from the two whole states. A node row `None` is a node taken out: its row gone when the state holds

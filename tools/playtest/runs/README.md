@@ -91,7 +91,8 @@ it plays a Soul only through the client the world serves. It is paired as an own
 it through that client, and it answers each with `ack`, the matching rule's steps, and done or failed from those
 steps' real outcome. Rules are matched in order by a
 case-insensitive regular expression on the card text; `close: "open"` leaves a request open while its activity
-continues, and `supersede` closes requests still open as failed when a later rule fires (an owner redirection).
+continues, and `supersede` closes requests still open as failed when a later rule fires (an owner redirection). The seat
+serves one message at a time and waits for each act's end, so a redirection sent during a walk is read after it.
 A refused or failed step stops its rule and fails the request, unless the step ends with `{"onRefused": "continue"}`
 (default `"fail"`): then the refusal is said in the transcript and the next step runs (#828). A refused final step
 fails the request even with `continue`, since no later step can recover. An argument
@@ -103,8 +104,9 @@ cannot bind is refused with no list of others (#1948), so a script recovers as a
 A placeholder that does not resolve fails its step without running it, and that skipped step leaves no JSON for the step
 after it. It has no provider and no cost.
 
-A step `["resolve", "<words>"]` keeps its first candidate's id as `{resolved}` for the steps after it in that rule, so a
-script can reach offers whose ids differ every run (`give:<soul>`, `accept:<invitation>`) the way an agent does. A resolve
+A step `["resolve", "<words>"]` looks its words up with the client's `find` and keeps what the first thing found offers
+(`sit:<id>` for a bench; for `walk to <words>` the place itself) as `{resolved}` for the steps after it in that rule, so a
+script can act on things whose ids differ every run the way an agent does. A resolve
 with no candidate fails the rule, unless the step says `{"onRefused": "continue"}`.
 
 ## Directed casts

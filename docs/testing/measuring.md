@@ -12,10 +12,10 @@ cores are busy.
 
 | `command` | What it runs |
 |---|---|
-| `walk` | the [walk gate](../testing.md#walk-gate) |
+| `walk` | the [walk gate](gates.md#walk-gate) |
 | `eval-scripted` | the [Soul eval](soul-eval.md) with its scripted seat |
 | `v2-bench` | one bench of `v2/tools/bench` (below) |
-| `clip` | a proof clip with the runner's GPU ([testing](../testing.md#recording-a-proof-clip-on-a-gpu-runner)) |
+| `clip` | a proof clip with the runner's GPU ([testing](clip-runner.md#recording-a-proof-clip-on-a-gpu-runner)) |
 | `away-scale` | [Away with many Souls in one home](#away-at-scale-5888) |
 | `check-0132` | the check of release 0.132, `tools/release/check-0132.mjs`; its head says what it does |
 | `viewers` | the old viewers bench (`tools/bench/capacity/viewers/viewers.mjs`), which starts a world of the old engine; that engine is gone. Today's bench is `v2.mjs` beside it, started by hand |

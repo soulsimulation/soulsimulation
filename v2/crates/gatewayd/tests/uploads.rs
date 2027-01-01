@@ -131,6 +131,83 @@ async fn gateway_in(
     (base, ct, st)
 }
 
+/// A launcher's `/__sim/healthz` whose body is what `says` holds; an empty one closes with no answer.
+async fn launcher(says: Arc<std::sync::Mutex<&'static str>>) -> String {
+    let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/__sim/healthz", tcp.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = tcp.accept().await {
+            let body = *says.lock().unwrap();
+            if body.is_empty() {
+                continue;
+            }
+            let mut asked = [0; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut s, &mut asked).await;
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = tokio::io::AsyncWriteExt::write_all(&mut s, answer.as_bytes()).await;
+        }
+    });
+    url
+}
+
+/// #2540: the operator's switch for the whole site holds for a creator's upload, at once in both directions; a
+/// switch that cannot be read never counts as on.
+#[tokio::test(flavor = "multi_thread")]
+async fn uploads_paused_for_the_site_are_refused_with_the_launchers_reason() {
+    const OFF: &str = r#"{"ok":true,"site":{"uploads":false,"creation":true}}"#;
+    const ON: &str = r#"{"ok":true,"site":{"uploads":true,"creation":false}}"#;
+    let says = Arc::new(std::sync::Mutex::new(OFF));
+    let url = launcher(says.clone()).await;
+    let (base, creator, soul, dir) = gateway_with("paused", false, |u| u.paused_by(url)).await;
+    let send = async |token: &Token, body: &[u8]| {
+        http(&base, "POST", PATH, Some(token.reveal()), body).await
+    };
+
+    let (status, head, body) = send(&creator, &png("first")).await;
+    let body = String::from_utf8(body).unwrap();
+    assert_eq!(status, 503, "{body}");
+    assert!(head.contains("retry-after: 600"), "{head}");
+    assert_eq!(field(&body, "refused"), Some("site.uploads-paused"));
+    assert_eq!(field(&body, "code"), Some("site.uploads-paused"));
+    let launchers = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tools/world-launcher/launcher.mjs"
+    );
+    let launchers = std::fs::read_to_string(launchers).unwrap();
+    for words in [field(&body, "detail"), field(&body, "message")] {
+        assert!(
+            launchers.contains(&format!("'{}'", words.unwrap())),
+            "the launcher's own words"
+        );
+    }
+    assert!(!dir.join("held").read_dir().unwrap().any(|_| true));
+    assert_eq!(
+        send(&soul, &png("first")).await.0,
+        401,
+        "who may not upload is told that"
+    );
+    let listed = http(&base, "GET", "/v2/uploads", Some(creator.reveal()), b"").await;
+    assert_ne!(listed.0, 503, "listing goes on");
+
+    for unread in ["", r#"{"ok":true}"#, "<html>"] {
+        *says.lock().unwrap() = unread;
+        let (status, head, body) = send(&creator, &png("first")).await;
+        let body = String::from_utf8(body).unwrap();
+        assert_eq!(status, 503, "{unread:?}: {body}");
+        assert!(head.contains("retry-after: 60\r"), "{head}");
+        assert_eq!(field(&body, "refused"), Some("site.uploads-unread"));
+    }
+    *says.lock().unwrap() = ON;
+    let (status, _, body) = send(&creator, &png("first")).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    *says.lock().unwrap() = OFF;
+    assert_eq!(send(&creator, &png("again")).await.0, 503);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The world's limits as these gateway arguments give them.
 fn limits_of(args: &[&str]) -> WorldLimits {
     let arg = |name: &str| {

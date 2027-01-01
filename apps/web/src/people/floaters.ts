@@ -25,6 +25,7 @@ import { floaterPose, idPhase } from './bodies/pose.ts';
 import { buildCreature, creatureMode, type CreatureRig } from './creatures.ts';
 import type { SampledEntity } from '../replay/take/replay.ts';
 import type { Body } from '../things/catalog/types.ts';
+import { drawnPart } from '../start/drawn-part.ts';
 
 export type FloaterViewOpts = {
   /** URL of worlds/littlemartians/characters/ as served (trailing slash optional). */
@@ -291,7 +292,7 @@ export class FloaterView {
   private template(file: string): Promise<THREE.Object3D> {
     let t = this.templates.get(file);
     if (!t) {
-      const normals = import('./scan-normals.ts').catch(() => null); // fetched beside the first model
+      const normals = drawnPart('Light on scanned bodies', () => import('./scan-normals.ts')); // fetched beside the first model
       t = this.loader.loadAsync(file.startsWith('/')?file:this.base+file).then(async (g) => {
         try { (await normals)?.turnScanNormals(g); await this.prepareModel?.(g); }
         catch (error) { disposeModel(g.scene); throw error; }

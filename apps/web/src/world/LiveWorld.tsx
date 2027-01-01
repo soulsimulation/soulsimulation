@@ -40,6 +40,7 @@ import {worldCameraRenderRoots} from '../camera/WorldCameraRenderRoots.ts';
 import {SoulFlight,followShot} from '../camera/WorldSoulFlight.ts';import {WorldRtsCamera,forwardWheel,loadInside} from '../camera/WorldRtsCamera.ts';import {FramePacer} from '../drawing/frame-pacing.ts';
 import {createWorldAtmosphere} from '../light/WorldAtmosphere.ts';
 import {seeTo} from '../atmosphere/sky-depth.ts';
+import {lookedFrom} from '../gen-mesh/lazy-assets.ts';
 import {SpectatorSpeechLayer,speechFromTalk,speechFromEdge,channelChip,type SpectatorSpeech,type EdgeSpectatorMessage} from '../speech/WorldSpectatorSpeech.ts';
 import {WorldFadingLayer,parseFadeOverride,fadingFromEdge,beamedOut,leavingBeams,type FadingState} from '../people/WorldFading.ts';
 import {renderEyes,renderOverhead,renderMap} from '../camera/WorldSnapshots.ts';
@@ -77,7 +78,7 @@ import {WorldBodyStandIns} from '../people/WorldBodyStandIns.ts';
 /** F12: whether this page's arrival card has gone (speech anchors wait for it). */
 let arrivalCardDone=false;void whenMarked('card-done').then(()=>{arrivalCardDone=true;});
 let peopleKit:typeof import('../people/people-kit.ts')|null=null,peopleKitLoad:Promise<typeof import('../people/people-kit.ts')>|null=null;
-const loadPeopleKit=()=>peopleKitLoad??=import('../people/people-kit.ts').then(m=>peopleKit=m,e=>{peopleKitLoad=null;throw e;});
+const loadPeopleKit=()=>peopleKitLoad??=picturePart('People',()=>import('../people/people-kit.ts')).then(m=>peopleKit=m,e=>{peopleKitLoad=null;throw e;});
 if(!newWorld)void loadPeopleKit().catch(()=>{});
 import {depictedWorldLocations,type WorldLocation} from '../places/WorldLocations.ts';
 import {namedCount,namedLocations,namedSignature,withNamed,type NamedNode} from '../places/named-locations.ts';
@@ -94,6 +95,7 @@ import { publishEntityWorld, retireEntityWorld } from './entity-world-global.ts'
 import { decodeSceneCapturePublication } from '@souls/protocol/scene-capture';
 import { WorldSceneHistory } from '../replay/WorldSceneHistory.ts';
 import { apiPath } from '../start/world-path.ts';
+import { picturePart } from '../start/drawn-part.ts';
 import { BASE } from '../start/base-path.ts';
 import { newWorld } from '../start/world-kind.ts';
 import { oldViews, streamBound } from '../v2-engine/source/scene-offer.ts';
@@ -147,7 +149,7 @@ import {WorldRenderedVisibility} from '../camera/WorldRenderedVisibility.ts';
 import {WorldFollowMotion} from '../camera/WorldFollowMotion.ts';
 import {FollowGap} from '../camera/follow-gap.ts';
 import { godFeature } from '../god-ui/features.ts';
-import { retryImport } from '../start/retry-import.ts';
+import { retryImport } from '../start/retry-import.ts';import { followCode } from '../camera/follow-load.ts';
 import { loadAlone } from '../start/quietly.ts';
 import { useGod } from '../god-ui/god-store.ts';
 import { godPanelNow } from '../god-ui/god-early.ts';
@@ -371,7 +373,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if(abort.signal.aborted)return null;
       const worker=!phoneOff.has('worker')&&await workerSimplifier(()=>new Worker(new URL('../drawing/mesh-lod.worker.ts',import.meta.url),{type:'module'}),15000,abort.signal);
       if(abort.signal.aborted)return null;
-      return worker||import('meshoptimizer/simplifier').then(async m=>{await m.MeshoptSimplifier.ready;return !abort.signal.aborted&&m.MeshoptSimplifier.supported?m.MeshoptSimplifier as unknown as Simplifier:null;});
+      return worker||retryImport('Far shapes',()=>import('meshoptimizer/simplifier')).then(async m=>{await m.MeshoptSimplifier.ready;return !abort.signal.aborted&&m.MeshoptSimplifier.supported?m.MeshoptSimplifier as unknown as Simplifier:null;});
     }):null;  // levels built in a worker (?phoneOff=worker: in-thread)
     (window as unknown as {__soulsQuality?:unknown}).__soulsQuality={tier:quality.tier,reason:quality.reason,maxPixelRatio:quality.maxPixelRatio,detail:()=>distanceDetail?{...distanceDetail.stats}:null,lod:()=>meshLod?{...meshLod.stats}:null,standIns:()=>farStandIns?{...farStandIns.stats}:null};
     const shotMode=new URLSearchParams(location.search).has('shot'),mayFreeze=stillMayFreeze(location.search);
@@ -457,7 +459,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     if(new URLSearchParams(location.search).get('camera-log')==='1')void import('../camera/log.ts').then(m=>{if(abort.signal.aborted)return;const soul=(id:string|null)=>id?context.current.sim.conn.replica.souls.get(id)?.entityId??null:null;cameraLog=m.startCameraLog({camera,canvas:renderer.domElement,look:()=>controls.target,tick:()=>shown.current.tick,mode:()=>context.current.cameraMode,held:()=>context.current.cameraMode==='follow'&&followView.held,shot:()=>{const k=renderer.domElement.dataset.cameraShot??'',i=k.indexOf(':');return context.current.cameraMode==='follow'?{shot:'follow',reason:followView.rule.name}:{shot:i<0?k:k.slice(i+1),reason:i<0?'':k.slice(0,i)};},primary:()=>context.current.cameraMode==='broadcast'?broadcast.subject:soul(context.current.selected),bodies:()=>[...context.current.sim.conn.replica.souls.values()].map(x=>x.entityId),position:id=>shown.current.entities[id]?.p??null,object:id=>people?.bodyObject(id)??floaters.object(id)??standIns.getObjectByName(id)??null,floater:id=>{const e=shown.current.entities[id],body=recordedBody(records[id]?.body,e?.state??{});if(body?.family!=='floater')return null;const d=drawnHeads.place(floaters.object(id),floaterBody(body).radius,performance.now());return d?{top:[d.x,d.y,d.z],centre:[d.x,(d.y+(d.under??d.y))/2,d.z]}:null;},/* #7054: the drawn floater, not its ground point */riding:(id,p)=>shown.current.entities[id]?.activity==='ride'||ridingCarrier(p,rideCarriers)?1:0,roots:()=>visualObstructionRoots()});abort.signal.addEventListener('abort',()=>cameraLog?.dispose());});
     // C08 #5348, C13 #5353: by default (not ?camera=old) Follow goes to the planner (camera/follow-page.ts, its own chunk) while the viewer's hand is off
     let newFollow:import('../camera/follow-page.ts').NewFollow|null=null,plannerFilms:typeof import('../camera/follow-page.ts').plannerFilms|null=null,handTakes:typeof import('../camera/follow-page.ts').handTakes|null=null,handOf:typeof import('../camera/follow-page.ts').handOf|null=null,newFollowOwns=false,followInputAt=-Infinity;
-    if(newCamera())void retryImport('Follow camera',()=>import('../camera/follow-page.ts')).then(m=>{if(!abort.signal.aborted){newFollow=new m.NewFollow();plannerFilms=m.plannerFilms;handTakes=m.handTakes;handOf=m.handOf;}}).catch(()=>{});
+    const followOn=newCamera()?followCode(m=>{if(!abort.signal.aborted){newFollow=new m.NewFollow();plannerFilms=m.plannerFilms;handTakes=m.handTakes;handOf=m.handOf;}}):null;
     // #5389: with ?steer=1 a drag or a zoom in a Follow the planner films steers it (the change of bearing and of distance
     // about the look point); without it the old Follow carries the viewer's view, as before
     const steering=steerFollow(),steered=(before:THREE.Vector3,after:THREE.Vector3)=>{
@@ -1254,6 +1256,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
         if (q) focus = spot.set(q[0], q[1], q[2]);
       }
       ring.visible = !!focus;
+      followOn?.(following?soulId??null:null);
       if (!following) {followed = null;followView.reset();followMotion.reset();followTick=null;followEpoch=null;}
       // C08: the planner has the camera in a Follow of a Soul, live or past (#5365: in the past it films the Soul alone), until the viewer's hand touches it. A drag or a zoom
       // takes the camera at once and the old Follow carries the viewer's view, as today; the planner has it again when
@@ -1314,7 +1317,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       const nativeLoads=carryPageAt(loadAtUs,loadPast?.bodies??nativeBodyEntities(),past.current?loadPast?.parts??null:undefined);
       entityLayer.followGround(past.current?loadAtUs:null);entityLayer.nativeTransportPoses(nativeLoads?.loads??{});{const held=loadPast?.things(shown.current.entities,loadAtUs),then=v2History()?.things;entityLayer.pastThings(then?then.at(past.current?loadAtUs:null,entityLayer,loadPast,held,nativeLoads?.loads):held,then?.upTo);}
       (window as unknown as {__soulsCarry?:CarryPageFrame|null}).__soulsCarry=nativeLoads;
-      entityLayer.applyEdge(context.current.sim.edge??[],shown.current?.tick??-Infinity);if(!holdDraw||warmFrame){seeTo(camera,entityLayer.viewEnd);entityLayer.streamFrom(camera.position,soulPlaces,soulThings);entityLayer.itemPoses(shown.current.entities);entityLayer.update(step,now,geometry.group);people?.heldAgain();}placeThrown(looksNow); // (every picture this frame shows is in the scene now: #12206)
+      entityLayer.applyEdge(context.current.sim.edge??[],shown.current?.tick??-Infinity);if(!holdDraw||warmFrame){seeTo(camera,entityLayer.viewEnd);lookedFrom(camera);entityLayer.streamFrom(camera.position,soulPlaces,soulThings);entityLayer.itemPoses(shown.current.entities);entityLayer.update(step,now,geometry.group);people?.heldAgain();}placeThrown(looksNow); // (every picture this frame shows is in the scene now: #12206)
       // PERF-LOAD: the built layer's first update runs under the card and its programs (scatter and kit pools, creatures,
       // atmosphere: ~0.3 s of links on the first drawn frame) link in parallel before any frame draws them
       if(warmLayer===2){warmLayer=0;const done=()=>{programsPending=false;arrivalMark('programs-linked');};void compileInitialPrograms().then(done,done);}else if(warmLayer===1)warmLayer=2;  // compiled on the next frame, not in the update's task  // no-ops unless this is a new (entity) world

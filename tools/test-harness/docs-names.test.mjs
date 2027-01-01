@@ -1,4 +1,4 @@
-// The names AGENTS.md and docs/release.md give the workflows exist in them (#6368): every backticked name ending in
+// The names AGENTS.md, docs/release.md and the pages in docs/release/ give the workflows exist in them (#6368): every backticked name ending in
 // `.yml` is a file in .github/workflows, and every name written as a job, an input or a repository variable
 // (job `x`, jobs `x` and `y`, input `x`, variable `X`) is a job, a dispatch or call input, or a `vars.` name of some
 // workflow there. A renamed job or input, or a removed workflow, fails here instead of leaving a doc that is wrong.
@@ -10,7 +10,7 @@ import { join } from 'node:path';
 
 const ROOT = new URL('../..', import.meta.url).pathname;
 const WORKFLOWS = join(ROOT, '.github/workflows');
-const DOCS = ['AGENTS.md', 'docs/release.md'];
+const DOCS = ['AGENTS.md', 'docs/release.md', ...readdirSync(join(ROOT, 'docs/release')).map((f) => `docs/release/${f}`)];
 
 /** What .github/workflows holds: file names, job names, input names and `vars.` names. */
 export function workflowNames(dir = WORKFLOWS) {
@@ -67,15 +67,16 @@ const names = workflowNames();
 for (const doc of DOCS) {
   test(`${doc} names only workflows, jobs, inputs and variables that exist`, () => {
     const text = readFileSync(join(ROOT, doc), 'utf8');
-    assert.ok(claimedNames(text).length > 0, `${doc} names no workflow: the patterns no longer match it`);
+    // A single page of docs/release/ may name none.
+    if (!doc.startsWith('docs/release/')) assert.ok(claimedNames(text).length > 0, `${doc} names no workflow: the patterns no longer match it`);
     assert.deepEqual(missing(text, names), [], `${doc} names what .github/workflows does not have`);
   });
 }
 
 test('a name changed to one no workflow has fails', () => {
-  const agents = readFileSync(join(ROOT, 'AGENTS.md'), 'utf8');
-  assert.ok(agents.includes("`release.yml`'s job `ship`"), 'AGENTS.md names the job ship of release.yml');
-  const changed = agents.replace("`release.yml`'s job `ship`", "`release.yml`'s job `ship-page`");
+  const page = readFileSync(join(ROOT, 'docs/release.md'), 'utf8');
+  assert.ok(page.includes("`release.yml`'s job `ship`"), 'docs/release.md names the job ship of release.yml');
+  const changed = page.replace("`release.yml`'s job `ship`", "`release.yml`'s job `ship-page`");
   assert.deepEqual(missing(changed, names), [['job', 'ship-page']]);
   assert.deepEqual(missing('see `relase.yml`', names), [['file', 'relase.yml']]);
   assert.deepEqual(missing('the input\n  `gates`, the variable `RELEASE_FROZEN`', names), [

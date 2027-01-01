@@ -1,6 +1,6 @@
 # A world you run: its own things, paces and rules
 
-For a world on your own machine ([how to start one](../development.md#a-local-world-on-the-new-engine)). A new kind of thing from the library,
+For a world on your own machine ([how to start one](../development.md#a-local-world)). A new kind of thing from the library,
 how fast one walks, and small programs of yours that decide the weather, a walk's pace, or whether an act is allowed.
 
 ## Taking a library entry into a world you run
@@ -56,6 +56,23 @@ for yourself.
 
 ## A weather rule of its own
 
+**From a wish to an add-on that runs**, in a world that stays (`run.sh --copy <template> --dir <folder>`) and is running:
+
+```sh
+<folder>/rule new morning-fog weather   # or pace, or act: begins that folder in v2/addons from the official example
+#   change rule.rs, whose first lines say what it is asked and what it answers, and its test (days.json, paces.json or acts.json)
+v2/addons/build.sh morning-fog          # makes morning_fog.wasm; needs rustup, no engine is built
+<folder>/rule on morning-fog            # checks it, starts the world again, and says what it does now
+```
+
+That is all: the command's own source need not be read, nor the folder hidden from git. To give it to a friend, send the
+`.wasm` file and say which of the three it is.
+
+**When somebody sent you one,** `<folder>/rule look <file.wasm> <weather, pace or act>` says what it may decide, and
+`rule on` refuses it once and names the command for after the owner's yes. Whoever works for the owner tells them what it
+may decide and waits for the answer. "Please turn it on", said before they were told, is not that yes, and neither is a
+program that was read and found good. Building its rule into one of your own is the same question: ask first.
+
 A world you run yourself may have its weather from a small program of yours, a rule. `v2/addons/evening-rain` is one:
 rain every evening from 18:00 to 20:00, clear otherwise.
 
@@ -80,13 +97,16 @@ can compare. It is checked apart from your world first; one that does not pass i
 
 By hand, and for a throwaway copy, it is `worldd addon --dir <run>/world --weather <file.wasm>`, `--state` or `--clear`. That
 counts from the world's next start (`kill -USR1 <run.sh's process>`), and there from the moment the world had stopped: a
-start runs through the time a world missed. To make your own, copy the folder beside it in `v2/addons`, change `weather`
-in `rule.rs` and run `v2/addons/build.sh <folder>`; the head of `rule.rs` says what a rule is asked and what it answers.
+start runs through the time a world missed. Of your own rules, one begun with `rule new` is
+switched on without a question while git does not have it; a folder copied by hand needs the owner's yes for each version.
 A rule is called as its folder is, with `_` for `-`. It is a WebAssembly module of at most 1 MiB that imports nothing and
 uses no floating-point numbers. The command tries it for every day of a year and says why it does not take one.
 
 - The rule is asked for a day at a time and must answer a day the same way every time. It gets the date and the world's
   seed, and sees nothing else of the world, the network or your machine.
+- It answers for the whole day, twelve times two hours, or leaves the whole day to the engine. "Fog until ten, and the rest of
+  the day as ever" cannot be said: choose what the other hours have (`evening-rain` has them clear). A world goes by one
+  weather rule at a time, so two wishes for the weather are one rule.
 - It cannot stop the world. A day it fails on, by a crash or by taking too long, has the engine's own weather, and the
   world's log and `--state` say since when and why. A creator's weather still goes before it.
 - The world writes on its root which rule it goes by and since when, so its history says so, and the page tells a visitor:
@@ -143,6 +163,9 @@ worldd addon --dir <run>/world --clear act                     # the engine's ow
 
 What is said of a weather rule holds for it too, and a world may have one of each. What differs:
 
+- "Nobody picks anything up" is one number, not a list of acts: the first it is given says how many things the act puts into
+  the Soul's hands, for `take`, `pick_up`, a thing handed over (`accept`) and a game that hands out a cue alike.
+- It keeps no memory: "not twice in an hour" cannot be said, "not between midnight and six" can.
 - It is asked last, once the engine has nothing against the act: who may, what it needs, the reach. Of a thing handed over
   it is asked as soon as the offer is this Soul's to answer. So it can only add a no. What the engine refuses, no rule
   allows.
