@@ -462,8 +462,11 @@ fn i9373_only_current_members_can_leave_a_private_wave() {
     }
     let got = hands[1].act("activity:leave", activity, BTreeMap::new());
     assert_eq!(got.kind, 1, "{got:?}");
-    assert_eq!(count(), Some(1));
-    let stale = hands[1].act("activity:leave", activity, BTreeMap::new());
-    assert_eq!((stale.kind, stale.reason.as_str()), (2, "object.private"));
-    assert_eq!(count(), Some(1));
+    // #12053: of two who wave together one leaves, and it is over for the other as well: neither is a member any more.
+    assert_eq!(count(), None);
+    for n in [1, 2] {
+        let stale = hands[n].act("activity:leave", activity, BTreeMap::new());
+        println!("i9373: after its end, hand {n}: {stale:?}");
+        assert_eq!((stale.kind, stale.reason.as_str()), (2, "not-a-member"));
+    }
 }

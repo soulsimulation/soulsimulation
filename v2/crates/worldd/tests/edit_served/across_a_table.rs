@@ -289,10 +289,12 @@ fn i12068_a_partner_dance_at_a_decks_edge_stays_on_the_deck() {
         for b in bodies {
             assert!(dances(&w, b), "{what}: hand in hand, ten seconds on");
         }
-        for h in &mut hands {
-            let got = h.act("activity:leave", dance, BTreeMap::new());
-            assert_eq!(got.kind, 1, "{what}: left: {got:?}");
-        }
+        let got = hands[0].act("activity:leave", dance, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{what}: left: {got:?}");
         pass(&w, Duration::from_secs(2));
+        // #12053: it is over for the other as well.
+        for b in bodies {
+            assert!(!dances(&w, b), "{what}: nobody is left in it");
+        }
     }
 }

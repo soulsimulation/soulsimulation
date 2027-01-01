@@ -2198,7 +2198,8 @@ fn walk_and_leave(after: Option<usize>) -> (Vec<Vec3>, usize) {
         at.push(run.last(2).0);
     }
     if after.is_some() {
-        assert_eq!(run.lefts(), 1, "it left");
+        // #12053: and with it the dance of two is over for the one who offered it.
+        assert_eq!(run.lefts(), 2, "it left");
     }
     run.world.stop();
     (at, left)
