@@ -1639,8 +1639,8 @@ fn i12300_people_all_round_a_seat_make_room_for_who_gets_up() {
                 let (s, c) = (a as f64 / 1000.0).sin_cos();
                 let p = Vec3::new((c * r) as i64, 0, feet.z + (s * r) as i64);
                 let seat = Vec3::new(0, 0, 8 * M);
-                let mut others = stand[1..].iter().chain([&seat]);
-                if stand.len() <= n && others.all(|q| apart(*q, p) >= sim::orders::GAP_LEAST) {
+                let room = |q: &Vec3| apart(*q, p) >= sim::orders::GAP_LEAST;
+                if stand.len() <= n && room(&seat) && stand[1..].iter().all(room) {
                     stand.push(p);
                 }
             }
