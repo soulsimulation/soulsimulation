@@ -171,7 +171,9 @@ fn says(ix: &DayIndex, truth: &DayIndex) -> usize {
             unsure += 1;
         } else {
             let minutes = at / MINUTE;
-            assert_eq!(minute(ix, at), minute(truth, at), "at minute {minutes}");
+            // An open minute's key ends in its hash.
+            let named = minute(ix, at).map(|(start, key)| (start, &key[..truth.bundles[0].1.len()]));
+            assert_eq!(named, minute(truth, at), "at minute {minutes}");
         }
     }
     unsure
@@ -463,8 +465,10 @@ fn i12168_an_edge_that_ends_takes_its_minutes_with_it() {
     drop(tx);
     a.push(1, w.parts[1].clone()).unwrap();
     let (now, left) = (index(&store), DayIndex::read(&was[INDEX]).unwrap());
-    assert_eq!(now.unsure, left.unsure);
-    assert!(now.bundles.len() >= left.bundles.len() - 1);
+    // The half minute that the last run ended in was the edge's whole one, and is made again with the rest.
+    let last = left.bundles.len() - 1;
+    assert_eq!(now.bundles, left.bundles[..last]);
+    assert_eq!(now.unsure, [(left.bundles[last - 1].0, None)]);
     for key in public(&store).keys() {
         assert!(was.contains_key(key) || key.contains("/history/"), "{key}");
     }

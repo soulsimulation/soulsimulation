@@ -3321,7 +3321,9 @@ fn a_copy_let_go_is_sent_again(lost: bool) {
 #[test]
 fn i12168_a_forks_latest_minutes_are_there_before_its_open_is_through() {
     use archive::live::{Edge, Said};
+    use replica::history::DayIndex;
     use replica::history::events::ClosedKinds;
+    use replica::views::Redactions;
     let (_scratch, mut fork, base) = w3c_fork("latest");
     let mut raws = vec![fork.head.clone()];
     for n in 1..=60u64 {
