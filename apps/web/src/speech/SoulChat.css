@@ -47,11 +47,12 @@ html.soul-chat-open.calm-view{background:#0f100e}
 .chat-buttons{display:flex;align-items:center;gap:8px}
 .human-world .chat-open[aria-pressed="true"]{background:var(--fg);color:var(--bg)}
 
-/* in a live stream: read at 1920x1080 after the video has been pressed together, and on half a screen */
-html.soul-chat-open:has(.soul-chat.air){--soul-chat:max(360px,25vw)}
-.soul-chat.air{--size:max(18px,1.2vw);--bg:#111210;--fg:#f1f1ea;--dim:#96968c}
+/* in a live stream a share of the picture, letters too, so that the video is the same from any window: 23 px at 1920x1080, which the video's
+   pressing together leaves readable */
+html.soul-chat-open:has(.soul-chat.air){--soul-chat:25vw}
+.soul-chat.air{--size:max(9px,1.2vw);--bg:#111210;--fg:#f1f1ea;--dim:#96968c}
 .soul-chat.air .chat-list{overflow:hidden;scrollbar-width:none}
-.soul-chat.air .chat-meta,.soul-chat.air .chat-came time,.soul-chat.air .chat-more,.soul-chat.air .chat-here h3{font-size:max(20px,.88em)}
+.soul-chat.air .chat-meta,.soul-chat.air .chat-came time,.soul-chat.air .chat-more,.soul-chat.air .chat-here h3{font-size:.88em}
 
 /* the calm view: the picture and the chat. What covers the world until it is drawn stays */
 html.calm-view .human-world>*:not(.world-scene,.subtitles,.soul-chat,.calm-leave,:has(.viewer-arrival)),
