@@ -33,6 +33,7 @@ async function film(seed: number, slow: number, seconds: number): Promise<{ shot
   const at = (t: number) => { const u = (t / slow) % END, i = TURNS.filter((x) => x[0] <= u).length - 1; return { who: TURNS[i]![1], since: (u - TURNS[i]![0]) * slow }; };
   const stage = new BroadcastStage(seed, await sequences(seed)), map = new SpaceMap(), fps = 20, ids = Object.keys(SEATS);
   map.apply(new SpaceWorkerState().receive({ t: 'snapshot', s: { nodes: [{ id: 'world', kind: 'souls:world', parent: null, slot: null, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0] } as MapNode], removed: [] } })!);
+  assert.deepEqual(stage.floors({}, new Map(), 0), [], 'nothing is asked of the part that is not there'); await stage.floorPart();
   stage.follow.world.space.map.apply({ tiles: [...map.tiles.values()], gone: [], rooms: map.rooms });
   for (const id of ids) stage.follow.world.nodeOf.set(id, node(id));
   const facts = stage.follow.world.facts; let who = 'v2_n_0';

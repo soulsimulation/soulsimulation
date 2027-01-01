@@ -17,7 +17,7 @@ import { BALLOON } from '../things/WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { sequencesOn, storiesFirst } from './stream-tap.ts';
 import type { BroadcastStage, StageRound, StageShot } from './broadcast-page.ts';
-import { bodiesBefore, signPlaces, signPoints, type SignPose } from './floor-sign.ts';
+import type { SignPose } from './floor-sign.ts';
 import { Tracker } from './broadcast-tracking.ts';
 import type { Sequences } from './broadcast-sequences.ts';
 import { FIGURE_WAIT, FIRST, firstPose, OVERVIEW_LATE, OVERVIEW_STANDS, Waiting, wantedOf, type FirstPicture, type FirstTour, type Overview } from './broadcast-opening.ts';
@@ -972,9 +972,8 @@ export class WorldBroadcast {
   private signShot(choice: DirectorChoice & { kind: 'subjects' }, s: StageShot & { sign: NonNullable<StageShot['sign']> }, frame: Record<string, SampledEntity>, tick: number, now: number, aspect: number, roots: readonly THREE.Object3D[]) {
     const cut = this.signOn?.beat !== s.beat;
     if (cut) {
-      const points = signPoints(s.sign), feet = Object.values(frame).map(e => e.p); this.rendered.prepare(roots);
-      const pose = this.rendered.evaluate(() => signPlaces(s.sign, aspect).find(q => !bodiesBefore(q.eye, points, feet) && this.rendered.clear(q.eye, .4)
-        && points.every(p => this.rendered.reach(q.eye, p) >= Math.hypot(p[0] - q.eye[0], p[1] - q.eye[1], p[2] - q.eye[2]) - .05)));
+      this.rendered.prepare(roots);
+      const pose = this.rendered.evaluate(() => this.stage!.signPose(s.sign, aspect, Object.values(frame).map(e => e.p), q => this.rendered.clear(q, .4), (q, p) => this.rendered.reach(q, p)));
       broadcastLog(pose ? 'sign' : 'sign-unread', choice.key);
       if (!pose) return null;
       this.signOn = { beat: s.beat, pose };

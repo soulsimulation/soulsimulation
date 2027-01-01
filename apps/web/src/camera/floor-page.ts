@@ -6,6 +6,9 @@ import type { ActivityFloor } from './world-facts.ts';
 import type { Beat } from './broadcast-sequences.ts';
 import type { ProgrammeChoice } from './broadcast-programme.ts';
 
+// (the page loads all of a floor's pictures as one chunk: broadcast-page.ts `floorPart`)
+export { signPose } from './floor-sign.ts';
+
 /** An activity somebody has the floor of, or that several perform. `members`: those drawn, who has it first; `last`: the newest line of a member (s). */
 export type FloorOn = { id: string; focus: string; members: string[]; performs: boolean; last: number; over?: true };
 /** What the stage films now; `sign`: the face to show, filmed by the caller (broadcast-page.ts `StageSign`). */

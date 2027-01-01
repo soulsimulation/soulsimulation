@@ -9,7 +9,7 @@
 // It is in the lazy camera chunk: nothing of it loads without the flag.
 import type { Pose } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
-import { FloorPage, gestures, type FloorActivity, type FloorOn } from './floor-page.ts';
+import type { FloorPage, FloorActivity, FloorOn } from './floor-page.ts';
 import type { ActivityFloor } from './world-facts.ts';
 import { GroupFinder, type Group } from './planner/subject-group.ts';
 import { NewFollow, entityFor, groupsIn, nodeFor, type Entity, type PlanFrame } from './follow-page.ts';
@@ -115,19 +115,26 @@ export class BroadcastStage {
   /** #10938: the activities somebody has the floor of, for the director (none in the past: the world's facts are the present's). */
   floors(entities: Record<string, Entity | undefined>, speaking: ReadonlyMap<string, { at: number }>, now: number, past = false): FloorOn[] {
     if (past) return [];
-    const facts = this.follow.world.facts, drawn = (node: string) => entityFor(entities, node) ?? [];
-    const acts = facts.withFloor().map((id): FloorActivity => { const f = facts.floor(id); return { id, started: !!f?.started, members: f?.members.flatMap((m) => drawn(m.body)) ?? [], floor: f && { ...f, holders: f.holders.flatMap(drawn), all: f.all.flatMap(drawn) } }; });
+    const facts = this.follow.world.facts, has = facts.withFloor(), drawn = (node: string) => entityFor(entities, node) ?? [];
+    if (!this.floor) { if (has.some((id) => facts.floor(id)?.started)) void this.floorPart(); return []; }
+    const acts = has.map((id): FloorActivity => { const f = facts.floor(id); return { id, started: !!f?.started, members: f?.members.flatMap((m) => drawn(m.body)) ?? [], floor: f && { ...f, holders: f.holders.flatMap(drawn), all: f.all.flatMap(drawn) } }; });
     return this.floor.on(acts, (id) => !!entities[id], speaking, now);
   }
-  private readonly floor = new FloorPage();
+  /** The pictures of a floor are in a chunk of their own, loaded when Broadcast is on and somebody gathers for the first time; until then such a gathering is filmed like any other. */
+  floorPart(): Promise<void> {
+    return this.floorLoading ??= loadAlone(() => import('./floor-page.ts')).then((m) => { this.floorMade = m; this.floor = new m.FloorPage(); }, (e: unknown) => { console.warn(`Broadcast: the pictures of who has the floor did not load (${errorText(e)}); a gathering is filmed without them`); });
+  }
+  private floorLoading: Promise<void> | null = null; private floorMade: typeof import('./floor-page.ts') | null = null; private floor: FloorPage | null = null;
+  /** Where a sign is read from (floor-sign.ts); null: from nowhere. */
+  signPose(...a: Parameters<typeof import('./floor-page.ts').signPose>) { return this.floorMade?.signPose(...a) ?? null; }
   /** The last picture was a sign's: the next one of the planner is a cut. */
   private signed = false;
-  unread(): void { this.floor.unread(); }
+  unread(): void { this.floor?.unread(); }
 
   /** Broadcast shows something else: the planner lets go, and the next choice starts with no beat to finish. */
   leave(): void {
     if (this.away) return;
-    this.away = true; this.floor.leave(); this.signed = false; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
+    this.away = true; this.floor?.leave(); this.signed = false; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
     this.moves.reset(); this.planned = this.moved = this.near = this.nearBy = this.nearOff = null; this.cueLead = null; this.shownKey = null; this.with = null; this.rounded = false; this.stays = -Infinity; this.traj.reset();
   }
 
@@ -209,7 +216,7 @@ export class BroadcastStage {
       !!story && this.tellAll !== null && !this.tellAll.some((s) => s.key === story));
     if (seq) { seq.hold = this.arriving; seq.stays = this.stays; }
     // #10938: an activity whose facts say who has the floor is covered by them (floor-shots.ts), not by the timetable
-    const held = choice.key.startsWith('floor:') ? this.floor.beat(choice, group, { speaking, acting: talk?.acting ?? new Map(), gesture: (id) => gestures(f.entities[id]?.activity) }, now, lastCutAt) : undefined;
+    const held = choice.key.startsWith('floor:') ? (this.floor?.beat(choice, group, { speaking, acting: talk?.acting ?? new Map(), gesture: (id) => !!this.floorMade?.gestures(f.entities[id]?.activity) }, now, lastCutAt) ?? null) : undefined;
     if (held?.sign) {
       if (this.beat !== held.beat) { this.follow.release(); this.moves.reset(); this.planned = this.moved = this.near = this.nearBy = this.nearOff = null; this.rounded = false; }
       this.signed = true; this.beat = held.beat; this.shownKey = choice.key;
