@@ -405,8 +405,23 @@ impl Slots {
             && !e.detail.contains("next: ")
             && self.holds_away(thing, now)
         {
-            e.detail
-                .push_str("; next: send carrier:land, which takes it back there now, then rise");
+            let (none, go) = match self.shore_looked(thing) {
+                None => ("", String::new()),
+                Some((_, to)) => (
+                    "; nobody can step ashore here: it floats within a step of no dry, firm ground",
+                    to.map_or(String::new(), |[x, z]| {
+                        let m = |um: i64| um as f64 / 1e6;
+                        format!(
+                            "steer it to ({:.1}, {:.1}) m, where there is, or ",
+                            m(x),
+                            m(z)
+                        )
+                    }),
+                ),
+            };
+            e.detail.push_str(&format!(
+                "{none}; next: {go}send carrier:land, which takes it back there now, then rise"
+            ));
         }
         r
     }

@@ -670,7 +670,7 @@ impl Clock {
             // Not at the world's first tick, before its places are first read: they are then judged later that tick.
             if let (Some(Target::Node(t)), true) = (&intent.target, self.carried_read) {
                 self.ground_asked.insert(*t);
-                self.places_follow();
+                self.places_follow(now);
             }
             // #9143: an order to wait in line for a role names the role's link and how many it takes; both are checked
             // against the thing's entry here, where the entries are, before the order is read. A thing that is not there has

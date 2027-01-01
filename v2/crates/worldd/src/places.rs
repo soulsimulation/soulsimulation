@@ -155,6 +155,14 @@ fn stand_or_board(
 /// Each floor's boxes, in its frame, read once and only for a place that is boarded ([`board`]).
 pub type Floors = std::collections::BTreeMap<Id, Vec<Solid>>;
 
+/// The boxes of `town`'s ground near enough to `at` to lie across a step onto a place of `thing` there, as [`board`] asks
+/// for them: for one boat on the clock, where reading the whole ground would hold the world (#11169).
+pub(crate) fn floors_near(town: &Town, thing: Id, at: Vec3) -> Floors {
+    let far = 2 * BOARD_NEAR;
+    let bb = [at.x - far, at.z - far, at.x + far, at.z + far];
+    Floors::from([(town.ground, town.ground_solids_near(bb, thing))])
+}
+
 /// `place`, whose stand point `stand` (on its floor) no body can stand on or near, is boarded from the clear ground
 /// nearest it within its slot's boarding reach `reach` ([`board_from`]): its stand point is moved there. Whether there is
 /// any. The boxes a boarding step may cross are the thing's own, and all on its floor near enough to lie across one.
@@ -1062,8 +1070,18 @@ fn board_from(
     passage: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let (own, near) = board_solids((own, near), slot, board);
+    // #11169: nearer than any dry ground is, no point is looked up: a boat's places are looked for on the clock.
+    let (mut wet, mut dry) = (0, board);
+    while dry - wet > sim::spots::REACH_PITCH {
+        let mid = wet + (dry - wet) / 2;
+        match view.dry_near(floor, slot, mid) {
+            true => dry = mid,
+            false => wet = mid,
+        }
+    }
     board_ring(view, floor, (slot, stand), board, &|p| {
-        (step_clear(p, slot, (&own, &near)) && !passage(p)).then_some(Step::Roomy)
+        (sim::spots::flat(p, slot) > wet && step_clear(p, slot, (&own, &near)) && !passage(p))
+            .then_some(Step::Roomy)
     })
 }
 

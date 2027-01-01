@@ -66,6 +66,7 @@ use sim::slots::Slots;
 use sim::timers::DueList;
 
 mod act_on;
+mod ashore;
 mod carrier_leaves;
 mod crew_walks;
 mod fed_out;
@@ -1050,6 +1051,8 @@ pub struct Engine {
     edited: bool,
     /// The boats steered off their own loops (#3603).
     steered: BTreeSet<Id>,
+    /// The boats put down ashore in what is not written yet, whoever sits in them with them ([`Engine::lies_ashore`]).
+    ashore: BTreeSet<Id>,
     /// The things that go from stop to stop (#10182).
     lines: crate::lines::Lines,
     /// The things driven over the ground now (#4932).
@@ -2550,6 +2553,7 @@ impl Engine {
             waits: Vec::new(),
             edited: false,
             steered: BTreeSet::new(),
+            ashore: BTreeSet::new(),
             lines: crate::lines::Lines::default(),
             road: Default::default(),
 

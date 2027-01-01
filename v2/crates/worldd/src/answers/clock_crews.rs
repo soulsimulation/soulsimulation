@@ -520,6 +520,26 @@ impl Clock {
         }
     }
 
+    /// #11169: a boat that stands where somebody in it can step ashore is put down there, and one that was has its places
+    /// there from now on ([`crate::ashore`]).
+    fn boats_ashore(&mut self, now: Micros) {
+        let (Some(b), Some(g)) = (self.bodies.as_mut(), self.engine.as_mut()) else {
+            return;
+        };
+        let tree = self.replica.tree();
+        let on = (&mut b.slots, &mut b.town, &b.runner.controller);
+        let crate::ashore::Found { lies, again } = crate::ashore::look(on, tree, &self.boot, now);
+        for (thing, at, course) in lies {
+            if let Err(r) = g.lies_ashore(tree, thing, at, &course, now) {
+                eprintln!("worldd: a boat is not put down at the shore: {r}");
+            }
+        }
+        if !again.is_empty() {
+            b.refile_seats(tree, &again);
+            self.places_again(again);
+        }
+    }
+
     /// The places of things moved by ordinary acts follow them (#8385): each thing a part committed since the last call
     /// gave a new parent or pose (a set-down from a hand, a carried or pushed thing's landing, a form's reparent), and
     /// each thing resting on it, that has places registered has them registered again where it now rests, as a
@@ -534,7 +554,8 @@ impl Clock {
     ///
     /// #8933: a place of a thing that an intent starting this tick names is judged before the intent reads it, whatever
     /// its turn: the things the waiting forms and moves name, at every rank, and those of an order at its intake.
-    pub(super) fn places_follow(&mut self) {
+    pub(super) fn places_follow(&mut self, now: Micros) {
+        self.boats_ashore(now);
         let mut asked = std::mem::take(&mut self.ground_asked);
         for (id, act, ..) in &self.forming {
             asked.extend(act.candidates.iter().map(|c| c.this));

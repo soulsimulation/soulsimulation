@@ -24,8 +24,10 @@ that is under way: that one counts where it is moored. With less than 2 m to go 
 what is in its way. A boat is at most 80 m long and 80 m wide: a larger kind of a creator's own is refused when it is
 defined, at `geometry.bounds_mm`, and a larger boat's steer `no-water-route`, each saying so. One steer looks at a counted
 amount of water (`LOOKS`), so a very large boat goes less far in one: the largest some 5 m, then
-steer it again. It holds there for two minutes, or is sent back at once (`carrier:land`), and returns to its mooring. Its riders get off at its
-mooring alone: a rise before that is refused `boarding-frame-away`, naming `carrier:land`. A
+steer it again. It holds there for two minutes, or is sent back at once (`carrier:land`), and returns to its mooring. Where it stands within a
+step of dry, firm ground (the `board_mm` of the place of somebody in it), whoever rides gets out there, and that is its mooring
+from then on (`v2/crates/worldd/src/ashore.rs`): it stays where it was left and is got into there. Where there is none a rise is
+refused `boarding-frame-away`, naming the nearest place to steer to where there is, and `carrier:land`. A
 restart changes none of this.
 **The form that `steer` names drives** ([#11276](https://github.com/soulsimulation/soulsimulation/issues/11276)), on
 the ground and on the water alike. When its `move` step is made `toward` a thing the form takes, an act of it is the

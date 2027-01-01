@@ -806,7 +806,9 @@ impl Engine {
 
     /// Whether what the engine wrote last puts `thing` down with its riders in it, where they stay.
     pub(crate) fn puts_down(&self, thing: Id) -> bool {
-        self.road.down.contains_key(&thing) || self.lines.puts_down(thing)
+        self.road.down.contains_key(&thing)
+            || self.lines.puts_down(thing)
+            || self.ashore.contains(&thing)
     }
 
     /// Of each of `effects`, the thing on its way whose own it is, or the line it goes on: what is written of one such thing
@@ -818,8 +820,7 @@ impl Engine {
         };
         let left: BTreeMap<Id, Id> = effects.iter().filter_map(leaves).collect();
         let goes = |thing: Id| {
-            let driven = self.road.on.contains_key(&thing) || self.road.down.contains_key(&thing);
-            let let_go = driven || self.lines.puts_down(thing);
+            let let_go = self.road.on.contains_key(&thing) || self.puts_down(thing);
             self.lines.of(thing).or(let_go.then_some(thing))
         };
         let of = |c: &Change| match c {

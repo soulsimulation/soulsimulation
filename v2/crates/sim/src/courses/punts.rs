@@ -500,6 +500,16 @@ pub fn level_at(waters: &[Water], terrain: Option<&Terrain>, x: i64, z: i64) -> 
 /// last whole metre of floating water [`SHORT_OF_SHORE`] short of the first shore on the way; `None` when that leaves
 /// it less than 2 m to go. Within half a metre it stays where it is.
 pub fn reach(waters: &[Water], terrain: Option<&Terrain>, from: Vec3, to: Xz) -> Option<Vec3> {
+    reach_short((waters, terrain), from, to, SHORT_OF_SHORE)
+}
+
+/// [`reach`], ending `short` of the first shore on the way.
+fn reach_short(
+    (waters, terrain): (&[Water], Option<&Terrain>),
+    from: Vec3,
+    to: Xz,
+    short: i64,
+) -> Option<Vec3> {
     let (dx, dz) = (i128::from(to[0] - from.x), i128::from(to[1] - from.z));
     let len = (dx * dx + dz * dz).isqrt() as i64;
     if len < 500_000 {
@@ -523,7 +533,7 @@ pub fn reach(waters: &[Water], terrain: Option<&Terrain>, from: Vec3, to: Xz) ->
     if ok >= len - 1_000_000 {
         return Some(Vec3::new(to[0], from.y, to[1]));
     }
-    let keep = ok - SHORT_OF_SHORE;
+    let keep = ok - short;
     (keep >= 2_000_000).then(|| along(keep))
 }
 
@@ -544,6 +554,10 @@ pub enum Shut {
 
 /// How far a hull stays from what lies ahead of it, and beside a box it passes, µm.
 const CLEAR_AHEAD: i64 = 500_000;
+/// How far its front stays from the shore itself, µm: a step off for whoever rides in it (#11169).
+const CLEAR_SHORE: i64 = 200_000;
+/// How finely the edge of the water before it is looked for, µm.
+const EDGE: i64 = 100_000;
 const CLEAR_BESIDE: i64 = 100_000;
 /// What begins this high over the water or higher (a bridge) shuts no way, µm: how much room those under it need is not
 /// looked at, as before.
@@ -566,7 +580,7 @@ pub const LARGEST: i64 = replica::kinds::defined::driven::LONGEST_AFLOAT_MM as i
 /// Nearer than this a way is none, µm.
 const LEAST: i64 = 2_000_000;
 
-/// [`reach`] for the whole of `hull`, its front ahead (#11169): as far as [`reach`] says, or less where its sides or its
+/// [`reach`] for the whole of `hull`, its front ahead (#11169): up to the shore itself, or less where its sides or its
 /// ends would come onto the land first, `tops` with what stands on it (a pier), or against one of `boxes`. What its
 /// side touches where it lies, its own bank and jetty, does not hold it there: a lane that is no water from its middle
 /// on may be so for the hull's length more. Else what shuts the way off. All it looks at is taken from `looks`
@@ -588,7 +602,7 @@ pub fn reach_whole(
     if !take(boxes.len() as i64 / BOXES) {
         return Err(Shut::Looks);
     }
-    let end = reach(waters, terrain, from, to).ok_or(Shut::Land)?;
+    let end = reach_short((waters, terrain), from, to, 0).ok_or(Shut::Land)?;
     if end == from {
         return Ok(from);
     }
@@ -668,7 +682,23 @@ pub fn reach_whole(
             !held
         });
         if !clear {
-            far = (at - front - CLEAR_AHEAD, Shut::Land);
+            // Up to the edge itself, of the lanes that are held.
+            let held = |ahead_of: i64, on: Option<&Terrain>| {
+                let [x, z] = ahead(ahead_of);
+                let dry = |s: &Xz| !floating(&waters, on, x + s[0], z + s[1]);
+                (sides.iter().zip(&afloat)).any(|(s, &afloat)| (afloat || must) && dry(s))
+            };
+            let mut shore = false;
+            while at + EDGE <= next && take(row) {
+                if held(at + EDGE, tops) {
+                    // The land, or what stands on it (a pier).
+                    shore = take(row) && held(at + EDGE, terrain);
+                    break;
+                }
+                at += EDGE;
+            }
+            let clear = if shore { CLEAR_SHORE } else { CLEAR_AHEAD };
+            far = (at - front - clear, Shut::Land);
             break;
         }
         at = next;

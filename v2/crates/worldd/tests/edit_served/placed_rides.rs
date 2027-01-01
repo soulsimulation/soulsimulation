@@ -9,6 +9,8 @@ use super::*;
 use replica::schedule::course::Course;
 use replica::schedule::{F_COURSE, F_STEER};
 
+#[path = "far_shore.rs"]
+mod far_shore;
 #[path = "own_driven.rs"]
 mod own;
 
@@ -199,7 +201,7 @@ impl Shore {
         soul.send_to("eden:rise", None, BTreeMap::new());
         let got = socket_end(&mut soul.s);
         assert_eq!(got.reason, "boarding-frame-away", "{got:?}");
-        assert!(got.detail.contains("next: send carrier:land"), "{got:?}");
+        assert!(got.detail.contains("send carrier:land"), "{got:?}");
         let got = soul.act("carrier:land", boat, BTreeMap::new());
         assert_eq!(got.kind, 1, "back: {got:?}");
         self.until(boat, home, true);
