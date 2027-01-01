@@ -285,9 +285,6 @@ pub(super) struct Place {
     /// The number after the last part it took since it began, and the furthest it ever took one.
     pub(super) at: u64,
     furthest: u64,
-    /// #12168: one of them had taken all that the world had saved when it started: one that begins anew has made that
-    /// again once it passes `furthest`. Ended before, it has not, however far it comes.
-    caught: bool,
 }
 
 impl Place {
@@ -500,10 +497,10 @@ fn archive_parts(
             0 => viewed.elapsed() >= VIEWS_EVERY,
             _ => feed.place.at >= feed.place.furthest,
         };
-        // One that began anew has caught up where the last one ended, if that one had.
-        let again = feed.place.ended > 0 && due && feed.place.caught;
-        if catching && (again || feed.handover.taken_to().is_some()) {
-            (catching, feed.place.caught) = (false, true);
+        // One that began anew too has caught up only here, not where the last one ended: the world went on meanwhile, and
+        // the past would tell of that time as still.
+        if catching && feed.handover.taken_to().is_some() {
+            catching = false;
             fresh |= a.caught_up()?;
         }
         if fresh && due {

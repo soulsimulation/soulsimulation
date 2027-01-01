@@ -3320,7 +3320,7 @@ fn a_copy_let_go_is_sent_again(lost: bool) {
 /// finished one is the remake's own, byte for byte, and they are named before the open has read its first record.
 #[test]
 fn i12168_a_forks_latest_minutes_are_there_before_its_open_is_through() {
-    use archive::live::{Edge, Said};
+    use archive::live::Edge;
     use replica::history::DayIndex;
     use replica::history::events::ClosedKinds;
     use replica::views::Redactions;
@@ -3359,7 +3359,7 @@ fn i12168_a_forks_latest_minutes_are_there_before_its_open_is_through() {
         for (n, raw) in raws.iter().enumerate().skip(30) {
             edge.feed(n as u64, raw).unwrap();
         }
-        tx.send(Said::Minutes(edge.take(true).unwrap())).unwrap();
+        tx.send(edge.take(true).unwrap()).unwrap();
         Ok(rx.take())
     };
     let mut a = Archiver::open_based_keeping(
@@ -3383,7 +3383,8 @@ fn i12168_a_forks_latest_minutes_are_there_before_its_open_is_through() {
         .get(&format!("{PREFIX}bundles/00000000/index"))
         .unwrap();
     let index = DayIndex::read(&index.unwrap().bytes).unwrap();
-    assert_eq!(index.unsure, []);
+    let last = 90_000_000 + 60 * 20_000_000;
+    assert_eq!(index.unsure, [(last, None)]);
     for (n, raw) in raws.iter().enumerate().skip(40) {
         a.push(n as u64, raw.clone()).unwrap();
     }
@@ -3396,7 +3397,7 @@ fn i12168_a_forks_latest_minutes_are_there_before_its_open_is_through() {
 struct EndsLate<'a> {
     of: &'a Memory,
     after: i64,
-    edge: RefCell<Option<std::sync::mpsc::Sender<archive::live::Said>>>,
+    edge: RefCell<Option<std::sync::mpsc::Sender<archive::live::Minutes>>>,
 }
 
 impl Store for EndsLate<'_> {
@@ -3429,7 +3430,7 @@ impl Store for EndsLate<'_> {
 /// #12168: an edge that ends while a fork's open goes on: what the open found there of the edge's is named, and stays.
 #[test]
 fn i12168_a_minute_of_an_edge_that_ends_late_stays_as_long_as_it_is_named() {
-    use archive::live::{Edge, Said};
+    use archive::live::Edge;
     use replica::history::DayIndex;
     use replica::history::events::ClosedKinds;
     use replica::views::Redactions;
@@ -3476,7 +3477,7 @@ fn i12168_a_minute_of_an_edge_that_ends_late_stays_as_long_as_it_is_named() {
             edge.feed(n as u64, raw).unwrap();
         }
         let tx = tx.take().expect("once");
-        tx.send(Said::Minutes(edge.take(false).unwrap())).unwrap();
+        tx.send(edge.take(false).unwrap()).unwrap();
         Ok(rx.take())
     };
     let (words, closed) = (Redactions::default(), ClosedKinds::default());

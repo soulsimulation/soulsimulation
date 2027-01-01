@@ -4,7 +4,7 @@
 //! that a run over the whole log on an empty store shows, or he is told that it is not there yet.
 
 use super::*;
-use archive::live::{Edge, Found, Minutes, Said};
+use archive::live::{Edge, Found, Minutes};
 use archive::{R, WINDOW, seek};
 use directoryd::directory::store::{Tag, md5};
 use replica::history::{DAY, DayIndex, day_of, seek::nearest};
@@ -159,7 +159,7 @@ struct Working {
     edge: Edge,
     next: usize,
     told: bool,
-    tx: Sender<Said>,
+    tx: Sender<Minutes>,
 }
 
 /// One world through several starts.
@@ -293,13 +293,13 @@ impl Round<'_> {
         let open = !w.told || self.dice.one_in(3);
         let made = w.edge.take(open).expect("takes");
         w.told = true;
-        if w.tx.send(said(made)).is_err() {
+        if w.tx.send(made).is_err() {
             *working = None;
         }
     }
 
     /// An edge for a start that `found` this, mostly from a checkpoint old enough.
-    fn starts_edge(&self, found: Found) -> Option<Receiver<Said>> {
+    fn starts_edge(&self, found: Found) -> Option<Receiver<Minutes>> {
         if self.dice.one_in(6) {
             return None;
         }
@@ -452,10 +452,6 @@ fn named(store: &Memory, stored: &[u8]) -> Vec<String> {
         }
     }
     out
-}
-
-fn said(made: Minutes) -> Said {
-    Said::Minutes(made)
 }
 
 impl Store for Round<'_> {

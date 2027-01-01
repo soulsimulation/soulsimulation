@@ -12,8 +12,13 @@
 //! the next one, of any build, would tell of the minute before as if the world had stood still. So an edge is followed only
 //! from a minute on that the store has ([`Found::newest`]), and its minutes are stored and named oldest first. Then each is as
 //! good as one that the last run left, and stays when the edge ends.
+//!
+//! A day's index says itself how far it is sure ([`Shelf::unsure_of`]): up to the time before which everything is stored
+//! ([`Shelf::told`]), and of nothing after. That stays true whatever becomes of the edge, the archiver or the process, so
+//! nobody has to take it back, and a viewer who asks for a later moment is told that it is not there yet.
 
 use super::*;
+use std::sync::mpsc::TryRecvError;
 
 /// A minute as it goes to the store, made on the edge's thread.
 struct Minute {
@@ -27,19 +32,13 @@ struct Minute {
 /// What an [`Edge`] has made since it was last asked.
 #[derive(Default)]
 pub struct Minutes {
-    /// From this time on the edge has made every minute there is.
+    /// From this time on the edge has made every minute there is, up to `to`.
     from: i64,
+    to: i64,
+    /// The files of large grounds that came to hand until now. They wait for a minute, which may name them.
     files: Vec<File>,
     /// In their order, the open one last.
     made: Vec<Minute>,
-}
-
-/// What the edge's thread tells the archiver's.
-pub enum Said {
-    /// Minutes made, the first of them only once the edge has read all that the log held then. None is a sign of life.
-    Minutes(Minutes),
-    /// It ended: no more minutes come from it. Those it made stay.
-    Ended(Refusal),
 }
 
 /// What an archiver that starts says to whoever makes its [`Edge`].
@@ -54,12 +53,14 @@ pub struct Found {
 
 /// Starts an edge for a based archive that opens, which makes its history again before it is open: the days' indexes in
 /// its store say now what they may not tell of.
-pub type Starts<'a, S> = &'a dyn Fn(&S, Found) -> R<Option<Receiver<Said>>>;
+pub type Starts<'a, S> = &'a dyn Fn(&S, Found) -> R<Option<Receiver<Minutes>>>;
 
-/// What an archiver follows, and the minutes of it that the days' indexes name.
+/// The edge that an archiver follows. Its end is the channel's: what it made by then stays.
 #[derive(Default)]
 pub(super) struct Following {
-    said: Option<Receiver<Said>>,
+    said: Option<Receiver<Minutes>>,
+    /// Its minutes were found to join what the store has.
+    joins: bool,
 }
 
 /// Makes the minutes from a checkpoint on.
@@ -67,6 +68,8 @@ pub struct Edge {
     bundler: Bundler,
     header: Header,
     from: Option<i64>,
+    /// The latest time of the parts fed.
+    reached: i64,
     /// A based archive's: where a minute of it starts, and so each of them.
     anchor: Option<i64>,
     made: Vec<Minute>,
@@ -90,6 +93,7 @@ impl Edge {
             bundler: bundler.keeping_fields(closed, kept),
             header: header.clone(),
             from: None,
+            reached: i64::MIN,
             anchor: None,
             made: Vec::new(),
             files: Vec::new(),
@@ -126,9 +130,10 @@ impl Edge {
 
     /// Feeds the next part of the log, its record `n`.
     pub fn feed(&mut self, n: u64, bytes: &[u8]) -> R<()> {
-        if self.from.is_none() {
-            let at = record_at(bytes)?;
-            self.from = at.map(|at| Edge::first_whole(at, self.anchor));
+        if let Some(at) = record_at(bytes)? {
+            let first = || Edge::first_whole(at, self.anchor);
+            self.from = self.from.or_else(|| Some(first()));
+            self.reached = self.reached.max(at);
         }
         let done = match self.bundler.based {
             Some(_) => self.bundler.feed_based(&self.header, n, bytes)?,
@@ -159,8 +164,17 @@ impl Edge {
             let bundle = self.bundler.open_bundle()?;
             self.takes(bundle.into_iter().collect(), true);
         }
+        let (Some(from), Some(last)) = (self.from, self.made.last()) else {
+            return Ok(Minutes::default());
+        };
+        // With a part after it that was not asked for, the last one made is whole.
+        let to = match self.fresh {
+            true => last.start.saturating_add(WINDOW),
+            false => self.reached,
+        };
         Ok(Minutes {
-            from: self.from.unwrap_or(i64::MAX),
+            from,
+            to,
             files: std::mem::take(&mut self.files),
             made: std::mem::take(&mut self.made),
         })
@@ -177,17 +191,16 @@ impl Following {
     pub(super) fn take<S: Store>(&mut self, shelf: &mut Shelf<S>) -> R<()> {
         while let Some(said) = &self.said {
             match said.try_recv() {
-                Ok(Said::Minutes(m)) => {
-                    if !shelf.put_live(m)? {
-                        self.said = None;
+                Ok(m) if m.made.is_empty() => {}
+                Ok(m) => {
+                    self.joins = self.joins || shelf.joins(&m)?;
+                    match self.joins {
+                        true => shelf.put_live(m)?,
+                        false => self.said = None,
                     }
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(()),
-                // A thread that panicked says nothing more.
-                Ok(Said::Ended(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.said = None;
-                    shelf.ends_live()?;
-                }
+                Err(TryRecvError::Empty) => return Ok(()),
+                Err(TryRecvError::Disconnected) => self.said = None,
             }
         }
         Ok(())
@@ -218,15 +231,12 @@ impl<S: Store> Archiver<S> {
         Ok(())
     }
 
-    /// Follows no edge any more.
-    pub(super) fn unfollow(&mut self) -> R<()> {
-        self.following = Following::default();
-        self.shelf.ends_live()
-    }
-
-    /// From here until it has caught up the archiver names what an edge `said` to have made, too.
-    pub fn follow(&mut self, said: Receiver<Said>) {
-        self.following.said = Some(said).filter(|_| self.shelf.catching);
+    /// From here until it has caught up the archiver names what an edge has `said` that it made, too.
+    pub fn follow(&mut self, said: Receiver<Minutes>) {
+        self.following = Following {
+            said: Some(said).filter(|_| self.shelf.catching),
+            joins: false,
+        };
     }
 }
 
@@ -247,26 +257,22 @@ impl<S: Store> Shelf<S> {
         Ok(None)
     }
 
+    /// Whether nothing can lie between the newest minute of the store and the first that an edge made.
+    fn joins(&self, m: &Minutes) -> R<bool> {
+        Ok(self.newest_named()?.is_some_and(|newest| m.from <= newest))
+    }
+
     /// Stores the minutes an edge has made and names them in their days' indexes. Each counts as one that the run found: it
-    /// stays until the run has made it again, or has passed it and not made it ([`Shelf::drop_stale`]). False, and nothing is
-    /// stored, when something may lie between the newest minute of the store and the edge's first.
-    fn put_live(&mut self, m: Minutes) -> R<bool> {
-        if !self.catching || m.made.is_empty() {
-            return Ok(true);
-        }
-        if !self.live && self.newest_named()?.is_none_or(|newest| m.from > newest) {
-            return Ok(false);
-        }
+    /// stays until the run has made it again, or has passed it and not made it ([`Shelf::drop_stale`]).
+    fn put_live(&mut self, m: Minutes) -> R<()> {
         self.store_files(m.files)?;
         let mut days: BTreeMap<i64, Vec<Minute>> = BTreeMap::new();
         for b in m.made {
             days.entry(day_of(b.start)).or_default().push(b);
         }
-        let first = !std::mem::replace(&mut self.live, true);
-        let was = self.newest_found.map(day_of);
         // A day is named before anything of the next one is stored: stopped between the two, the store still says by its
         // newest day what it lacks.
-        for (day, made) in days {
+        while let Some((day, made)) = days.pop_first() {
             let mut rows = Vec::new();
             for b in made {
                 let run_has = self
@@ -295,15 +301,14 @@ impl<S: Store> Shelf<S> {
                     hash: b.hash,
                 });
             }
+            // Everything before the next one that is not stored is there now.
+            let next = days.values().flatten().map(|b| b.start).next();
+            self.told = self.told.max(Some(next.unwrap_or(m.to)));
             if !rows.is_empty() {
                 self.name_live(day, rows)?;
             }
         }
-        // The day the last run ended in may have none of them, and lacks nothing at its end any more.
-        if let Some(day) = was.filter(|_| first) {
-            self.say_unsure(day)?;
-        }
-        Ok(true)
+        Ok(())
     }
 
     /// Names `rows` in the index of `day`, which another day's remake may leave closed meanwhile.
@@ -363,16 +368,6 @@ impl<S: Store> Shelf<S> {
             }
         }
         self.grounds = Some(there);
-        Ok(())
-    }
-
-    /// No edge tells of the latest minutes any more: after the last of them the newest day is unsure again.
-    fn ends_live(&mut self) -> R<()> {
-        if std::mem::take(&mut self.live)
-            && let Some(newest) = self.newest_found
-        {
-            self.say_unsure(day_of(newest))?;
-        }
         Ok(())
     }
 }

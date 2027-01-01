@@ -1865,13 +1865,18 @@ fn i12168_the_latest_minutes_are_there_soon_after_a_start() {
 
     let mut work = world.at_work(&s, "w");
     let mut taken = 0;
-    while taken < all / 3 && (taken == 0 || !index().unsure.is_empty()) {
+    // The day says only of the time from its newest minute's last change on that it may not tell of it.
+    let whole = |now: &replica::history::DayIndex| {
+        let last = now.bundles.last().map(|b| b.0);
+        matches!(now.unsure[..], [(from, None)] if Some(from) > last)
+    };
+    while taken < all / 3 && (taken == 0 || !whole(&index())) {
         work.off.take(taken as u64, &world.parts[taken], false);
         taken += 1;
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     let now = index();
-    assert!(now.unsure.is_empty(), "after {taken} of {all} parts");
+    assert!(whole(&now), "after {taken} of {all} parts: {:?}", now.unsure);
     assert!(now.bundles.len() > was.bundles.len() + 2);
     for (_, key, _) in &now.bundles {
         assert!(public.join(key).is_file(), "{key} is named and there");

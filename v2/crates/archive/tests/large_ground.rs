@@ -822,7 +822,7 @@ fn the_copy_follows_a_ground_that_grows_and_shrinks() {
 /// minute then: every file that a minute of it names is there as soon as the minute is, the remake at its first record.
 #[test]
 fn i12168_the_files_of_a_ground_dug_during_a_start_come_with_their_minute() {
-    use archive::live::{Edge, Said};
+    use archive::live::Edge;
     let mut w = World::new(true);
     let s = MINUTE / 60;
     let entries = [
@@ -849,12 +849,12 @@ fn i12168_the_files_of_a_ground_dug_during_a_start_come_with_their_minute() {
     for n in 1..3 {
         edge.feed(n, &parts[n as usize]).unwrap();
     }
-    tx.send(Said::Minutes(edge.take(true).unwrap())).unwrap();
+    tx.send(edge.take(true).unwrap()).unwrap();
     for n in 3..7 {
         edge.feed(n, &parts[n as usize]).unwrap();
-        tx.send(Said::Minutes(edge.take(false).unwrap())).unwrap();
+        tx.send(edge.take(false).unwrap()).unwrap();
     }
-    tx.send(Said::Minutes(edge.take(true).unwrap())).unwrap();
+    tx.send(edge.take(true).unwrap()).unwrap();
     a.push(0, parts[0].clone()).unwrap();
     assert!(all_named(&store, w.land).len() > 5, "the edge's are there");
     for (n, p) in parts.iter().enumerate().skip(1) {

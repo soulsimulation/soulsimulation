@@ -1577,8 +1577,8 @@ pub struct Shelf<S: Store> {
     reached: Option<i64>,
     catching: bool,
     unsure: BTreeSet<i64>,
-    /// Whether an edge tells of the latest minutes meanwhile (`live.rs`).
-    live: bool,
+    /// The time before which everything is stored, by what an edge made of the latest minutes meanwhile (`live.rs`).
+    told: Option<i64>,
     /// The files of large grounds in the store, by key, once it was asked for them.
     grounds: Option<BTreeSet<String>>,
     /// #10267: the bundles under their hash that a newer one of the same minute took the place of ([`Shelf::let_go`]).
@@ -1609,7 +1609,7 @@ impl<S: Store> Shelf<S> {
             reached: None,
             catching: false,
             unsure: BTreeSet::new(),
-            live: false,
+            told: None,
             grounds: None,
             older: BTreeMap::new(),
             kept: thin::Kept::new(i64::MIN),
@@ -1640,7 +1640,8 @@ impl<S: Store> Shelf<S> {
 
     /// #12168: the times of the index `ix` that its rows may not tell of yet, while the run makes again what was there: from
     /// each minute the store has and no row names to the next row, until the run has passed it; and from the last row of
-    /// the last day on, for a world that was killed had more to save than it had saved, until an edge tells of it (`live.rs`).
+    /// the last day on, for a world that was killed had more to save than it had saved, or from where an edge has told of
+    /// everything before (`live.rs`). Nothing else says how far the past is sure, and this stays so if the run ends here.
     fn unsure_of(&self, ix: &DayIndex) -> Vec<(i64, Option<i64>)> {
         if !self.catching {
             return Vec::new();
@@ -1661,8 +1662,8 @@ impl<S: Store> Shelf<S> {
         // otherwise that the other's first minute is not there yet.
         let indexed = self.day.as_ref().map(|(ix, _)| ix.day);
         let last_day = self.newest_found.map(day_of).max(indexed);
-        if last_day == Some(ix.day) && !self.live {
-            lacks.extend(named.last());
+        if last_day == Some(ix.day) {
+            lacks.extend(self.told.max(named.last().copied()));
         }
         let mut out: Vec<(i64, Option<i64>)> = Vec::new();
         for from in lacks {
@@ -1691,7 +1692,7 @@ impl<S: Store> Shelf<S> {
 
     /// #12168: the run has taken all that the world had saved: no index is unsure of anything any more.
     fn caught_up(&mut self) -> R<()> {
-        (self.catching, self.live) = (false, false);
+        self.catching = false;
         for day in std::mem::take(&mut self.unsure) {
             self.say_unsure(day)?;
         }
@@ -2246,7 +2247,7 @@ impl<S: Store> Archiver<S> {
             Vec::new()
         };
         // What an edge made goes by the redactions as they were.
-        self.unfollow()?;
+        self.following = live::Following::default();
         self.rederive(redactions, &segments, None)?;
         Ok(true)
     }

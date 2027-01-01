@@ -7,7 +7,7 @@
 //! the world, when the archiver has caught up. A fault of it costs only the time it would have saved.
 
 use super::*;
-use archive::live::{Edge, Found, Said};
+use archive::live::{Edge, Found, Minutes};
 use replica::history::events::{ClosedKinds, KeptFields};
 use replica::views::Redactions;
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
@@ -52,7 +52,7 @@ impl From<Refusal> for Ended {
 
 impl Latest {
     /// Starts an edge for an archiver that makes again what it `found` in the store. None where there is no checkpoint.
-    pub(super) fn starts(&self, found: Found) -> Option<Receiver<Said>> {
+    pub(super) fn starts(&self, found: Found) -> Option<Receiver<Minutes>> {
         if checkpoints(&self.checkpoints).is_empty() {
             return None;
         }
@@ -65,9 +65,8 @@ impl Latest {
                 let _ = writeln!(
                     std::io::stderr(),
                     "worldd: the history's latest minutes wait for the rest of it: {}",
-                    refusal(e.clone())
+                    refusal(e)
                 );
-                let _ = tx.send(Said::Ended(e));
             }
         };
         let thread = std::thread::Builder::new().name("history-latest".into());
@@ -82,7 +81,7 @@ impl Latest {
     fn follows(
         &self,
         found: Found,
-        tx: &SyncSender<Said>,
+        tx: &SyncSender<Minutes>,
     ) -> Result<std::convert::Infallible, Ended> {
         let began = Instant::now();
         // Durable records only, as the archiver's: those there at the start, and those handed on since.
@@ -111,7 +110,7 @@ impl Latest {
                 }
                 (at, read) = (at.max(reached), true);
                 if told && edge.waiting() > ANSWER {
-                    says(tx, Said::Minutes(edge.take(false)?))?;
+                    says(tx, edge.take(false)?)?;
                 }
                 // The archiver may have let go of it meanwhile: with nothing in it, an answer is only asked that.
                 alive(tx)?;
@@ -126,7 +125,7 @@ impl Latest {
             // Nothing is told before it has come to the log's end: its last minute would pass for the world as it is.
             let due = !told || open.elapsed() >= VIEWS_EVERY;
             if at >= to && (read || due) {
-                says(tx, Said::Minutes(edge.take(due)?))?;
+                says(tx, edge.take(due)?)?;
                 told = true;
                 if due {
                     open = Instant::now();
@@ -190,13 +189,13 @@ impl Latest {
     }
 }
 
-fn says(tx: &SyncSender<Said>, said: Said) -> Result<(), Ended> {
+fn says(tx: &SyncSender<Minutes>, said: Minutes) -> Result<(), Ended> {
     tx.send(said).map_err(|_| Ended::Unasked)
 }
 
 /// Whether the archiver still follows: an answer with nothing in it is taken, or there is no room for one.
-fn alive(tx: &SyncSender<Said>) -> Result<(), Ended> {
-    match tx.try_send(Said::Minutes(Default::default())) {
+fn alive(tx: &SyncSender<Minutes>) -> Result<(), Ended> {
+    match tx.try_send(Minutes::default()) {
         Err(TrySendError::Disconnected(_)) => Err(Ended::Unasked),
         Ok(()) | Err(TrySendError::Full(_)) => Ok(()),
     }

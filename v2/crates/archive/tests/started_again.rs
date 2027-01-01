@@ -3,7 +3,7 @@
 //! minute as if it were the one asked for.
 
 use archive::Archiver;
-use archive::live::{Edge, Said};
+use archive::live::{Edge, Minutes};
 use archive::script;
 use directoryd::directory::store::{Memory, Object, Store, Tag, When, md5};
 use replica::effects::{Header, Refusal, State};
@@ -403,14 +403,14 @@ fn checkpoint(w: &World, parts: usize) -> Tree {
 }
 
 /// An edge from a checkpoint after `from` parts that has read up to part `to`, and what it says then.
-fn edge(w: &World, from: usize, to: usize) -> (Edge, Said) {
+fn edge(w: &World, from: usize, to: usize) -> (Edge, Minutes) {
     let tree = checkpoint(w, from);
     let mut edge = Edge::new(tree.to_state(), &w.header, ClosedKinds::default(), None);
     for (n, p) in w.parts[..to].iter().enumerate().skip(from) {
         edge.feed(n as u64, p).unwrap();
     }
-    let said = Said::Minutes(edge.take(true).unwrap());
-    (edge, said)
+    let made = edge.take(true).unwrap();
+    (edge, made)
 }
 
 /// What is asked for most after a start, a minute ago, is there after the first part made again, and the day is whole:
@@ -441,7 +441,7 @@ fn i12168_the_latest_minutes_are_there_while_the_rest_is_made_again() {
     tx.send(said).unwrap();
     a.push(0, w.parts[0].clone()).unwrap();
     let latest = index(&store);
-    assert_eq!(latest.unsure, [], "the day is whole");
+    assert_eq!(latest.unsure, [(w.at[last - 1], None)], "the day is whole");
     let starts = |ix: &DayIndex| ix.bundles.iter().map(|b| b.0).collect::<Vec<_>>();
     assert_eq!(starts(&latest), starts(&truth)[..starts(&latest).len()]);
     assert!(starts(&latest).len() >= starts(&truth).len() - 3);
@@ -452,11 +452,12 @@ fn i12168_the_latest_minutes_are_there_while_the_rest_is_made_again() {
     // The world goes on, and so does the edge.
     for (n, p) in w.parts.iter().enumerate().skip(last) {
         edge.feed(n as u64, p).unwrap();
-        tx.send(Said::Minutes(edge.take(true).unwrap())).unwrap();
+        tx.send(edge.take(true).unwrap()).unwrap();
     }
     for (n, p) in w.parts.iter().enumerate().skip(1) {
         a.push(n as u64, p.clone()).unwrap();
-        assert_eq!(index(&store).unsure, [], "after part {n}");
+        let end = w.at[w.at.len() - 1];
+        assert_eq!(index(&store).unsure, [(end, None)], "after part {n}");
         assert_eq!(starts(&index(&store)), starts(&truth), "after part {n}");
     }
     let sent = a.shelf.writes.bundles;
@@ -494,7 +495,7 @@ fn i12168_latest_minutes_that_do_not_join_what_is_stored_are_not_taken() {
         a.push(n as u64, p.clone()).unwrap();
         assert_eq!(index(&store), was);
     }
-    assert!(tx.send(Said::Minutes(Default::default())).is_err());
+    assert!(tx.send(Minutes::default()).is_err());
     drop(a);
 
     // Killed there and started again, no moment is told of wrongly until all is made again, by an edge that does not join
@@ -604,7 +605,7 @@ fn i12168_killed_at_any_write_no_later_start_tells_of_a_moment_wrongly() {
                 }
                 if let (Some(part), Some(tx)) = (w.parts.get(has), &tx) {
                     edge.feed(has as u64, part).unwrap();
-                    let _ = tx.send(Said::Minutes(edge.take(true).unwrap()));
+                    let _ = tx.send(edge.take(true).unwrap());
                 }
             }
             Ok(())
@@ -650,8 +651,8 @@ fn i12168_killed_at_any_write_no_later_start_tells_of_a_moment_wrongly() {
     assert!(most > shown.first().map(|n| n + 20), "{shown:?}");
 }
 
-/// An edge that ends, or panics: what it made stays, as good as what the last run left, and the day says again that it may
-/// not tell of anything after it.
+/// An edge that ends, or panics: what it made stays, as good as what the last run left, and the day goes on saying that it
+/// may not tell of anything after it.
 #[test]
 fn i12168_the_minutes_of_an_edge_that_ends_stay() {
     let w = World::new();
@@ -665,13 +666,11 @@ fn i12168_the_minutes_of_an_edge_that_ends_stay() {
     tx.send(edge(&w, w.parts.len() / 2 - 9, to).1).unwrap();
     a.push(0, w.parts[0].clone()).unwrap();
     let there = index(&store);
-    assert_eq!(there.unsure, []);
+    assert_eq!(there.unsure, [(w.at[to - 1], None)]);
     drop(tx);
     a.push(1, w.parts[1].clone()).unwrap();
     let now = index(&store);
-    assert_eq!(now.bundles, there.bundles);
-    let last = now.bundles.last().unwrap().0;
-    assert_eq!(now.unsure, [(last, None)]);
+    assert_eq!(now, there);
     says(&now, &truth);
     // And the run goes on to the end as ever.
     for (n, p) in w.parts.iter().enumerate().skip(2) {
