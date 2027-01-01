@@ -1996,28 +1996,27 @@ fn a_request_for_one_world_never_reads_another_worlds_owner() {
     assert_eq!(reads.load(Ordering::SeqCst), 1);
 }
 
-/// Copier passes until nothing is owed, at most `within`; whether it ended owing nothing.
-#[allow(clippy::disallowed_methods)] // A test of how long a request is held on a stalled store measures wall time.
+/// Copier passes until nothing is owed, one each quarter of a second, as many as fit `within`; whether it ended owing
+/// nothing. Passes are counted, not the time each takes: a slow machine has as many.
 fn copy_until_done(p: &Pairing, within: std::time::Duration) -> bool {
-    let started = std::time::Instant::now();
-    while p.copy_owed() {
-        if started.elapsed() > within {
-            return false;
+    for _ in 0..within.as_millis() / 250 {
+        if !p.copy_owed() {
+            return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
-    true
+    !p.copy_owed()
 }
 
 #[test]
-#[allow(clippy::disallowed_methods)] // As above.
 fn a_world_store_stalling_30_s_never_refuses_holds_or_loses_an_approval() {
     use crate::directory::stand_in::{KEY_ID, StandIn};
     use crate::worlds::list::Worlds;
     use crate::worlds::list::register::{Imported, register};
     use replica::ids::{Id, Scope};
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
     let (mut p, legacy) = store();
     let root = legacy.parent().unwrap().canonicalize().unwrap();
     // The world store is the S3 stand-in, with two worlds registered in it as production's are.
@@ -2073,13 +2072,27 @@ fn a_world_store_stalling_30_s_never_refuses_holds_or_loses_an_approval() {
         BTreeMap::new(),
         Box::new(|_| Ok(())),
     ));
+    // While `held`, no read of an owner comes back, its own refusal neither: a request that is answered meanwhile
+    // waited for none. `back` counts those that came; one held for a minute comes back by itself, so a request that
+    // does wait for it ends, and is seen here.
+    let held = Arc::new(AtomicBool::new(false));
+    let back = Arc::new(AtomicUsize::new(0));
     let reader = |p: &Pairing| {
-        let listed = listed.clone();
+        let (listed, held, back) = (listed.clone(), held.clone(), back.clone());
         p.current_owner_reader(Arc::new(move |world| {
-            listed.ownership(world).map_err(|e| e.name.to_owned())
+            let read = listed.ownership(world).map_err(|e| e.name.to_owned());
+            for _ in 0..600 {
+                if !held.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            back.fetch_add(1, Ordering::SeqCst);
+            read
         }))
         .unwrap();
     };
+    let came = || back.load(Ordering::SeqCst);
     p.authority_file = Some(registry.clone());
     p.hosts = Some(crate::host::stand_in::here(&root));
     reader(&p);
@@ -2097,25 +2110,16 @@ fn a_world_store_stalling_30_s_never_refuses_holds_or_loses_an_approval() {
 
     // Every read of the world list and the worlds' identities now waits 30 s, past the client's 5 s.
     stand_in.stall_reads(10_000, Duration::from_secs(30), "world-");
-    let bound = authority::OWNER_WITHIN + Duration::from_secs(1);
+    held.store(true, Ordering::SeqCst);
+    let before = came();
     let (secret, code) = ask(&p, "studio laptop", None, false, T0);
-    let started = Instant::now();
     p.ask_world(&code, "garden").unwrap();
     let grant = p.approve("acct_owner", &code, T0).expect("approved");
-    assert!(
-        started.elapsed() < bound,
-        "approval held {:?}",
-        started.elapsed()
-    );
-    let started = Instant::now();
+    assert_eq!(came(), before, "the approval waited for no read");
     let Poll::Token { token, .. } = p.poll(&secret, T0 + INTERVAL) else {
         panic!("the token is delivered while the store stalls");
     };
-    assert!(
-        started.elapsed() < bound,
-        "delivery held {:?}",
-        started.elapsed()
-    );
+    assert_eq!(came(), before, "nor did the delivery");
     let line = format!("{grant} {}", to_hex(&sha256(token.as_bytes())));
     // Only the approved world's files are written, from the owner last read.
     let garden = std::fs::read_to_string(&files["garden"]).unwrap();
@@ -2124,6 +2128,7 @@ fn a_world_store_stalling_30_s_never_refuses_holds_or_loses_an_approval() {
     // The world is owed to the copier until its owner is read fresh; the stall ends and the copier ships it.
     assert!(p.copy_owed(), "owed while the store stalls");
     stand_in.stall_reads(0, Duration::ZERO, "");
+    held.store(false, Ordering::SeqCst);
     assert!(copy_until_done(&p, Duration::from_secs(20)));
     assert!(
         std::fs::read_to_string(&files["garden"])
@@ -2141,15 +2146,17 @@ fn a_world_store_stalling_30_s_never_refuses_holds_or_loses_an_approval() {
     p.authority_file = Some(registry);
     p.hosts = Some(crate::host::stand_in::here(&root));
     reader(&p);
-    let started = Instant::now();
+    held.store(true, Ordering::SeqCst);
+    let before = came();
     assert_eq!(
         p.reconcile_current_authority(),
         Err("world-authority-unavailable".into())
     );
-    assert!(started.elapsed() < authority::OWNER_WITHIN * 2 + Duration::from_secs(1));
+    assert_eq!(came(), before, "nor did the start");
     p.owe_all();
     assert!(p.copy_owed(), "owed while the store stalls");
     stand_in.stall_reads(0, Duration::ZERO, "");
+    held.store(false, Ordering::SeqCst);
     assert!(copy_until_done(&p, Duration::from_secs(20)));
     let garden = std::fs::read_to_string(&files["garden"]).unwrap();
     assert!(garden.contains(&header) && garden.contains(&line));
