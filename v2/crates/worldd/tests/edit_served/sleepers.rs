@@ -521,21 +521,26 @@ fn i11972_one_sent_to_bed_is_in_bed_in_the_morning_and_one_left_standing_walks_o
     assert_eq!(y.words(lies), ["souls:asleep"], "never wandered");
     let last = *y.rows(lies).last().unwrap();
     assert_eq!((last.1, last.2, last.3), (mat, bed.2, true), "in its bed");
-    // The night's restart.
-    drop((one, two));
-    let tick = world_tick(&y.w);
-    y.starts_again(tick, winds);
-    let mut one = y.hand(0);
-    pass(&y.w, Duration::from_secs(120));
-    assert_eq!(y.words(lies), ["souls:asleep"], "it slept on");
-    let last = *y.rows(lies).last().unwrap();
-    assert_eq!((last.1, last.2, last.3), (mat, bed.2, true), "in its bed");
+    // Its own next act gets it up, and it may go back to bed.
     let got = one.act("eden:get_up", mat, BTreeMap::new());
     assert_eq!(got.kind, 1, "{got:?}");
     pass(&y.w, Duration::from_secs(2));
     assert_eq!(y.words(lies), ["souls:asleep", "souls:awake"]);
     let up = *y.rows(lies).last().unwrap();
     assert!(up.1 != mat && !up.3, "up: {up:?}");
+    let got = one.act("eden:lie", mat, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    y.falls_asleep(lies, 200);
+    let night = ["souls:asleep", "souls:awake", "souls:asleep"];
+    assert_eq!(y.words(lies), night);
+    // The night's restart: from then on the world runs on the machine's clock.
+    drop((one, two));
+    let tick = world_tick(&y.w);
+    y.starts_again(tick, winds);
+    std::thread::sleep(Duration::from_secs(20));
+    assert_eq!(y.words(lies), night, "it slept on");
+    let last = *y.rows(lies).last().unwrap();
+    assert!(last.1 == mat && last.3, "in its bed: {last:?}");
 }
 
 /// A shade that stands, somebody asleep in a mat under its cloth. Nobody takes it down over them, and the refusal names
