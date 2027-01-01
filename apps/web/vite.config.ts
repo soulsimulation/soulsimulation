@@ -416,7 +416,7 @@ const pageDrive = (e: object) => {
 /** #11834: which of its places belong to which side of a rally (rally-turns.ts). */
 const pageRally = (e: object) => { const rally = rallyPlaces(e); return rally ? { rally } : {}; };
 /** #10938: who has its floor, whose turn it is, who performs (camera/floor.ts). */
-const pageFloor = (e: object) => { const floor = floorRule(e); return floor ? { floor } : {}; };
+const pageFloor = (e: object) => ('roles' in e ? { floor: floorRule(e) ?? null } : {});
 /** #10510: the look of its own a kind that roams names for its body (`look:…`, src/creatures/looks.ts). Every other entry's `look:…` is
  *  no more than a name: the page draws it from its shape. */
 const lookOf = (e: { roams?: unknown; looks?: { model?: unknown } }) => e.roams && typeof e.looks?.model === 'string' && e.looks.model.startsWith('look:') ? e.looks.model : null;

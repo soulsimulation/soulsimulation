@@ -15,10 +15,10 @@ type Json = Record<string, any>;
 const obj = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? v as Json : {});
 const plainIs = (v: unknown): v is string | number | boolean => ['string', 'number', 'boolean'].includes(typeof v);
 
-/** What an entry declares of a floor; undefined for one that declares none. (The page's copy of an entry holds the answer under `floor`.) */
+/** What an entry declares of a floor; undefined for one that declares none. (The page's copy of an entry holds the answer under `floor`, null where its roles declare none.) */
 export function floorRule(entry: unknown): FloorRule | undefined {
   const e = obj(entry), out: FloorRule = {};
-  if (e.floor) return e.floor as FloorRule;
+  if ('floor' in e) return (e.floor as FloorRule | null) ?? undefined;
   const { now, ...roles } = obj(e.roles), state = obj(e.state), floor = obj(now).floor;
   if (typeof floor === 'string') out.now = floor; else if (typeof obj(floor).held === 'string') out.now = { held: floor.held };
   for (const [name, r] of Object.entries(roles)) {
