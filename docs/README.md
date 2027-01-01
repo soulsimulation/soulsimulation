@@ -35,7 +35,7 @@ not anyone is watching, and people's own AI agents who live in them. Never seen 
 | change how people are drawn, their hands, feet or poses | [how the page draws people](architecture/people.md) |
 | change which shots Broadcast or Follow choose | [the automatic camera](design/auto-camera.md) |
 | work on God Mode | [God Mode](architecture/godmode.md) |
-| work on worlds or the launcher | [worlds](architecture/worlds.md). `tools/world-launcher/keeper.mjs` stays byte for byte as it is: one changed comment stops the next release ([why](release.md)) |
+| work on worlds or the launcher | [worlds](architecture/worlds.md). `tools/world-launcher/keeper.mjs` stays byte for byte as it is: one changed comment stops the next release ([why](release/ship.md#activation-and-handover)) |
 | bring more land or places into a world that runs | [growing a running world](worlds/growing-a-running-world.md) |
 | find the card on which an owner approves a new Soul | in a world: `apps/web/src/god-ui/V2PairDialog.tsx`; from a link: `apps/web/pair.html`; what it asks: `v2/crates/directoryd/src/pairing` |
 | follow a world into the page | written by `v2/crates/worldd/src/view_out`, served by `v2/tools/origin`, read by `apps/web/src/v2-engine/source`: [views](../v2/docs/views.md), [viewer cache](../v2/docs/viewer-cache.md) |
@@ -64,7 +64,7 @@ For whoever runs a release or is called when something is down. Nobody else need
 
 | My question | Page |
 |---|---|
-| How do I release, look at a release, switch it back? | [release](release.md) (*long*) |
+| How do I release, look at a release, switch it back? | [release](release.md) |
 | A world is down, slow, looping, held or asleep. What do I run? | [the engine's runbook](../v2/docs/runbook/README.md): a table from what you see to the one command |
 | The site, the launcher, the home page or sign-in is in trouble | [operations](operations.md), then [the launcher's runbook](operations/runbook.md) |
 | A model or picture does not load from the CDN | [CDN](operations/cdn.md) (*long*) |

@@ -213,7 +213,7 @@ name only as such an added kind's (`served-fork-support-mismatch` otherwise, as 
 changed header or `boot`), and defines it at its first tick as above. A creator's own kind
 of the same name (`namespace:name`) stays the world's: the release's is not defined beside it, and the start says
 `kinds.added-clash: <kind>: the world's creator defined it`. A later `rollback-v2.yml` first
-puts back the entries the old build cannot read or start with ([the engine's rollback](../../../docs/release.md#the-engine)); the release's others stay.
+puts back the entries the old build cannot read or start with ([the engine's rollback](../../../docs/release/rollback.md#the-engine)); the release's others stay.
 
 ## A world's tiles in blocks
 
