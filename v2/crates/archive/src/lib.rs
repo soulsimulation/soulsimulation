@@ -1577,8 +1577,8 @@ pub struct Shelf<S: Store> {
     reached: Option<i64>,
     catching: bool,
     unsure: BTreeSet<i64>,
-    /// What an edge has made of the latest minutes meanwhile (`live.rs`).
-    live: Option<live::Live>,
+    /// Whether an edge tells of the latest minutes meanwhile (`live.rs`).
+    live: bool,
     /// The files of large grounds in the store, by key, once it was asked for them.
     grounds: Option<BTreeSet<String>>,
     /// #10267: the bundles under their hash that a newer one of the same minute took the place of ([`Shelf::let_go`]).
@@ -1609,7 +1609,7 @@ impl<S: Store> Shelf<S> {
             reached: None,
             catching: false,
             unsure: BTreeSet::new(),
-            live: None,
+            live: false,
             grounds: None,
             older: BTreeMap::new(),
             kept: thin::Kept::new(i64::MIN),
@@ -1657,13 +1657,8 @@ impl<S: Store> Shelf<S> {
             .map(|(_, found)| found.start)
             .filter(|s| !named.contains(s) && !passed(*s) && !self.thins(*s))
             .collect();
-        if let (Some(live), Some(found)) = (&self.live, self.newest_found) {
-            // An edge tells of all from its first minute on. What is between the last run's minutes and that one waits.
-            let waits = found < live.from && self.reached.is_none_or(|r| r < live.from);
-            if waits && (day_of(found)..=day_of(live.from)).contains(&ix.day) {
-                lacks.extend(named.range(..live.from).next_back());
-            }
-        } else if self.newest_found.max(self.reached).map(day_of) == Some(ix.day) {
+        let last_day = self.newest_found.max(self.reached).map(day_of);
+        if last_day == Some(ix.day) && !self.live {
             lacks.extend(named.last());
         }
         let mut out: Vec<(i64, Option<i64>)> = Vec::new();
@@ -1693,7 +1688,7 @@ impl<S: Store> Shelf<S> {
 
     /// #12168: the run has taken all that the world had saved: no index is unsure of anything any more.
     fn caught_up(&mut self) -> R<()> {
-        (self.catching, self.live) = (false, None);
+        (self.catching, self.live) = (false, false);
         for day in std::mem::take(&mut self.unsure) {
             self.say_unsure(day)?;
         }

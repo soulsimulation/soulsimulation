@@ -3354,7 +3354,7 @@ fn i12168_a_forks_latest_minutes_are_there_before_its_open_is_through() {
         let mut tree = base.tree().unwrap();
         sim::checkpoint::replay(&mut tree, &fork.header, &raws[..30], 0).unwrap();
         let nothing = (ClosedKinds::default(), None);
-        let mut edge = Edge::based(&tree, &fork.header, nothing, Redactions::default(), &found);
+        let mut edge = Edge::based(tree.to_state(), &fork.header, nothing, Redactions::default(), &found);
         for (n, raw) in raws.iter().enumerate().skip(30) {
             edge.feed(n as u64, raw).unwrap();
         }
@@ -3389,4 +3389,103 @@ fn i12168_a_forks_latest_minutes_are_there_before_its_open_is_through() {
     a.caught_up().unwrap();
     a.flush().unwrap();
     assert_eq!(bundles_and_rows(&store).1, truth);
+}
+
+/// A store that says to an edge's archiver that the edge has ended, as the remake first stores a minute after `after`.
+struct EndsLate<'a> {
+    of: &'a Memory,
+    after: i64,
+    edge: RefCell<Option<std::sync::mpsc::Sender<archive::live::Said>>>,
+}
+
+impl Store for EndsLate<'_> {
+    fn get(&self, key: &str) -> archive::R<Option<Object>> {
+        self.of.get(key)
+    }
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> archive::R<String> {
+        let start = key.rsplit('/').next().and_then(|n| n.split('-').next());
+        let start = start.filter(|_| key.contains("/bundles/"));
+        if start.is_some_and(|s| s.parse().is_ok_and(|s: i64| s > self.after)) {
+            self.edge.borrow_mut().take();
+        }
+        self.of.put(key, bytes, when)
+    }
+    fn list(&self, prefix: &str) -> archive::R<Vec<String>> {
+        self.of.list(prefix)
+    }
+    fn listed(&self, prefix: &str) -> archive::R<Vec<(String, Tag)>> {
+        let one = |k: String| {
+            let bytes = self.of.get(&k)?.expect("listed").bytes;
+            Ok((k, Tag(Some((bytes.len() as u64, md5(&bytes))))))
+        };
+        self.of.list(prefix)?.into_iter().map(one).collect()
+    }
+    fn delete(&self, key: &str) -> archive::R<()> {
+        self.of.delete(key)
+    }
+}
+
+/// #12168: an edge that ends while a fork's open goes on: what the open found there of the edge's is named, and stays.
+#[test]
+fn i12168_a_minute_of_an_edge_that_ends_late_stays_as_long_as_it_is_named() {
+    use archive::live::{Edge, Said};
+    use replica::history::DayIndex;
+    use replica::history::events::ClosedKinds;
+    use replica::views::Redactions;
+    let (_scratch, mut fork, base) = w3c_fork("ends-late");
+    let at = |n: u64| 90_000_000 + n as i64 * 20_000_000;
+    let mut raws = vec![fork.head.clone()];
+    for n in 1..=60u64 {
+        let raw = w3c_set(&fork.header, &mut fork.tree, at(n), n);
+        w3c_append(&mut fork, &raw);
+        raws.push(raw);
+    }
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+    for (n, raw) in raws.iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    drop(a);
+    // The newest minutes are gone from the store, whose closed objects hold their records.
+    let key = format!("{PREFIX}bundles/00000000/index");
+    let old = store.get(&key).unwrap().unwrap();
+    let mut ix = DayIndex::read(&old.bytes).unwrap();
+    for (_, k, _) in ix.bundles.split_off(7) {
+        store.delete(&k).unwrap();
+    }
+    let less = ix.to_bytes().unwrap();
+    store.put(&key, &less, When::Is(&old.etag)).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let rx = Cell::new(Some(rx));
+    let to = 40;
+    let late = EndsLate {
+        of: &store,
+        after: at(to),
+        edge: RefCell::new(Some(tx.clone())),
+    };
+    let tx = Cell::new(Some(tx));
+    let edge = |_: &&EndsLate, found: archive::live::Found| {
+        let mut tree = base.tree().unwrap();
+        sim::checkpoint::replay(&mut tree, &fork.header, &raws[..18], 0).unwrap();
+        let nothing = (ClosedKinds::default(), None);
+        let words = Redactions::default();
+        let mut edge = Edge::based(tree.to_state(), &fork.header, nothing, words, &found);
+        for (n, raw) in raws.iter().enumerate().take(to as usize).skip(18) {
+            edge.feed(n as u64, raw).unwrap();
+        }
+        let tx = tx.take().expect("once");
+        tx.send(Said::Minutes(edge.take(false).unwrap())).unwrap();
+        Ok(rx.take())
+    };
+    let (words, closed) = (Redactions::default(), ClosedKinds::default());
+    let a =
+        Archiver::open_based_keeping(&late, PREFIX, &base, words, closed, None, Some(&edge)).unwrap();
+    assert!(late.edge.borrow().is_none(), "it ended in the open");
+    assert!(a.shelf.found > 7, "the open found minutes of the edge's");
+    let ix = DayIndex::read(&store.get(&key).unwrap().unwrap().bytes).unwrap();
+    assert!(ix.bundles.len() > 7);
+    for (start, k, _) in &ix.bundles {
+        assert!(store.get(k).unwrap().is_some(), "{start} is named and there");
+    }
 }

@@ -377,7 +377,7 @@ fn archive_parts(
     a.shelf.store.known()?;
     let mut catching = true;
     // The latest minutes come from a checkpoint meanwhile (`latest.rs`).
-    if let (Some(latest), Some(found)) = (&feed.latest, a.found())
+    if let (Some(latest), Some(found)) = (&feed.latest, a.found()?)
         && let Some(said) = latest.starts(found)
     {
         a.follow(said);

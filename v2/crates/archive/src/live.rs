@@ -7,6 +7,11 @@
 //! (the same records on the same state), stored under the same key, so the remake finds it there and sends nothing (#10008).
 //! It runs on a thread of its own, which reads the log and holds the second state until the remake is through
 //! ([`Archiver::follow`]); the archiver's thread alone writes ([`Shelf::put_live`]).
+//!
+//! What is stored never lacks a minute between two that are there: a run that is killed leaves no word of what it lacked, and
+//! the next one, of any build, would tell of the minute before as if the world had stood still. So an edge is followed only
+//! from a minute on that the store has ([`Found::newest`]), and its minutes are stored and named oldest first. Then each is as
+//! good as one that the last run left, and stays when the edge ends.
 
 use super::*;
 
@@ -33,14 +38,15 @@ pub struct Minutes {
 pub enum Said {
     /// Minutes made, the first of them only once the edge has read all that the log held then. None is a sign of life.
     Minutes(Minutes),
-    /// It ended: what it made is not followed any more, and is not to be counted on.
+    /// It ended: no more minutes come from it. Those it made stay.
     Ended(Refusal),
 }
 
 /// What an archiver that starts says to whoever makes its [`Edge`].
 #[derive(Clone, Copy, Debug)]
 pub struct Found {
-    /// Where the newest minute starts that the store had.
+    /// Where the newest minute starts that the store had and a day's index names: up to it nothing is lacking, and it may
+    /// itself be half made. An edge has to make this one again, or its minutes are not taken ([`Edge::first_whole`]).
     pub newest: i64,
     /// The hash of a based archive's base.
     pub base: Option<[u8; 32]>,
@@ -54,13 +60,6 @@ pub type Starts<'a, S> = &'a dyn Fn(&S, Found) -> R<Option<Receiver<Said>>>;
 #[derive(Default)]
 pub(super) struct Following {
     said: Option<Receiver<Said>>,
-}
-
-/// The minutes of an edge in a [`Shelf`].
-pub(super) struct Live {
-    pub(super) from: i64,
-    /// Those that only the edge has stored, each with its start.
-    keys: BTreeMap<String, i64>,
 }
 
 /// Makes the minutes from a checkpoint on.
@@ -77,15 +76,14 @@ pub struct Edge {
 }
 
 impl Edge {
-    /// An edge that goes on from `tree`, a checkpoint's, in an archive that is not based; `closed` and `kept` as the
-    /// archiver has them ([`Archiver::keeping_fields`]).
+    /// An edge that goes on from `state`, a checkpoint's, in an archive that is not based; `closed` and `kept` as the
+    /// archiver has them ([`Archiver::keeping_fields`]). It holds the state twice, as any [`Bundler`].
     pub fn new(
-        tree: &Tree,
+        state: State,
         header: &Header,
         closed: ClosedKinds,
         kept: Option<KeptFields>,
     ) -> Edge {
-        let state = tree.to_state();
         let mut bundler = Bundler::new(state.root, state.nodes[&state.root].kind.clone());
         (bundler.before, bundler.after) = (state.clone(), state);
         Edge {
@@ -101,13 +99,13 @@ impl Edge {
 
     /// [`Edge::new`] in a based archive, which goes by `redactions`: what its open says of it is `of`.
     pub fn based(
-        tree: &Tree,
+        state: State,
         header: &Header,
         (closed, kept): (ClosedKinds, Option<KeptFields>),
         redactions: Redactions,
         of: &Found,
     ) -> Edge {
-        let mut edge = Edge::new(tree, header, closed, kept);
+        let mut edge = Edge::new(state, header, closed, kept);
         edge.bundler.header = Some(header.clone());
         edge.bundler.redactions = redactions;
         edge.bundler.based = Some(BasedHistory {
@@ -179,12 +177,16 @@ impl Following {
     pub(super) fn take<S: Store>(&mut self, shelf: &mut Shelf<S>) -> R<()> {
         while let Some(said) = &self.said {
             match said.try_recv() {
-                Ok(Said::Minutes(m)) => shelf.put_live(m)?,
+                Ok(Said::Minutes(m)) => {
+                    if !shelf.put_live(m)? {
+                        self.said = None;
+                    }
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(()),
                 // A thread that panicked says nothing more.
                 Ok(Said::Ended(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.said = None;
-                    shelf.drop_live()?;
+                    shelf.ends_live()?;
                 }
             }
         }
@@ -195,10 +197,12 @@ impl Following {
 impl<S: Store> Archiver<S> {
     /// What the store had as this run opened, while the run makes it again; none when there is nothing to make again
     /// ([`Archiver::catching_up`]), or when an edge is followed already.
-    pub fn found(&self) -> Option<Found> {
-        let newest = self.shelf.newest_found;
-        let newest = newest.filter(|_| self.shelf.catching && self.following.said.is_none())?;
-        Some(Found { newest, base: None })
+    pub fn found(&self) -> R<Option<Found>> {
+        if !self.shelf.catching || self.following.said.is_some() {
+            return Ok(None);
+        }
+        let newest = self.shelf.newest_named()?;
+        Ok(newest.map(|newest| Found { newest, base: None }))
     }
 
     /// An open that makes its history again follows an edge from there on ([`Starts`]).
@@ -206,7 +210,7 @@ impl<S: Store> Archiver<S> {
         self.shelf.catching_up()?;
         let base = self.based.as_ref().map(|(_, base)| base.bytes());
         let base = base.transpose()?.map(|b| sha256(&b));
-        if let Some(Found { newest, .. }) = self.found()
+        if let Some(Found { newest, .. }) = self.found()?
             && let Some(said) = starts(&self.shelf.store, Found { newest, base })?
         {
             self.follow(said);
@@ -214,10 +218,10 @@ impl<S: Store> Archiver<S> {
         Ok(())
     }
 
-    /// Follows no edge any more, and lets go of what it made.
+    /// Follows no edge any more.
     pub(super) fn unfollow(&mut self) -> R<()> {
         self.following = Following::default();
-        self.shelf.drop_live()
+        self.shelf.ends_live()
     }
 
     /// From here until it has caught up the archiver names what an edge `said` to have made, too.
@@ -227,57 +231,80 @@ impl<S: Store> Archiver<S> {
 }
 
 impl<S: Store> Shelf<S> {
+    /// Where the newest minute starts that the store has and a day's index names.
+    fn newest_named(&self) -> R<Option<i64>> {
+        let days: BTreeSet<i64> = self.stale.values().map(|f| day_of(f.start)).collect();
+        for day in days.into_iter().rev() {
+            let stored = self.store.get(&self.index_key(day))?;
+            // The run writes one that cannot be read over: it names nothing.
+            let ix = stored.and_then(|o| DayIndex::read(&o.bytes).ok());
+            let rows = ix.into_iter().flat_map(|ix| ix.bundles);
+            let there = rows.filter(|(_, key, _)| self.stale.contains_key(key));
+            if let Some(newest) = there.map(|(start, _, _)| start).max() {
+                return Ok(Some(newest));
+            }
+        }
+        Ok(None)
+    }
+
     /// Stores the minutes an edge has made and names them in their days' indexes. Each counts as one that the run found: it
-    /// stays until the run has made it again, or has passed it and not made it ([`Shelf::drop_stale`]).
-    fn put_live(&mut self, m: Minutes) -> R<()> {
+    /// stays until the run has made it again, or has passed it and not made it ([`Shelf::drop_stale`]). False, and nothing is
+    /// stored, when something may lie between the newest minute of the store and the edge's first.
+    fn put_live(&mut self, m: Minutes) -> R<bool> {
         if !self.catching || m.made.is_empty() {
-            return Ok(());
+            return Ok(true);
+        }
+        if !self.live && self.newest_named()?.is_none_or(|newest| m.from > newest) {
+            return Ok(false);
         }
         self.store_files(m.files)?;
-        let mut days: BTreeMap<i64, Vec<Shelved>> = BTreeMap::new();
-        let mut keys = Vec::new();
+        let mut days: BTreeMap<i64, Vec<Minute>> = BTreeMap::new();
         for b in m.made {
-            let run_has = self
-                .reached
-                .is_some_and(|r| b.start.saturating_add(WINDOW) <= r);
-            if run_has || self.thins(b.start) {
-                continue;
-            }
-            let key = self.key_of(b.start, &b.hash, b.hashed);
-            if !self.stale.get(&key).is_some_and(|f| f.tag.is(&b.stored)) {
-                if b.hashed {
-                    immutable_store(&self.store, &key, &b.stored)?;
-                } else {
-                    put(&self.store, &key, &b.stored, None)?;
+            days.entry(day_of(b.start)).or_default().push(b);
+        }
+        let first = !std::mem::replace(&mut self.live, true);
+        let was = self.newest_found.map(day_of);
+        // A day is named before anything of the next one is stored: stopped between the two, the store still says by its
+        // newest day what it lacks.
+        for (day, made) in days {
+            let mut rows = Vec::new();
+            for b in made {
+                let run_has = self
+                    .reached
+                    .is_some_and(|r| b.start.saturating_add(WINDOW) <= r);
+                if run_has || self.thins(b.start) {
+                    continue;
                 }
-                self.writes.bundles += 1;
-                keys.push((key.clone(), b.start));
+                let key = self.key_of(b.start, &b.hash, b.hashed);
+                if !self.stale.get(&key).is_some_and(|f| f.tag.is(&b.stored)) {
+                    if b.hashed {
+                        immutable_store(&self.store, &key, &b.stored)?;
+                    } else {
+                        put(&self.store, &key, &b.stored, None)?;
+                    }
+                    self.writes.bundles += 1;
+                }
+                let md5 = directoryd::directory::store::md5(&b.stored);
+                let tag = Tag(Some((b.stored.len() as u64, md5)));
+                let start = b.start;
+                self.stale.insert(key.clone(), super::Found { start, tag });
+                self.newest_found = self.newest_found.max(Some(start));
+                rows.push(Shelved {
+                    start,
+                    key,
+                    hash: b.hash,
+                });
             }
-            let md5 = directoryd::directory::store::md5(&b.stored);
-            let tag = Tag(Some((b.stored.len() as u64, md5)));
-            let start = b.start;
-            self.stale.insert(key.clone(), super::Found { start, tag });
-            days.entry(day_of(start)).or_default().push(Shelved {
-                start,
-                key,
-                hash: b.hash,
-            });
+            if !rows.is_empty() {
+                self.name_live(day, rows)?;
+            }
         }
-        let first = self.live.is_none();
-        let live = self.live.get_or_insert_with(|| Live {
-            from: m.from,
-            keys: BTreeMap::new(),
-        });
-        live.keys.extend(keys);
-        let named: BTreeSet<i64> = days.keys().copied().collect();
-        for (day, rows) in days {
-            self.name_live(day, rows)?;
+        // The day the last run ended in may have none of them, and lacks nothing at its end any more.
+        match was {
+            Some(day) if first => self.say_unsure(day)?,
+            _ => {}
         }
-        // The day the last run ended in may have none of them, and knows now up to where it may not tell.
-        match self.newest_found.map(day_of) {
-            Some(day) if first && !named.contains(&day) => self.say_unsure(day),
-            _ => Ok(()),
-        }
+        Ok(true)
     }
 
     /// Names `rows` in the index of `day`, which another day's remake may leave closed meanwhile.
@@ -340,30 +367,13 @@ impl<S: Store> Shelf<S> {
         Ok(())
     }
 
-    /// Lets go of every minute that only the edge made: out of the indexes, which are unsure again of all after what the last
-    /// run left, and out of the store.
-    pub(super) fn drop_live(&mut self) -> R<()> {
-        let Some(live) = self.live.take() else {
-            return Ok(());
-        };
-        let mut days: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
-        for (key, start) in live.keys {
-            if self.stale.remove(&key).is_some() {
-                days.entry(day_of(start)).or_default().insert(key);
-            }
+    /// No edge tells of the latest minutes any more: after the last of them the newest day is unsure again.
+    fn ends_live(&mut self) -> R<()> {
+        if std::mem::take(&mut self.live)
+            && let Some(newest) = self.newest_found
+        {
+            self.say_unsure(day_of(newest))?;
         }
-        for (day, keys) in days {
-            self.unname(day, &keys)?;
-            self.say_unsure(day)?;
-            for key in keys {
-                self.older.remove(&key);
-                match self.store.delete(&key) {
-                    Err(e) if e.name != "store-cannot-delete" => return Err(e),
-                    _ => {}
-                }
-            }
-        }
-        self.newest_found
-            .map_or(Ok(()), |at| self.say_unsure(day_of(at)))
+        Ok(())
     }
 }

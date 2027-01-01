@@ -6,13 +6,13 @@ use archive::Archiver;
 use archive::live::{Edge, Said};
 use archive::script;
 use directoryd::directory::store::{Memory, Object, Store, Tag, When, md5};
-use replica::effects::Header;
+use replica::effects::{Header, Refusal, State};
 use replica::encode::Name;
 use replica::history::DayIndex;
 use replica::history::events::ClosedKinds;
 use replica::ids::Id;
 use replica::tree::Tree;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -61,21 +61,67 @@ impl Store for Served {
     }
 }
 
+/// A store whose process is killed after `left` writes more: each one after them is refused, and changes nothing.
+struct Killed<'a> {
+    of: &'a Served,
+    left: Cell<usize>,
+}
+
+impl Killed<'_> {
+    fn write(&self) -> archive::R<()> {
+        let left = self.left.get().checked_sub(1);
+        self.left.set(left.unwrap_or(0));
+        left.map(|_| ()).ok_or_else(|| Refusal {
+            name: "killed",
+            detail: String::new(),
+        })
+    }
+}
+
+impl Store for Killed<'_> {
+    fn get(&self, key: &str) -> archive::R<Option<Object>> {
+        self.of.get(key)
+    }
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> archive::R<String> {
+        self.write()?;
+        self.of.put(key, bytes, when)
+    }
+    fn list(&self, prefix: &str) -> archive::R<Vec<String>> {
+        self.of.list(prefix)
+    }
+    fn listed(&self, prefix: &str) -> archive::R<Vec<(String, Tag)>> {
+        self.of.listed(prefix)
+    }
+    fn delete(&self, key: &str) -> archive::R<()> {
+        self.write()?;
+        self.of.delete(key)
+    }
+}
+
 struct World {
     header: Header,
     root: Id,
     kind: Name,
     parts: Vec<Vec<u8>>,
+    /// The time of each part.
+    at: Vec<i64>,
 }
 
 impl World {
     fn new() -> World {
+        World::of(0..MINUTES as u64)
+    }
+
+    /// The world whose parts are of these minutes.
+    fn of(minutes: std::ops::Range<u64>) -> World {
         let made = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
         let logged = Rc::clone(&made);
         let logger = Box::new(move |b: &[u8]| logged.borrow_mut().push(b.to_vec()));
         let mut w = script::world(1, 2, Some(logger));
-        let steps = 0..MINUTES as u64 * 3;
-        for t in steps.filter(|t| !(40..45).contains(&(t / 3 % 50))) {
+        let steps = minutes.start * 3..minutes.end * 3;
+        let steps = steps.filter(|t| !(40..45).contains(&(t / 3 % 50)));
+        let steps: Vec<u64> = steps.collect();
+        for t in &steps {
             script::tick(&mut w, t * 400, 2, 30 * 400);
         }
         let node = w.tree.node(w.tree.root()).expect("a root");
@@ -85,10 +131,11 @@ impl World {
             root: node.id(),
             kind: node.kind().clone(),
             parts,
+            at: steps.iter().map(|t| *t as i64 * 20 * SECOND).collect(),
         }
     }
 
-    fn open<'a>(&self, store: &'a Served) -> Archiver<&'a Served> {
+    fn open<'a, S: Store>(&self, store: &'a S) -> Archiver<&'a S> {
         Archiver::open(store, PREFIX, &self.header, self.root, self.kind.clone()).expect("opens")
     }
 
@@ -354,7 +401,7 @@ fn checkpoint(w: &World, parts: usize) -> Tree {
 /// An edge from a checkpoint after `from` parts that has read up to part `to`, and what it says then.
 fn edge(w: &World, from: usize, to: usize) -> (Edge, Said) {
     let tree = checkpoint(w, from);
-    let mut edge = Edge::new(&tree, &w.header, ClosedKinds::default(), None);
+    let mut edge = Edge::new(tree.to_state(), &w.header, ClosedKinds::default(), None);
     for (n, p) in w.parts[..to].iter().enumerate().skip(from) {
         edge.feed(n as u64, p).unwrap();
     }
@@ -425,9 +472,180 @@ fn i12168_the_latest_minutes_are_there_while_the_rest_is_made_again() {
     assert!(public(&store) == whole, "as if it never stopped");
 }
 
-/// An edge whose first whole minute comes after the last one saved: what lies between stays unsure until it is made again.
+/// An edge whose first whole minute comes after the last one saved: none of its minutes is taken, or the next start, which
+/// knows nothing of what lies between, would tell of it as still. The run makes them all in their order.
 #[test]
-fn i12168_what_lies_before_the_latest_minutes_is_not_told_as_still() {
+fn i12168_latest_minutes_that_do_not_join_what_is_stored_are_not_taken() {
+    let w = World::new();
+    let truth = index(&w.saved(w.parts.len()));
+    let store = w.saved(w.parts.len() / 2);
+    let mut a = w.open(&store);
+    a.catching_up().unwrap();
+    let was = index(&store);
+    let (tx, rx) = std::sync::mpsc::channel();
+    a.follow(rx);
+    tx.send(edge(&w, w.parts.len() * 3 / 4, w.parts.len()).1)
+        .unwrap();
+    for (n, p) in w.parts.iter().enumerate().take(5) {
+        a.push(n as u64, p.clone()).unwrap();
+        assert_eq!(index(&store), was);
+    }
+    assert!(tx.send(Said::Minutes(Default::default())).is_err());
+    drop(a);
+
+    // Killed there and started again, no moment is told of wrongly until all is made again, by an edge that does not join
+    // either.
+    let mut a = w.open(&store);
+    a.catching_up().unwrap();
+    says(&index(&store), &truth);
+    let (tx, rx) = std::sync::mpsc::channel();
+    a.follow(rx);
+    tx.send(edge(&w, w.parts.len() - 20, w.parts.len()).1)
+        .unwrap();
+    for (n, p) in w.parts.iter().enumerate() {
+        a.push(n as u64, p.clone()).unwrap();
+        if n % 7 == 0 {
+            a.publish_open().unwrap();
+        }
+        says(&index(&store), &truth);
+    }
+    ends(&mut a);
+    assert_eq!(index(&store).bundles, truth.bundles);
+}
+
+/// What the store shows a viewer for time `at`: none while it says that it may not tell of it yet.
+fn shows(w: &World, store: &Served, at: i64) -> Option<State> {
+    match archive::seek(store, PREFIX, &w.header, at) {
+        Ok(seeked) => Some(seeked.state),
+        Err(e) => {
+            assert_eq!(e.name, "history-not-yet", "{at}: {}", e.detail);
+            None
+        }
+    }
+}
+
+/// A world about midnight is killed at any write of its start, started again, killed again, and so on: whatever the store
+/// was left with, no start tells of a moment wrongly, neither one with an edge nor one without, which goes by the rule of
+/// the builds before there were edges. At the end the store is that of a world that never stopped.
+#[test]
+fn i12168_killed_at_any_write_no_later_start_tells_of_a_moment_wrongly() {
+    let day = 24 * 60;
+    let w = World::of(day - 15..day + 15);
+    let all = w.parts.len();
+    let whole_store = w.saved(all);
+    let whole = public(&whole_store);
+    let moments = w.at.iter().map(|at| at + 15 * SECOND);
+    let truth: Vec<(i64, State)> = moments
+        .map(|at| (at, shows(&w, &whole_store, at).expect("it is whole")))
+        .collect();
+    // Of the moments up to part `to`; how many are shown. A minute found right for a moment is asked for it once.
+    let seen = RefCell::new(BTreeSet::new());
+    let right = |store: &Served, to: usize, what: &str| {
+        let read = |day: i64| {
+            let of = store.get(&format!("{PREFIX}bundles/{day:08}/index"));
+            let of = of.unwrap().map(|o| DayIndex::read(&o.bytes).unwrap());
+            of.unwrap_or_default()
+        };
+        let days = [read(1), read(0)];
+        let mut shown = 0;
+        for (at, is) in &truth[..to] {
+            let days = &days[usize::from(*at < day as i64 * MINUTE)..];
+            let row = days.iter().find_map(|ix| minute(ix, *at));
+            let (_, key) = row.expect("a minute for it");
+            assert!(store.get(key).unwrap().is_some(), "{what}: {key} is gone");
+            if days.iter().any(|ix| !ix.tells_of(*at)) {
+                continue;
+            }
+            shown += 1;
+            if seen.borrow_mut().insert((key.to_owned(), *at)) {
+                let shows = shows(&w, store, *at);
+                assert!(shows.as_ref() == Some(is), "{what}: wrong at {at}");
+            }
+        }
+        shown
+    };
+    // Killed first in the middle of a minute before midnight; its log goes on.
+    let saved = all / 4 + 1;
+    let first = || {
+        let store = Served::default();
+        let mut a = w.open(&store);
+        for (n, p) in w.parts[..saved].iter().enumerate() {
+            a.push(n as u64, p.clone()).unwrap();
+        }
+        a.publish_open().unwrap();
+        store
+    };
+    // A start whose edge goes on from part `from`, and has read up to part `to` when it first tells, killed after `left`
+    // writes; whether it was.
+    let starts = |store: &Served, from: usize, to: usize, left: usize| -> bool {
+        let killed = Killed {
+            of: store,
+            left: Cell::new(left),
+        };
+        let run = || -> archive::R<()> {
+            let mut a = w.open(&killed);
+            a.catching_up()?;
+            right(store, to, "it starts");
+            let (tx, rx) = std::sync::mpsc::channel();
+            a.follow(rx);
+            let (mut edge, said) = edge(&w, from, to);
+            let _ = tx.send(said);
+            let mut tx = Some(tx);
+            for (n, p) in w.parts.iter().enumerate().take(9) {
+                a.push(n as u64, p.clone())?;
+                let has = (to + n).min(all);
+                right(store, has, "an edge tells");
+                if n == 7 {
+                    tx = None;
+                }
+                if let (Some(part), Some(tx)) = (w.parts.get(has), &tx) {
+                    edge.feed(has as u64, part).unwrap();
+                    let _ = tx.send(Said::Minutes(edge.take(true).unwrap()));
+                }
+            }
+            Ok(())
+        };
+        run().is_err_and(|e| {
+            assert_eq!(e.name, "killed", "{}", e.detail);
+            true
+        })
+    };
+    let middle = all / 2 + 6;
+    let mut shown = BTreeSet::new();
+    for left in 0.. {
+        let store = first();
+        // The edge joins what is stored, or does not, as `left` has it; then twice more, from later checkpoints.
+        let was_killed = starts(&store, saved - 4, middle, left);
+        for (round, from) in [middle + 6, middle - 6].into_iter().enumerate() {
+            starts(&store, from, all - 12 + round * 3, left / 2 + 2);
+        }
+        let mut a = w.open(&store);
+        a.catching_up().unwrap();
+        shown.insert(right(&store, all, "without an edge"));
+        if left % 9 == 0 || !was_killed {
+            for (n, p) in w.parts.iter().enumerate() {
+                a.push(n as u64, p.clone()).unwrap();
+                right(&store, all, "made again");
+            }
+            ends(&mut a);
+            a.flush().unwrap();
+            let last = |k: &String| k.contains('-') && !whole.contains_key(k);
+            let mut left = public(&store);
+            left.retain(|k, _| !last(k));
+            assert!(left == whole, "as if it never stopped");
+        }
+        if !was_killed {
+            assert!(left > 30, "{left} writes");
+            break;
+        }
+    }
+    assert!(shown.len() > 5, "{shown:?}");
+}
+
+/// An edge that ends, or panics: what it made stays, as good as what the last run left, and the day says again that it may
+/// not tell of anything after it.
+#[test]
+fn i12168_the_minutes_of_an_edge_that_ends_stay() {
     let w = World::new();
     let truth = index(&w.saved(w.parts.len()));
     let store = w.saved(w.parts.len() / 2);
@@ -435,53 +653,18 @@ fn i12168_what_lies_before_the_latest_minutes_is_not_told_as_still() {
     a.catching_up().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     a.follow(rx);
-    tx.send(edge(&w, w.parts.len() * 3 / 4, w.parts.len()).1)
-        .unwrap();
-    let mut before = usize::MAX;
-    for (n, p) in w.parts.iter().enumerate() {
-        a.push(n as u64, p.clone()).unwrap();
-        // The indexes are written when the history is published, now and then as a served world does.
-        if n % 7 == 0 || n + 1 == w.parts.len() {
-            a.publish_open().unwrap();
-        }
-        let unsure = says(&index(&store), &truth);
-        assert!(unsure <= before, "ever fewer: part {n}");
-        before = unsure;
-        if n == 0 {
-            assert!((200..300).contains(&unsure), "{unsure}");
-            let ix = index(&store);
-            assert!(ix.tells_of(MINUTES * MINUTE - 1), "the latest are there");
-        }
-    }
-    assert_eq!(before, 0);
-    ends(&mut a);
-    assert_eq!(index(&store).bundles, truth.bundles);
-}
-
-/// An edge that ends, or panics, leaves nothing of its own behind, and the days say again what they may not tell of.
-#[test]
-fn i12168_an_edge_that_ends_takes_its_minutes_with_it() {
-    let w = World::new();
-    let store = w.saved(w.parts.len() / 2);
-    let mut a = w.open(&store);
-    a.catching_up().unwrap();
-    let was = public(&store);
-    let (tx, rx) = std::sync::mpsc::channel();
-    a.follow(rx);
-    tx.send(edge(&w, w.parts.len() / 2 - 9, w.parts.len()).1)
-        .unwrap();
+    let to = w.parts.len() * 3 / 4;
+    tx.send(edge(&w, w.parts.len() / 2 - 9, to).1).unwrap();
     a.push(0, w.parts[0].clone()).unwrap();
-    assert!(public(&store) != was);
+    let there = index(&store);
+    assert_eq!(there.unsure, []);
     drop(tx);
     a.push(1, w.parts[1].clone()).unwrap();
-    let (now, left) = (index(&store), DayIndex::read(&was[INDEX]).unwrap());
-    // The half minute that the last run ended in was the edge's whole one, and is made again with the rest.
-    let last = left.bundles.len() - 1;
-    assert_eq!(now.bundles, left.bundles[..last]);
-    assert_eq!(now.unsure, [(left.bundles[last - 1].0, None)]);
-    for key in public(&store).keys() {
-        assert!(was.contains_key(key) || key.contains("/history/"), "{key}");
-    }
+    let now = index(&store);
+    assert_eq!(now.bundles, there.bundles);
+    let last = now.bundles.last().unwrap().0;
+    assert_eq!(now.unsure, [(last, None)]);
+    says(&now, &truth);
     // And the run goes on to the end as ever.
     for (n, p) in w.parts.iter().enumerate().skip(2) {
         a.push(n as u64, p.clone()).unwrap();

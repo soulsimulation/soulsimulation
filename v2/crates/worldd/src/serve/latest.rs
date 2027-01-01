@@ -137,9 +137,10 @@ impl Latest {
         }
     }
 
-    /// An edge from the newest checkpoint that has a whole minute no later than the newest one `found`, so that nothing lies
-    /// between what the store has and what the edge makes; else from the newest. With the reader of the log after it, and the
-    /// record it goes on from.
+    /// An edge from the newest checkpoint after which the newest minute `found` can be made whole, so that nothing lies
+    /// between what the store has and what the edge makes; with the reader of the log after it, and the record it goes on
+    /// from. Where there is none the edge ends, and the latest minutes wait for the rest: so in a world that was still
+    /// before its checkpoints were taken, and where the store lagged behind them.
     fn begins(
         &self,
         found: &Found,
@@ -147,7 +148,6 @@ impl Latest {
         end: u64,
     ) -> Result<(Edge, LogReader, u64), Ended> {
         let anchor = found.base.map(|_| found.newest);
-        let mut newest = None;
         for path in checkpoints(&self.checkpoints) {
             // The writer of the next one may have removed it.
             let Ok(bytes) = std::fs::read(&path) else {
@@ -156,42 +156,37 @@ impl Latest {
             let Ok(r) = sim::checkpoint::read_bytes(&bytes) else {
                 continue;
             };
-            let mut reader = LogReader {
+            drop(bytes);
+            // Only its tree is needed, not the records it was read from, which are as large.
+            let (tree, root) = (r.tree, r.root);
+            drop((r.blobs, r.rejected));
+            let reader = || LogReader {
                 path: self.log.clone(),
-                at: r.root.log,
+                at: root.log,
             };
-            let from = match first_part(&mut reader, r.root.record, end) {
-                // The log no longer holds what follows an older one: the newest has to do.
-                Err(_) if newest.is_some() => break,
-                from => from?,
+            // The log may no longer hold what follows an older one.
+            let Ok(Some(at)) = first_part(&mut reader(), root.record, end) else {
+                continue;
             };
-            let reader = LogReader {
-                path: self.log.clone(),
-                at: r.root.log,
-            };
-            let edge = || {
-                let (closed, kept) = (self.closed.clone(), self.kept.clone());
-                match found.base {
-                    Some(_) => {
-                        let words = redactions.clone();
-                        Edge::based(&r.tree, &self.header, (closed, kept), words, found)
-                    }
-                    None => Edge::new(&r.tree, &self.header, closed, kept),
+            if Edge::first_whole(at, anchor) > found.newest {
+                continue;
+            }
+            let (closed, kept) = (self.closed.clone(), self.kept.clone());
+            let state = tree.to_state();
+            drop(tree);
+            let edge = match found.base {
+                Some(_) => {
+                    let words = redactions.clone();
+                    Edge::based(state, &self.header, (closed, kept), words, found)
                 }
+                None => Edge::new(state, &self.header, closed, kept),
             };
-            if from.is_some_and(|at| Edge::first_whole(at, anchor) <= found.newest) {
-                return Ok((edge(), reader, r.root.record));
-            }
-            if newest.is_none() {
-                newest = Some((edge(), reader, r.root.record));
-            }
+            return Ok((edge, reader(), root.record));
         }
-        newest.ok_or_else(|| {
-            Ended::Fault(Refusal {
-                name: "checkpoint-none-good",
-                detail: "none that the history could go on from".into(),
-            })
-        })
+        Err(Ended::Fault(Refusal {
+            name: "history-apart",
+            detail: "no checkpoint is from before the newest minute that is stored".into(),
+        }))
     }
 }
 
