@@ -26,6 +26,7 @@ use crate::kinds::defined;
 use crate::pose::{Quat, Support, Vec3};
 use crate::rules::json;
 use crate::sync::{Copy, Descent, read_hashes, read_records, wire};
+use crate::tree::F_SCALE;
 use crate::world_model::{Audience, Kind, plain, takes};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1903,6 +1904,14 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     let at = link.and_then(|l| owners.get(&l));
                     wanted.extend(at.map(|(at, _)| (*at, openings::F_DOORWAYS)));
                 }
+                // A door made larger with its opening.
+                Op::Set {
+                    node: Ref::Node(id),
+                    field: F_SCALE,
+                    ..
+                } => {
+                    wanted.insert((*id, F_SCALE));
+                }
                 _ => {}
             }
         }
@@ -2406,6 +2415,13 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
             } => {
                 shown_now.insert(*node, text_of(Some(to)));
             }
+            Op::Set {
+                node,
+                field: F_SCALE,
+                to,
+            } => {
+                hangs_now.insert((*node, F_SCALE), to.clone());
+            }
             Op::Set { node, field: 7, to } => {
                 hangs_now.insert((*node, openings::F_HANGS), to.clone());
                 if read_id(to).is_ok() {
@@ -2480,8 +2496,17 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         let links: Vec<Id> = h.owned.iter().filter(stays).map(|o| o.link).collect();
         let door = |link: Id| {
             let d = crate::edit::hanging(&hung, &hangs_now, &gone, link)?;
-            let moved = moves.contains(&d) || matches!(d, Ref::New(_));
-            Some((ref_text(d), d == at, moved))
+            let was = match d {
+                Ref::Node(id) => nodes.get(&id).and_then(|h| h.fields.get(&F_SCALE)),
+                Ref::New(_) => None,
+            };
+            let now = hangs_now.get(&(d, F_SCALE)).or(was);
+            Some(openings::Hung {
+                door: ref_text(d),
+                itself: d == at,
+                moves: moves.contains(&d) || matches!(d, Ref::New(_)),
+                sizes: [was, now].map(openings::size),
+            })
         };
         let was = h.fields.get(&openings::F_DOORWAYS);
         let now = fields.get(&(at, openings::F_DOORWAYS));

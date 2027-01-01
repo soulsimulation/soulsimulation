@@ -40,6 +40,7 @@ import {worldCameraRenderRoots} from '../camera/WorldCameraRenderRoots.ts';
 import {SoulFlight,followShot} from '../camera/WorldSoulFlight.ts';import {WorldRtsCamera,forwardWheel,loadInside} from '../camera/WorldRtsCamera.ts';import {FramePacer} from '../drawing/frame-pacing.ts';
 import {createWorldAtmosphere} from '../light/WorldAtmosphere.ts';
 import {seeTo} from '../atmosphere/sky-depth.ts';
+import {lookedFrom} from '../gen-mesh/lazy-assets.ts';
 import {SpectatorSpeechLayer,speechFromTalk,speechFromEdge,channelChip,type SpectatorSpeech,type EdgeSpectatorMessage} from '../speech/WorldSpectatorSpeech.ts';
 import {WorldFadingLayer,parseFadeOverride,fadingFromEdge,beamedOut,leavingBeams,type FadingState} from '../people/WorldFading.ts';
 import {renderEyes,renderOverhead,renderMap} from '../camera/WorldSnapshots.ts';
@@ -1316,7 +1317,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       const nativeLoads=carryPageAt(loadAtUs,loadPast?.bodies??nativeBodyEntities(),past.current?loadPast?.parts??null:undefined);
       entityLayer.followGround(past.current?loadAtUs:null);entityLayer.nativeTransportPoses(nativeLoads?.loads??{});{const held=loadPast?.things(shown.current.entities,loadAtUs),then=v2History()?.things;entityLayer.pastThings(then?then.at(past.current?loadAtUs:null,entityLayer,loadPast,held,nativeLoads?.loads):held,then?.upTo);}
       (window as unknown as {__soulsCarry?:CarryPageFrame|null}).__soulsCarry=nativeLoads;
-      entityLayer.applyEdge(context.current.sim.edge??[],shown.current?.tick??-Infinity);if(!holdDraw||warmFrame){seeTo(camera,entityLayer.viewEnd);entityLayer.streamFrom(camera.position,soulPlaces,soulThings);entityLayer.itemPoses(shown.current.entities);entityLayer.update(step,now,geometry.group);people?.heldAgain();}placeThrown(looksNow); // (every picture this frame shows is in the scene now: #12206)
+      entityLayer.applyEdge(context.current.sim.edge??[],shown.current?.tick??-Infinity);if(!holdDraw||warmFrame){seeTo(camera,entityLayer.viewEnd);lookedFrom(camera);entityLayer.streamFrom(camera.position,soulPlaces,soulThings);entityLayer.itemPoses(shown.current.entities);entityLayer.update(step,now,geometry.group);people?.heldAgain();}placeThrown(looksNow); // (every picture this frame shows is in the scene now: #12206)
       // PERF-LOAD: the built layer's first update runs under the card and its programs (scatter and kit pools, creatures,
       // atmosphere: ~0.3 s of links on the first drawn frame) link in parallel before any frame draws them
       if(warmLayer===2){warmLayer=0;const done=()=>{programsPending=false;arrivalMark('programs-linked');};void compileInitialPrograms().then(done,done);}else if(warmLayer===1)warmLayer=2;  // compiled on the next frame, not in the update's task  // no-ops unless this is a new (entity) world

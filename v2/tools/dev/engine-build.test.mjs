@@ -2,7 +2,7 @@
 // shared key is put into another checkout's target without building, and a dead builder's lock is taken over.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,6 +46,8 @@ test('an add-on of one\'s own does not count, loose or committed; a shipped one 
   const released = engineKey(co);
   addon('sunday storm*', '// storm\n'); addon('fog', '// fog\n');
   assert.deepEqual([ownAddons(co).sort(), engineKey(co)], [['fog', 'sunday storm*'], released], 'loose');
+  const has = (text) => spawnSync('git', ['cat-file', '-e', execFileSync('git', ['hash-object', '--stdin'], { cwd: co, input: text, encoding: 'utf8' }).trim()], { cwd: co }).status === 0;
+  engineTrees(co, { whole: true }); assert.deepEqual([has('// rain\n'), has('// fog\n'), has('// storm\n')], [true, false, false], 'git\'s store gets nothing of one\'s own by it');
   commit('mine');
   assert.deepEqual([ownAddons(co).sort(), engineKey(co)], [['fog', 'sunday storm*'], released], 'committed, on top of the release');
   assert.equal(engineTrees(co, { whole: true }).v2, git(co, 'rev-parse', 'HEAD:v2'), 'whole, as a kit names them');

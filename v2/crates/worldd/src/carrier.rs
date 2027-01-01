@@ -668,10 +668,11 @@ pub fn settle(
 }
 
 /// After a start: every thing on a course in `live` is handed to the slots with its course as the log left it, its home
-/// its own loop's first station; the steered ones are returned.
+/// its own loop's first station; the steered ones are returned. The world's own node is no thing and is not asked: its
+/// field of [`F_SEAT_COURSES`]' number is the date of its sky ([`replica::sky::F_SKY_DATE`]), which a start would empty.
 pub fn restore(live: &Tree, slots: &mut Slots) -> R<BTreeSet<Id>> {
     let mut steered = BTreeSet::new();
-    let mut stack = vec![live.root()];
+    let mut stack = live.children(live.root()).unwrap_or(&[]).to_vec();
     while let Some(h) = stack.pop() {
         stack.extend(live.children(h).unwrap_or(&[]).iter().copied());
         let Some(n) = live.node(h) else { continue };

@@ -258,6 +258,26 @@ fn i11801_an_opening_of_a_house_goes_with_its_door() {
         assert!(words.contains("a door hangs in this opening"), "{words}");
     }
     assert_eq!(s.wall(owner), was, "nothing was written");
+    // Made wider with its door as much larger, as a house made larger whole does; the door alone is not.
+    let wide = |rows_of: &[Value]| {
+        let mut row = rows_of.to_vec();
+        let Value::Uint(width) = row[5] else {
+            panic!("a width")
+        };
+        row[5] = Value::Uint(width * 5 / 4);
+        Value::Array(row)
+    };
+    let Some(Value::Array(stood)) = all.iter().find(of).cloned() else {
+        panic!("its row")
+    };
+    let size = |to: i64| set(hung.door.unwrap(), replica::tree::F_SCALE, int(to));
+    let (why, _) = s.refuses("wider alone", &[rows(owner, wide(&stood))]);
+    assert_eq!(why, "edit.door-in-it");
+    let larger = [rows(owner, wide(&stood)), size(1_250_000)];
+    s.takes("wider with its door", &larger);
+    assert_ne!(s.wall(owner), was);
+    s.does("as wide as it was", &Asked::Undo);
+    assert_eq!(s.wall(owner), was, "the way back");
     // Its door taken out of it first and then away: the opening stays, and may move or go in the same batch.
     let door = hung.door.unwrap();
     let unhung = [
