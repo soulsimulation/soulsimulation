@@ -680,3 +680,103 @@ fn i12168_the_minutes_of_an_edge_that_ends_stay() {
     ends(&mut a);
     assert!(public(&store) == public(&w.saved(w.parts.len())));
 }
+
+/// A store that asks, after each write that it took, what a viewer is shown then.
+struct Watched<'a> {
+    of: &'a Served,
+    looks: &'a dyn Fn(&str),
+}
+
+impl Store for Watched<'_> {
+    fn get(&self, key: &str) -> archive::R<Option<Object>> {
+        self.of.get(key)
+    }
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> archive::R<String> {
+        let done = self.of.put(key, bytes, when);
+        (self.looks)(key);
+        done
+    }
+    fn list(&self, prefix: &str) -> archive::R<Vec<String>> {
+        self.of.list(prefix)
+    }
+    fn listed(&self, prefix: &str) -> archive::R<Vec<(String, Tag)>> {
+        self.of.listed(prefix)
+    }
+    fn delete(&self, key: &str) -> archive::R<()> {
+        let done = self.of.delete(key);
+        (self.looks)(key);
+        done
+    }
+}
+
+/// A world stopped before midnight starts again after it, and its edge tells of both days at once: between no two writes is
+/// the old day's last minute shown as still for a time whose minute is not stored yet.
+#[test]
+fn i12168_between_two_writes_about_midnight_no_moment_is_told_as_still() {
+    let day = 24 * 60;
+    let w = World::of(day - 15..day + 15);
+    let all = w.parts.len();
+    let whole = w.saved(all);
+    let truth: Vec<(i64, State)> = (w.at.iter())
+        .map(|at| at + 15 * SECOND)
+        .map(|at| (at, shows(&w, &whole, at).expect("it is whole")))
+        .collect();
+    let store = Served::default();
+    let mut a = w.open(&store);
+    for (n, p) in w.parts[..all / 4 + 1].iter().enumerate() {
+        a.push(n as u64, p.clone()).unwrap();
+    }
+    a.publish_open().unwrap();
+    drop(a);
+    w.open(&store).catching_up().unwrap();
+    // The edge has read up to here, twelve minutes after midnight.
+    let to = all - 9;
+    let (writes, shown) = (Cell::new(0), Cell::new(0));
+    let looks = |key: &str| {
+        writes.set(writes.get() + 1);
+        shown.set(0);
+        for (at, is) in &truth[..to] {
+            if let Some(state) = shows(&w, &store, *at) {
+                shown.set(shown.get() + 1);
+                let n = writes.get();
+                assert!(state == *is, "wrong at {at} after write {n}, {key}");
+            }
+        }
+    };
+    let watched = Watched {
+        of: &store,
+        looks: &looks,
+    };
+    let mut a = w.open(&watched);
+    a.catching_up().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    a.follow(rx);
+    tx.send(edge(&w, all / 4 - 3, to).1).unwrap();
+    a.push(0, w.parts[0].clone()).unwrap();
+    assert!(writes.get() > 10 && shown.get() > to - 3, "both days are told of");
+    for (n, p) in w.parts[..to].iter().enumerate().skip(1) {
+        a.push(n as u64, p.clone()).unwrap();
+    }
+}
+
+/// The archiver ends by a refusal while the world goes on, and begins anew a while later or never (#9833): what its edge had
+/// told of stays true, and the day tells of nothing after it.
+#[test]
+fn i12168_an_archiver_that_ends_leaves_no_word_that_grows_wrong() {
+    let w = World::new();
+    let truth = index(&w.saved(w.parts.len()));
+    let store = w.saved(w.parts.len() / 2);
+    let mut a = w.open(&store);
+    a.catching_up().unwrap();
+    let was = says(&index(&store), &truth);
+    let (tx, rx) = std::sync::mpsc::channel();
+    a.follow(rx);
+    let to = w.parts.len() * 3 / 4;
+    tx.send(edge(&w, w.parts.len() / 2 - 9, to).1).unwrap();
+    for (n, p) in w.parts.iter().enumerate().take(5) {
+        a.push(n as u64, p.clone()).unwrap();
+    }
+    assert!(a.push(5, vec![0xff]).is_err(), "a refusal ends it");
+    drop(a);
+    assert!(says(&index(&store), &truth) + 200 < was, "its edge had told");
+}
