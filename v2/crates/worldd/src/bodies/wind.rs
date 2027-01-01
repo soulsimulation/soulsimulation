@@ -105,6 +105,10 @@ impl Ground for WindGround<'_> {
         })
     }
 
+    fn abed(&self, body: Id) -> bool {
+        self.b.slots.held_by(body).is_some() && self.b.slots.stance(body) == Some(Stance::Lie)
+    }
+
     fn clear(&self, p: [i64; 2], lying: bool) -> bool {
         let room = if lying { ROOM_LYING } else { ROOM };
         self.outdoors(p)
