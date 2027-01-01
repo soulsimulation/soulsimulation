@@ -238,7 +238,7 @@ pub fn history_at(
         let mut m = BTreeMap::from([
             (1, id.to_value()),
             (2, Value::Text(n.kind.clone())),
-            (6, Value::Map(n.fields.clone())),
+            (6, Value::Map(BTreeMap::clone(&n.fields))),
         ]);
         m.extend(n.parent.map(|p| (3, p.to_value())));
         m.extend(n.slot.map(|v| (4, Value::Uint(v))));

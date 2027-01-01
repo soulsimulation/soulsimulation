@@ -285,9 +285,6 @@ pub(super) struct Place {
     /// The number after the last part it took since it began, and the furthest it ever took one.
     pub(super) at: u64,
     furthest: u64,
-    /// #12168: one of them had taken all that the world had saved when it started: one that begins anew has made that
-    /// again once it passes `furthest`. Ended before, it has not, however far it comes.
-    caught: bool,
 }
 
 impl Place {
@@ -376,6 +373,12 @@ fn archive_parts(
     a.catching_up()?;
     a.shelf.store.known()?;
     let mut catching = true;
+    // The latest minutes come from a checkpoint meanwhile (`latest.rs`).
+    if let (Some(latest), Some(found)) = (&feed.latest, a.found()?)
+        && let Some(said) = latest.starts(found)
+    {
+        a.follow(said);
+    }
     // A log cut past part 0 feeds parts from the cut's note (#6761): the public history is first brought there from
     // the archive's closed objects, each store call tried until answered, as the parts after it are.
     if !a.is_based() && feed.cut > 0 {
@@ -494,10 +497,10 @@ fn archive_parts(
             0 => viewed.elapsed() >= VIEWS_EVERY,
             _ => feed.place.at >= feed.place.furthest,
         };
-        // One that began anew has caught up where the last one ended, if that one had.
-        let again = feed.place.ended > 0 && due && feed.place.caught;
-        if catching && (again || feed.handover.taken_to().is_some()) {
-            (catching, feed.place.caught) = (false, true);
+        // One that began anew too has caught up only here, not where the last one ended: the world went on meanwhile, and
+        // the past would tell of that time as still.
+        if catching && feed.handover.taken_to().is_some() {
+            catching = false;
             fresh |= a.caught_up()?;
         }
         if fresh && due {
@@ -595,6 +598,8 @@ pub(super) struct Feed {
     /// A placed world's first part in its log: the cut's note, 0 for a log never cut (#6761).
     pub(super) cut: u64,
     pub(super) place: Place,
+    /// What makes the latest minutes while the rest is made again (#12168).
+    pub(super) latest: Option<Latest>,
 }
 
 impl Feed {
@@ -1038,6 +1043,22 @@ pub(super) fn off_machine(
         base,
         cut,
         place: Place::default(),
+        latest: None,
+    };
+    // What makes the latest minutes while an archiver makes the rest again (`latest.rs`).
+    let latest = {
+        let (closed, kept) = (closed_kinds.clone(), kept.clone());
+        |text| Latest {
+            log: dir.join("log"),
+            handover: Arc::clone(&handover),
+            checkpoints: dir.join("checkpoints"),
+            waits: SETTLES,
+            end,
+            header: built.header.clone(),
+            closed,
+            kept,
+            text,
+        }
     };
     let archive = if let Some(base) = fork_base {
         // The opened archive's base is this one: `fork_archive_base` read the stored head's base, as the open does.
@@ -1049,7 +1070,13 @@ pub(super) fn off_machine(
         // one stays (#10936).
         let from = sim::checkpoint::First::default();
         origin = Some(from.clone());
+        let latest = latest(Some(Arc::clone(&text)));
         let mut opens = asking(again.clone(), move || {
+            // Its open makes the history again: the lists say first what they may not tell of, in the folder too.
+            let edge = |store: &Again, found| {
+                store.known()?;
+                Ok(latest.starts(found))
+            };
             let mut a = Archiver::open_based_keeping(
                 again.clone(),
                 "",
@@ -1057,6 +1084,7 @@ pub(super) fn off_machine(
                 words.redactions(),
                 closed_kinds.clone(),
                 kept.clone(),
+                Some(&edge),
             )?;
             from.let_go();
             archive_bridge(&store, &mut a, &header, first)?;
@@ -1104,6 +1132,7 @@ pub(super) fn off_machine(
         // ends the process by name, as before R17; what may pass is tried again ([`begins_anew`]), and once the archive
         // has been open no refusal of it ends the world (#9833).
         let (header, claimed) = (built.header.clone(), Arc::clone(&claimed));
+        let latest = latest(None);
         let mut opens = asking(again.clone(), move || {
             again.put("header", header.stored(), When::Absent)?;
             let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?
@@ -1123,6 +1152,8 @@ pub(super) fn off_machine(
             }
         };
         let (tx, rx) = channel();
+        let mut feed = feed(rx, false, 0, parts_from);
+        feed.latest = Some(latest);
         let parts = Arc::new(crate::compactor::Parts::new(parts_from));
         let reach = Arc::clone(&parts);
         let publish = move |n| reach.durable.store(n, std::sync::atomic::Ordering::Relaxed);
@@ -1132,7 +1163,7 @@ pub(super) fn off_machine(
             || measures::ARCHIVE.stopped("panicked"),
             archiving(
                 open,
-                feed(rx, false, 0, parts_from),
+                feed,
                 Arc::clone(&text),
                 publish,
                 &STREAM_RETRY_MS,

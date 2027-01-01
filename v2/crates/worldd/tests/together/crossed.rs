@@ -151,8 +151,9 @@ fn i12146_a_yes_ends_ones_own_offer_of_something_else() {
     assert_eq!(times(&run, "souls:activity-started"), 1);
     assert_eq!(members(&run, ring), [soul(2), soul(1)]);
     // Once that dance is over a yes to the offer that ended is refused, as to any that was taken back.
+    // #12053: one leaves, and it is over for the other as well.
     a.act("activity:leave", Some(ring), &[]).expect("left");
-    b.act("activity:leave", Some(ring), &[]).expect("left");
+    assert_eq!(run.lefts(), 2, "over for both");
     let late = b.act("activity:accept", Some(pairs), &[]);
     assert!(
         late.as_ref().is_err_and(|r| r.contains("offer-withdrawn")),

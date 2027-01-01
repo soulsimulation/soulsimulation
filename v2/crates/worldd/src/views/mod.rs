@@ -604,7 +604,7 @@ fn node(n: &NodeState) -> Value {
     let mut m: std::collections::BTreeMap<u64, Value> = [
         (1, Value::Text(n.kind.clone())),
         (4, audience(n.audience)),
-        (5, Value::Map(n.fields.clone())),
+        (5, Value::Map(std::collections::BTreeMap::clone(&n.fields))),
     ]
     .into();
     m.extend(n.parent.map(|p| (2, p.to_value())));

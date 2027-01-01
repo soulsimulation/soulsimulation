@@ -8,6 +8,7 @@ import {setCarryHeading,type CarryHeading} from './carry-heading.ts';
 import type {CarryObservation,RecordedCarry} from './recorded-carry.ts';
 import type {CarryGrips} from './source/carry-record.ts';
 import {underBetween,underOf,type Under,type Unders} from '../things/plate-thing.ts';
+import type {NodeRec} from './source/source.ts';
 export type CarryHands={left:[number,number,number];right:[number,number,number]};
 // assignment describes the adapter's unlabelled-pair drawing choice, never a native left/right fact.
 export type NativeCarryBody={body:string;crew:string;load:string;grip:string;phase:string;sinceUs:number;untilUs?:number;hands:CarryHands;order:[number,number];weight:number;assignment:Omit<DrawingAssignment,'order'>;preparing?:boolean;/** the underside of the flat piece each hand is on (hands-under.ts) */under?:Unders};
@@ -48,17 +49,22 @@ const carrySays=(source:CarriedParts,byBody:ReadonlyMap<string,string>,entity:st
 const carriersIn=(source:CarriedParts,byBody:ReadonlyMap<string,string>)=>new Set([...source.recorded.carriers()].flatMap(body=>byBody.get(body)??[]));
 /** The same for a window of the past, from its own record of the holds: the page's knows nothing of that time (takes.ts `Frame.carries`). */
 export const pastCarries=(source:CarriedParts,byBody:()=>ReadonlyMap<string,string>)=>():CarryHeading=>{const by=byBody(),some=carriersIn(source,by);return(entity,at)=>some.has(entity)?carrySays(source,by,entity,at):null;};
+/** #11169: whether a thing goes on a course of its own (a boat, a cart somebody drives), or stands in or on one that does: the page
+ *  draws it where the course has it (bridge.ts `things`), not where its record last put it down. Not what a body in it holds. */
+const isBody=(n:NodeRec)=>!!n.soul||/:(body|humanoid)(@|$)/.test(n.kind);
+function goesAlong(records:RecordedCarry,n:NodeRec,at:number,held:ReadonlySet<string>){let goes=false;for(let on:NodeRec|null=n,k=0;on&&k<32;k++){if(isBody(on)||held.has(on.id))return false;goes||=!!on.course;on=on.parent===null?null:records.nodeAt(on.parent,at);}return goes;}
 export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:CarriedParts|null=current):CarryPageFrame|null{
  if(!source)return null;const records=source.recorded,loads:Record<string,NativePose>={},bodies:Record<string,NativeCarryBody>={},observations=records.observations(at),errors:string[]=[],proven=new Set<string>(),ambiguous=new Set<string>();
  if(records.error)errors.push('carry-record:'+records.error);
  // Static construction parts keep their recorded quaternion too; the actual furnished piece path stays untouched.
+ const held=new Set(observations.filter(o=>o.grips.phase!=='souls:released').map(o=>o.grips.load));
  for(const n of records.loadNodesAt(at,new Set(observations.map(o=>o.grips.load)))){const id=n.id;
-  if(n.soul||/:(body|humanoid)(@|$)/.test(n.kind))continue;
+  if(isBody(n)||goesAlong(records,n,at,held))continue;
   const pose=records.pose(id,at);if(pose){loads[layerDraws(n)&&n.origin?n.origin:entityId(id)]=pose;proven.add(id);}
  }
  const depicted=[...observations,...records.retiring(at).map(grips=>({grips,members:null,pose:records.pose(grips.load,at),at}))];
  for(const o of depicted.sort((a,b)=>Number(a.grips.phase==='souls:released')-Number(b.grips.phase==='souls:released'))){const g=o.grips;if(!o.pose){errors.push('load-frame:'+g.load);continue;}
-  const n=records.nodeAt(g.load,at);if(!n){errors.push('load-node:'+g.load);continue;}loads[layerDraws(n)&&n.origin?n.origin:entityId(g.load)]=o.pose;
+  const n=records.nodeAt(g.load,at);if(!n){errors.push('load-node:'+g.load);continue;}if(g.phase==='souls:released'&&goesAlong(records,n,at,held))continue;loads[layerDraws(n)&&n.origin?n.origin:entityId(g.load)]=o.pose;
   const released=g.phase==='souls:released';
   if(!released&&!o.members){errors.push('crew-members:'+g.crew);continue;}
   if(!released&&(o.members!.length!==g.holds.length||o.members!.some(m=>!g.holds.some(h=>h.body===m.body))))errors.push('crew-contacts:'+g.crew);

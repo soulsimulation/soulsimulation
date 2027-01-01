@@ -13,6 +13,13 @@
 //! as text frames, when the agent's socket was given it, each intent the agent sent while it was open with the phase
 //! of its answer (I4's own: the envelope gains no field), the agent's interim notes (#3781) and its close. No other
 //! socket is told anything.
+//!
+//! A message waits in the directory until its Soul's agent answers it, however long that is away: its frame then says
+//! `"waits":true`, and a client that knows this says so as it connects ([`HEADER`]). Given to one that does not, read or
+//! not, it ends 15 minutes later ([`run`] tells the directory): that client lets it go by itself then. A client that
+//! knows waiting and signs in before that end has it wait again. The page is told which as the message is given:
+//! `{"mail": {"id", "state": "picked", "ends": 900}}` (seconds), or `"waits": true`. The page may take a message back
+//! ([`take_back`]).
 //! Nothing here makes an agent act.
 
 use std::collections::VecDeque;
@@ -32,6 +39,17 @@ use crate::token::Grant;
 
 /// How often the open messages are read: a message reaches a reader within about this long.
 pub const POLL: Duration = Duration::from_secs(1);
+/// The header an agent's client says [`HEADER_WAITS`] in as it connects, beside `souls-client`, when it knows that a
+/// message may wait for hours.
+pub const HEADER: &str = "souls-mail";
+pub const HEADER_WAITS: &str = "waits";
+/// How long after it was given to a client that did not say so a message ends, seconds (the directory's `OPEN_MOST_S`).
+pub const ENDS_S: u64 = 15 * 60;
+/// What a message's frame says while it waits for its Soul with no end. Inside
+/// a JSON text a quote is escaped, so no message's words read as this.
+pub const WAITS: &str = "\"waits\":true";
+/// The longest list of grants the open messages are asked for (the directory's `BODY_MOST`); over it, all are.
+pub const HERE_MOST: usize = 4096;
 /// The longest answer read from the directory.
 const ANSWER_MOST: usize = 4 << 20;
 /// The longest frame passed on: a close, or a prayer or an answer (G11; the directory reads at most 40,000 bytes).
@@ -241,9 +259,21 @@ pub async fn run(gw: Arc<Gateway>) {
             continue;
         }
         if let Some(mb) = gw.mailbox.get()
-            && let Some(lines) = http(mb, "GET", "/v1/mailbox/open", "", "", "").await
+            && let Some(lines) =
+                http(mb, "GET", "/v1/mailbox/open", "", "", &gw.agents_here()).await
         {
-            gw.post_mail(read_open(&lines));
+            // An end is asked for again at the next read, while the directory says the message waits still.
+            for (grant, id, waits) in gw.post_mail(read_open(&lines)) {
+                let body = match waits {
+                    true => format!(r#"{{"id":"{id}",{WAITS}}}"#),
+                    false => format!(r#"{{"id":"{id}"}}"#),
+                };
+                let soul = grant.to_text();
+                let _ = http(mb, "POST", "/v1/mailbox/ends", &soul, "", &body).await;
+                if waits {
+                    gw.mailbox_wake.notify_one(); // read again at once: the client has not been given it yet
+                }
+            }
         }
         tokio::select! {
             _ = tokio::time::sleep(POLL) => {}
@@ -394,8 +424,8 @@ pub const PUT_MOST: usize = 2000;
 /// for one of those grants, put in the directory's mailbox. The page is answered `{"sent": {"id"}}`, or `{"sent":
 /// {"refused": name}}`: `not-yours` for a grant its token does not hold, `mail-form` for empty or long words,
 /// `no-mailbox` with none set, `busy` over the socket's [`Slots`] (#6585), `not-taken` when the directory did not take
-/// it. A refusal decided at once is returned, for the socket to send; the directory's answer comes on `reply`. Its
-/// words are never logged.
+/// it, `mail-full` when as many wait for that Soul as may. A refusal decided at once is returned, for the socket to send;
+/// the directory's answer comes on `reply`. Its words are never logged. `take <grant>\n<id>` is [`take_back`].
 pub fn on_view_text(
     gw: &Arc<Gateway>,
     slots: &mut Slots,
@@ -403,6 +433,9 @@ pub fn on_view_text(
     text: &str,
     reply: mpsc::Sender<String>,
 ) -> Option<String> {
+    if let Some((of, id)) = text.strip_prefix("take ").and_then(|t| t.split_once('\n')) {
+        return take_back(gw, slots, grants, (of, id), reply);
+    }
     let refused = |name: &str| format!(r#"{{"sent":{{"refused":"{name}"}}}}"#);
     let (to, words) = text.strip_prefix("put ").and_then(|t| t.split_once('\n'))?;
     let answer = match Grant::parse(to) {
@@ -434,9 +467,61 @@ pub fn on_view_text(
                 gw.mailbox_wake.notify_one();
                 format!(r#"{{"sent":{b}}}"#)
             }
+            Some(b) if b == r#"{"refused":"mail-full"}"# => refused("mail-full"),
             _ => refused("not-taken"),
         };
         let _ = reply.try_send(answer);
+    });
+    None
+}
+
+/// The owner takes back message `id`, put for the grant `of` and not answered yet: closed `failed`, `taken-back`, told to
+/// every page that watches the grant as any close is, and to the agent's socket that was given it as `{"taken": {"id"}}`
+/// (a client that does not know the frame passes it over). Otherwise the page is answered `{"take": {"id",
+/// "refused": name}}`: `not-yours`, `no-mailbox` or `busy` as a put is, `over` for a message closed already, `not-taken`
+/// with no answer from the directory.
+fn take_back(
+    gw: &Arc<Gateway>,
+    slots: &mut Slots,
+    grants: &[Grant],
+    (of, id): (&str, &str),
+    reply: mpsc::Sender<String>,
+) -> Option<String> {
+    if !id_like(id) {
+        return None;
+    }
+    let id = id.to_owned();
+    let refused = move |id: &str, name: &str| {
+        Some(format!(r#"{{"take":{{"id":"{id}","refused":"{name}"}}}}"#))
+    };
+    let Some(grant) = Grant::parse(of).filter(|g| grants.contains(g)) else {
+        return refused(&id, "not-yours");
+    };
+    if gw.mailbox.get().is_none() {
+        return refused(&id, "no-mailbox");
+    }
+    let Some(held) = slots.take(gw) else {
+        return refused(&id, "busy");
+    };
+    let gw = gw.clone();
+    tokio::spawn(async move {
+        let _held = held;
+        let Some(mb) = gw.mailbox.get() else { return };
+        let close =
+            format!(r#"{{"close":{{"id":"{id}","state":"failed","outcome":"taken-back"}}}}"#);
+        let soul = grant.to_text();
+        let why = match http(mb, "POST", "/v1/mailbox/close", &soul, "", &close).await {
+            Some(b) if b.contains("\"closed\":true") => {
+                gw.closed_mail(grant, &id);
+                gw.taken_back(grant, &id);
+                return gw.tell_watchers(&grant.key(), close);
+            }
+            Some(_) => "over",
+            None => "not-taken",
+        };
+        if let Some(said) = refused(&id, why) {
+            let _ = reply.try_send(said);
+        }
     });
     None
 }

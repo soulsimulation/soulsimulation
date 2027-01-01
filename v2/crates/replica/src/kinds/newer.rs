@@ -4,14 +4,14 @@
 //! word is refused by name and never runs with the word passed over: the word may be a limit.
 //!
 //! The record's bytes and its full name are never changed. Only the entry in memory is: an unknown section is left out
-//! of it (nobody is to use half of one), as are `crew` and `roams` with a key they don't have; and [`KEY`] says which of
+//! of it (nobody is to use half of one), as are `crew`, `roams` and `vehicle` with a key they don't have; and [`KEY`] says which of
 //! its acts and roles are refused, and for which word. An activity is named by the hash of its kind's roles, so the
 //! words of a role stay in it.
 //!
 //! A new definition is never read this way: it is refused for the same word ([`super::defined::read_new`]).
 
 use super::act_words::{ACT_WORDS, STAGE_WORDS};
-use super::defined::{ANY_EFFECT_WORDS, EFFECT_WORDS, words_known};
+use super::defined::{ANY_EFFECT_WORDS, EFFECT_WORDS, driven, words_known};
 use crate::rules::json::Value as Json;
 
 /// Where an entry in memory says what of it is refused: `{"forms": {<act>: <word>}, "roles": {<role>: <word>}, "words":
@@ -231,8 +231,8 @@ fn odd(v: &Json, words: &[&str], at: &str) -> Option<String> {
     Some(format!("{at}.{word}"))
 }
 
-/// Takes out of `entry` each section that is none of `sections`, and `crew` and `roams` when they have a key they don't
-/// have here, and gives the words by where they stand.
+/// Takes out of `entry` each section that is none of `sections`, and `crew`, `roams` and `vehicle` when they have a key they
+/// don't have here, and gives the words by where they stand.
 pub(super) fn sections_out(entry: &mut Json, sections: &[&str]) -> Vec<String> {
     let Json::Obj(all) = entry else {
         return Vec::new();
@@ -243,6 +243,7 @@ pub(super) fn sections_out(entry: &mut Json, sections: &[&str]) -> Vec<String> {
             k if !sections.contains(&k) => Some(k.to_owned()),
             "crew" => odd(v, &super::crew::KEYS, "crew"),
             "roams" => odd(v, &super::roams::KEYS, "roams"),
+            "vehicle" => odd(v, &driven::KEYS, "vehicle").or_else(|| driven::other_ground(v)),
             _ => None,
         };
         let keep = word.is_none();
@@ -576,6 +577,18 @@ mod tests {
                     "",
                 ),
                 "crew.lift_mm",
+            ),
+            (
+                table(r#" "vehicle": {"ground": "level", "tows": 1},"#, "", ""),
+                "vehicle.tows",
+            ),
+            (
+                table(
+                    r#" "vehicle": {"speed_mm_s": 1000, "ground": "ice"},"#,
+                    "",
+                    "",
+                ),
+                "vehicle.ground",
             ),
             (
                 table("", r#", "lent": {"slot": "top"}"#, ""),

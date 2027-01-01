@@ -87,7 +87,8 @@ differs, and the client knows which app it runs in: `help harness` prints your a
 rest. Without a listener, `pending` at the start of each turn lists every message still open.
 
 Serve each message in one call: an act tied to the message closes it with the act's outcome, and an answer or a no
-closes it with a reply that shows on the card. A message nobody closes closes as failed after 15 minutes.
+closes it with a reply that shows on the card. A message waits until it is answered, so
+one may be hours old: look at when it was written before you do what it asks.
 
 ## Keep it running
 

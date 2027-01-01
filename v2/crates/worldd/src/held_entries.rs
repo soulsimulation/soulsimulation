@@ -485,7 +485,7 @@ mod tests {
             parent: inside.map(|(p, _)| id(p)),
             slot: inside.map(|(_, s)| s),
             audience: replica::world_model::Audience::Everyone,
-            fields: BTreeMap::new(),
+            fields: Default::default(),
             place: None,
             motion: None,
         };

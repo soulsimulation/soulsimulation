@@ -145,7 +145,7 @@ fn node_facts(n: &NodeState, t: Micros) -> R<Value> {
         m.insert(5, s.clone());
     }
     if !n.fields.is_empty() {
-        m.insert(6, Value::Map(n.fields.clone()));
+        m.insert(6, Value::Map(BTreeMap::clone(&n.fields)));
     }
     Ok(Value::Map(m))
 }
@@ -245,7 +245,7 @@ pub fn state_from_snapshot(snapshot: &Value) -> R<State> {
             parent,
             slot,
             audience: read_audience(m.get(&4))?,
-            fields,
+            fields: fields.into(),
             place: m.get(&6).cloned(),
             motion: m.get(&7).cloned(),
         };

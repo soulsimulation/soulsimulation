@@ -31,8 +31,12 @@ impl Engine {
                 return self.drive_act(live, c, slots, town, (a, t, ask), now);
             }
             let by = (Cause::Intent(a.id), Actor::Soul(a.soul));
-            let e = crate::carrier::act(live, slots, ask, a.body, a.target, &a.params, now, by)
-                .map_err(|r| crate::carrier::aground(live, &self.entries, a.target, r))?;
+            let entries = &self.entries;
+            let about = crate::hulls::About { entries, town };
+            let e = crate::carrier::act(
+                live, about, slots, ask, a.body, a.target, &a.params, now, by,
+            )
+            .map_err(|r| crate::carrier::aground(live, entries, a.target, r))?;
             if let Some(t) = a.target {
                 self.steered.insert(t);
             }

@@ -353,7 +353,7 @@ A seated member of a role near its thing (`places: {"in": "here", "within_mm"}`:
 guest, #7943) keeps its links when it stands up off its seat while it stays in
 the thing's place within `within_mm` (the role's place as its part reads it: the same place, measured from what the
 thing stands on), so it may stand to use something there and sit back down (its join again keeps the one link it
-holds). It loses them when it goes beyond that, told at the thing `souls:activity-ended` why `souls:out-of-reach`, by
+holds). It loses them when it goes beyond that, told alone, at its own body, `souls:activity-ended` why `souls:out-of-reach`, by
 its own leave (always accepted, a rise with nothing to rise from), at a calendar entry's end (#7911), or when its Soul
 is away the two minutes above, as a seated one is stood up then. A restart reads such a member back from the links
 its body holds. Any other present body that leaves such a place by any other act (its own walk or rise, a form of
