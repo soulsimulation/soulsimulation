@@ -55,8 +55,19 @@ test('#7924: a shot of a Soul behind a wall is left within a few seconds, before
   const r = await film([wall()]);
   assert.ok(r.on !== null, 'the planner filmed the Soul');
   assert.ok(r.left !== null, 'the shot was left');
-  assert.ok(r.left! - r.on! >= EMPTY.hold && r.left! - r.on! < EMPTY.hold + 1 && r.left! - r.on! < MIN_CUT, `left ${(r.left! - r.on!).toFixed(2)} s after it began`);
-  assert.deepEqual([...r.why], ['hidden']);
+  assert.ok(r.left! - r.on! >= EMPTY.gone && r.left! - r.on! < EMPTY.gone + .5 && r.left! - r.on! < MIN_CUT, `left ${(r.left! - r.on!).toFixed(2)} s after it began`);
+  assert.deepEqual([...r.why], ['gone']);
+});
+test('#12300: one who goes down a stair is never followed with an empty floor: the picture is left before nothing of them is seen', async () => {
+  const floor = new THREE.Group(), m = new THREE.Mesh(new THREE.BoxGeometry(60, .1, 60), material); m.position.y = -.05; floor.add(m); floor.updateMatrixWorld(true);
+  const camera = new WorldBroadcast(fakeStage()); camera.hints = eden; await loaded();
+  const inner = camera as unknown as { choice: { key: string } | null }; let on: number | null = null, left: number | null = null, key = '', y = 0;
+  for (let i = 0; i < 20 * 60 && left === null; i++) {
+    const t = i / 60; y = on === null ? 0 : Math.min(0, -(t - on - 3) * .8); const at = Object.fromEntries(Object.entries(frame).map(([id, e]) => [id, id === 'a' ? { ...e, p: [e.p[0], y, e.p[2]] as [number, number, number] } : e]));
+    const s = camera.sample(at, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / 60, [floor]);
+    if (on === null && s && 'planned' in s) { on = t; key = inner.choice!.key; } else if (on !== null && inner.choice?.key !== key) left = t;
+  }
+  assert.ok(left !== null && y < -.5 && y > -1.75, `left with the feet ${(-y).toFixed(2)} m under the floor`);
 });
 
 test('#7924: a shot whose frame is mostly a staircase near the lens is left within a few seconds', async () => {
@@ -104,10 +115,10 @@ test('#7924: the check runs all the time only while the page keeps time (frame-t
   let back = NaN;
   for (let i = 1; i <= 240; i++) if (p.frame(6 + i / 60) && Number.isNaN(back)) back = i / 60;
   assert.ok(back > 0 && back <= PACE.window + .05, `back to 60 fps: open again within the window (${back})`);
-  // a Soul behind a wall on a page at 15 fps: looked at every SLOW_LOOK s (#10945), so left a little later; the gate's state is on the page
+  // a Soul behind a stair near the lens on a page at 15 fps: looked at every SLOW_LOOK s (#10945), so left a little later; the gate's state is on the page
   const g = globalThis as unknown as { __soulsBroadcastEmptyGate?: { paced: boolean; p95Ms: number } };
   const see = WorldRenderedVisibility.prototype.depths; let looks = 0; WorldRenderedVisibility.prototype.depths = function (...a) { looks++; return see.apply(this, a); };
-  const r = await film([wall()], 12, 15).finally(() => { WorldRenderedVisibility.prototype.depths = see; });
+  const r = await film([stair()], 12, 15).finally(() => { WorldRenderedVisibility.prototype.depths = see; });
   assert.ok(r.on !== null, 'the planner filmed the Soul');
   assert.ok(r.left !== null && r.left - r.on! < SLOW_LOOK * 2 + EMPTY.hold + .5, `left ${r.left} s`);
   assert.ok(looks > 0 && looks <= 4 + r.left! / SLOW_LOOK * 2, `${looks} looks in ${r.left} s`);

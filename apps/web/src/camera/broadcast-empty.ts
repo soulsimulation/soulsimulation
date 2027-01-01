@@ -52,6 +52,9 @@ export const EMPTY = {
   /** #7964: the share of a Soul's body points (bodyPoints) in clear sight for it to be seen, and how many Souls in the
    *  frame are looked for (the largest first). */
   clear: .6, look: 4,
+  /** #12300: no picture stands without its people: with less than `trace` of every one filmed in sight for `gone` s it is
+   *  left; at once when one who goes up or down (`climb` m/s) will be gone `gone` s from now (the floor of a stair). */
+  trace: .12, gone: .5, climb: .3,
   /** #7980: a solid in the nearer `short` of the way to the subject, facing the lens (the cosine of its face to the line
    *  of sight at least `facing`: a side wall met edge on is none), over `cover` of the frame's area, stands between the
    *  lens and the subject. #7991: 0.12, not a sixth: an open leaf beside the Soul a fifth of the frame wide and two thirds
@@ -71,7 +74,7 @@ export const EMPTY = {
    *  the director another subject (BroadcastStage.screen). */
   rest: 60,
 };
-export type EmptyWhy = 'near' | 'hidden' | 'wall' | 'none' | 'cover';
+export type EmptyWhy = 'near' | 'hidden' | 'wall' | 'none' | 'cover' | 'gone';
 
 /** #7964: points over a body standing at `p`, `height` tall, as the lens at `eye` sees it: head, chest and hips, each at
  *  its middle and a shoulder's width to either side across the line of sight, each `short` m nearer to the lens. */
@@ -136,17 +139,20 @@ export function emptyWhy(depths: readonly number[], look: number, lead: boolean 
 export class EmptyWatch {
   private key: string | null = null;
   private since: number | null = null;
+  private lost: number | null = null;
   private at = -Infinity;
   /** Whether a measure is due at `now` (seconds). */
   due(now: number): boolean { return now - this.at >= EMPTY.every || now < this.at; }
   update(now: number, key: string, why: EmptyWhy | null): boolean {
     this.at = now;
-    if (key !== this.key) { this.key = key; this.since = null; }
+    if (key !== this.key) { this.key = key; this.since = this.lost = null; }
+    this.lost = why === 'gone' ? this.lost ?? now : null;
     if (!why) { this.since = null; return false; }
     this.since ??= now;
+    if (this.lost !== null && now - this.lost >= EMPTY.gone) return true;
     return now - this.since >= (why === 'none' ? EMPTY.establish : why === 'cover' ? EMPTY.screen : EMPTY.hold);
   }
-  reset(): void { this.key = null; this.since = null; this.at = -Infinity; }
+  reset(): void { this.key = null; this.since = this.lost = null; this.at = -Infinity; }
 }
 
 /** #7924: whether the page keeps time: the p95 of its frame times over the last `window` s is at most `p95` s. The

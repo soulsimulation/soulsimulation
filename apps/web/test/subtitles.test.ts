@@ -6,7 +6,7 @@ import { createDialogueStore, ingestDialogue, type DialogueThread } from '../src
 import { headPlaces, paintSpeakingDot, placeHeads, showSpeech, speakingClock, speakingNow, speakNow } from '../src/speech/dialogue-speaking.ts';
 import { SpectatorSpeechLayer } from '../src/speech/WorldSpectatorSpeech.ts';
 import { alike, COLOURS, coloursFor, SoulColours } from '../src/souls/soul-colours.ts';
-import { arrowOf, besideWords, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, PART_MIN_MS, BEHIND_MS, REST_MS, WAIT_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, addInExchange, type Exchange, type Timed, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/speech/subtitles.ts';
+import { arrowOf, arrowStands, ARROW_MS, besideWords, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, PART_MIN_MS, BEHIND_MS, REST_MS, WAIT_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, addInExchange, type Exchange, type Timed, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/speech/subtitles.ts';
 
 const TICK = 50, sec = (s: number) => Math.round(s * 1000 / TICK);
 const line = (soulId: string, at: number, text: string): Spoken => ({ key: `${soulId}@${at}`, tick: sec(at), soulId, name: soulId, text });
@@ -279,6 +279,10 @@ test('a private talk shows nothing of anybody outside the picture: no name, no d
     const on = new SubtitleStage(); assert.deepEqual(who(show(t, places(CAR), 10.5, on, { followed })), ['kit']);
     assert.deepEqual(show(t, beside, 11, on, { followed })?.up ?? [], [], 'at once'); assert.deepEqual(show(t, places(CAR), 11.5, on, { followed })?.up ?? [], []);
   }
+});
+test('the arrow of a line that stands does not flicker: it changes once the speaker has been elsewhere for a while', () => {
+  let a = arrowStands(undefined, 'right', 0); for (const t of [500, 1000, 1500, 2000]) { a = arrowStands(a, t % 1000 ? null : 'right', t); assert.equal(a.shown, 'right'); }
+  a = arrowStands(a, null, 2500); assert.equal(a.shown, 'right'); assert.equal(arrowStands(a, null, 2500 + ARROW_MS).shown, null);
 });
 test('an arrow only for a speaker as near as a bubble is drawn', () => {
   const away = { seen: false, out: true, side: -1 as const }; assert.equal(arrowOf(at(10, away)), 'left'); assert.equal(arrowOf(at(60, { ...away, near: false })), null);

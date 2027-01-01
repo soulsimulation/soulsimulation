@@ -345,6 +345,10 @@ export class SubtitleStage{
 }
 /** An arrow at the name of a speaker who is outside the picture, as near as a bubble is drawn: the side it is on; else null. */
 export const arrowOf=(place:Place|undefined):'left'|'right'|null=>!place?.out||!place.near?null:place.side<0?'left':'right';
+/** #12300: the arrow of a line that stands: it comes, turns or goes only once that has been so for ARROW_MS (the camera moves, and it would flicker). */
+export const ARROW_MS=1_500;
+export type Arrow={shown:'left'|'right'|null;wish:'left'|'right'|null;since:number};
+export const arrowStands=(was:Arrow|undefined,wish:Arrow['wish'],now:number):Arrow=>!was||now<was.since?{shown:wish,wish,since:now}:wish!==was.wish?{...was,wish,since:now}:now-was.since>=ARROW_MS?{...was,shown:wish}:was;
 /** Looking back this many times faster than the world, a line would stand under a second: no subtitles then. */
 export const TOO_FAST=4;
 
