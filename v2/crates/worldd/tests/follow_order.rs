@@ -1296,3 +1296,98 @@ fn i12134_a_follower_across_a_table_waits_and_goes_on_with_its_leader() {
     let gap = apart(at(&b, id(1)).1, at(&b, id(2)).1);
     assert!(gap <= 1_500_000, "at its gap again: {gap} µm");
 }
+
+/// A bench's place on the open ground, its seat 470 mm up and the point one stands at to sit 450 mm before it.
+fn bench(ground: Id, x: i64, z: i64) -> sim::slots::PlaceAt {
+    sim::slots::PlaceAt {
+        thing: id(50),
+        place: sim::slots::Place {
+            slot: 1,
+            height: 470_000,
+            stand: [0, 450_000],
+        },
+        point: Vec3::new(x, 470_000, z),
+        facing: Quat::IDENTITY,
+        yaw: 0,
+        floor: ground,
+        more: Vec::new(),
+        turns: Vec::new(),
+    }
+}
+
+/// The leader sits down on a bench 2 m from where it stands; then, with it seated, the follower `far` away from it is
+/// told to follow. What the world does in 60 s: how far the follower ends from where its leader's feet are, the most
+/// it moved in a tick, and how the follow ended, if it did.
+fn follows_one_who_sits(far: i64) -> (Bodies, Walks, i64, u64, i64) {
+    let (mut b, ground, _) = world(
+        (false, Vec3::new(0, 0, 10 * M)),
+        (false, Vec3::new(far, 0, 10 * M)),
+        Size::Standard,
+    );
+    b.add_place(bench(ground, 0, 8 * M)).unwrap();
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    walk(&mut b, 11, ground, Vec3::new(0, 0, 8_450_000));
+    while b.moving(id(1)).is_some() {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    let r = b.start(vec![(
+        id(12),
+        Asked {
+            body: id(1),
+            actor: Actor::Soul(id(1)),
+            ask: Ask::Sit { thing: id(50) },
+            fallbacks: vec![],
+        },
+    )]);
+    assert!(r.iter().all(|(_, r)| r.is_ok()), "{r:?}");
+    for _ in 0..100 {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    assert_eq!(b.slots.held_by(id(1)), Some(id(50)), "the leader sits");
+    worldd::orders::accept(&mut b, &follow(BTreeMap::new()), id(2), id(100), now).unwrap();
+    let mut most = 0;
+    for _ in 0..1_200 {
+        let was = at(&b, id(2)).1;
+        tick(&mut b, &mut walks, &mut now, &mut next);
+        most = most.max(apart(was, at(&b, id(2)).1));
+    }
+    (b, walks, now, next, most)
+}
+
+/// Told to follow somebody who sits 30 m off, a Soul walks up to them and stands by them, at its gap; it is not left
+/// standing where it was, "following". When they get up and walk on it goes after them.
+#[test]
+fn a_follower_walks_up_to_a_leader_who_sits_and_goes_on_when_they_get_up() {
+    let (mut b, mut walks, mut now, mut next, most) = follows_one_who_sits(30 * M);
+    let feet = Vec3::new(0, 0, 8_450_000);
+    let gap = apart(at(&b, id(2)).1, feet);
+    println!("{} mm from the one who sits, {} mm the most in a tick", gap / 1000, most / 1000);
+    assert_eq!(ended(&b), None, "the follow goes on");
+    assert!((sim::orders::GAP_LEAST..=2_500_000).contains(&gap), "by them: {gap} µm");
+    assert!(most <= 200_000, "it walked there: {most} µm in a tick");
+    let stood = at(&b, id(2)).1;
+    for _ in 0..200 {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    assert!(apart(stood, at(&b, id(2)).1) <= 20_000, "it stands there");
+    walk(&mut b, 13, at(&b, id(2)).0, Vec3::new(-12 * M, 0, 12 * M));
+    while b.moving(id(1)).is_some() || at(&b, id(1)).1.x > -11 * M {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+        assert!(now < 400_000_000, "the leader gets up and walks there");
+    }
+    for _ in 0..80 {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    assert_eq!(ended(&b), None, "still following");
+    let gap = apart(at(&b, id(1)).1, at(&b, id(2)).1);
+    assert!(gap <= 2_500_000, "after them: {gap} µm");
+}
+
+/// One who already stands by a leader who sits stays where it is.
+#[test]
+fn a_follower_near_a_leader_who_sits_stays_where_it_stands() {
+    let (b, _, _, _, most) = follows_one_who_sits(1_800_000);
+    assert_eq!(ended(&b), None, "the follow goes on");
+    assert!(most <= 20_000, "it did not walk about: {most} µm in a tick");
+}

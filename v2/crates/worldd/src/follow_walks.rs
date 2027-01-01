@@ -21,8 +21,13 @@
 //! third time in a row that no way leads there, or that such a walk is refused or ends by a reason, ends the follow, by
 //! `souls:no-way` or by that reason.
 //!
-//! A follower or leader that stands on no floor (seated, carried across a link) is left as it is: the trail waits
-//! for its leader standing still, as it always has.
+//! A leader in a place that stays where it is (on a bench, in a bed) is walked up to and stayed by: a follower along a
+//! trail that is past its follow's bound from where one stands to get into that place is walked there by the same
+//! planned walk, which stops at its gap. It waits there, and takes the trail up once its leader gets up. Where no way
+//! leads there the follow ends by `souls:no-way`, as above.
+//!
+//! A follower that stands on no floor, and a leader in a place that moves (a ride, a boat) or carried across a link,
+//! are left as they are: the follower waits, standing still, until its leader is on a floor or in a place that stays.
 use std::collections::BTreeMap;
 
 use replica::bodies::Class;
@@ -175,6 +180,21 @@ fn standing(b: &Bodies, body: Id) -> Option<(Id, Vec3)> {
     matches!(m.pose.support, Support::Surface { .. }).then(|| (node_of(m), m.pose.position))
 }
 
+/// Where a follower comes to `leader`, and whether that one is in a place: on a floor, where it stands; along a trail
+/// (not `beside`, a hand held), in a place that stays where it is, where one stands to get into it, on that floor.
+fn led_at(b: &Bodies, leader: Id, beside: bool) -> Option<(Id, Vec3, bool)> {
+    if let Some((node, at)) = standing(b, leader) {
+        return Some((node, at, false));
+    }
+    let c = &b.runner.controller;
+    let held = matches!(c.body(leader)?.pose.support, Support::Slot);
+    let place = b.slots.held_from(c, leader).filter(|_| held && !beside)?;
+    if b.slots.moves(place.thing) {
+        return None;
+    }
+    Some((place.floor, place.walk_end().ok()?, true))
+}
+
 /// Whether paused `follower` has a move or a skill of its own: a walk that is not the world's `walk`, a sit, lie or
 /// rise waiting for its reach, or a skill holding its legs while the world walks nothing for it (one holding only
 /// its hands leaves the follow be).
@@ -299,7 +319,9 @@ impl Walks {
                 continue;
             }
             let (leader, beside) = (kept.leader, kept.beside);
-            let (stood, led) = (standing(b, follower), standing(b, leader));
+            let stood = standing(b, follower);
+            let come = led_at(b, leader, beside);
+            let (led, seated) = (come.map(|l| (l.0, l.1)), come.is_some_and(|l| l.2));
             let here = stood.map(|s| s.0);
             if b.moving(follower) == Some(walk) {
                 // On its leader's floor before its walk is done: the leader came back onto the follower's floor, or
@@ -312,6 +334,9 @@ impl Walks {
                         let gap = apart(f.1, l.1);
                         if beside {
                             gap <= back_in(b) + room(b, follower, leader)
+                        } else if seated {
+                            // Up to one who sits: no nearer than the gap it keeps.
+                            gap <= kept.gap && straight(b, follower, leader, l.1)
                         } else {
                             // #12134: past what stood between them, or its leader has walked on to where it can
                             // follow straight.
@@ -344,7 +369,7 @@ impl Walks {
                     .zip(led)
                     .map(|(f, l)| (l.1, apart(f.1, l.1)))
                     .filter(|(l, gap)| {
-                        *gap > reach && (beside || !straight(b, follower, leader, *l))
+                        *gap > reach && (beside || seated || !straight(b, follower, leader, *l))
                     });
                 if let Some((l, gap)) = out {
                     let stands = apart(l, sent_at) <= MOVED_ON;
@@ -427,10 +452,11 @@ impl Walks {
                 crate::orders::end(b, follower, DISPLACED, now);
                 continue;
             }
-            let (Some(here), Some((node, point))) = (standing(b, follower), standing(b, leader))
+            let (Some(here), Some((node, point, seated))) =
+                (standing(b, follower), led_at(b, leader, beside))
             else {
-                // A leader or follower on no floor (seated, carried across a link): the trail waits for it standing,
-                // as it always has.
+                // A follower on no floor, a leader in a place that moves or carried across a link: the trail waits
+                // for it standing.
                 if paused && crate::orders::unpause(b, follower).is_err() {
                     crate::orders::end(b, follower, DISPLACED, now);
                 }
@@ -440,7 +466,7 @@ impl Walks {
             // (`skills::close::LET_GO`): its leader went where it cannot follow by walking straight (through a door
             // of one floor, round a wall). It is walked after it by the town's route, as onto another floor, before
             // its skill lets go. Not when its last such walk left it this far from a leader that has not moved since.
-            // One along a trail when it is held (#12134).
+            // One along a trail when it is held (#12134), or its leader is in a place, where no trail leads.
             let gap = apart(here.1, point);
             let reach = if beside {
                 skills::close::LET_GO + room(b, follower, leader)
@@ -450,7 +476,7 @@ impl Walks {
             if here.0 == node && gap <= reach {
                 self.within(follower);
             }
-            let out = (beside || b.orders.held(follower))
+            let out = (beside || seated || b.orders.held(follower))
                 && here.0 == node
                 && gap > reach
                 && self
