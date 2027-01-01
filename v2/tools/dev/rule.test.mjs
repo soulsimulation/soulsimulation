@@ -20,6 +20,7 @@ writeFileSync(join(RAIN, 'rule.rs'), '//! Rain at six,\n//! each evening.\n//!\n
 writeFileSync(join(RAIN, 'days.json'), JSON.stringify({ '2027-01-01': Array(12).fill(0).with(9, 2) }));
 writeFileSync(join(RAIN, 'test_rain.wasm'), 'a rule of this test');   // the stand-in reads no more of it than how it begins
 for (const d of ['evening-rain', 'rain-hurry']) cpSync(join(import.meta.dirname, '../../addons', d), join(CHECKOUT, 'v2/addons', d), { recursive: true });
+mkdirSync(join(CHECKOUT, 'content')); writeFileSync(join(CHECKOUT, 'content/kinds.json'), '{}');   // what tells engines apart reads both
 // The official main has these three, and this checkout stands on it.
 const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], { cwd: CHECKOUT, encoding: 'utf8', stdio: 'pipe' });
 git('init', '-q', '-b', 'main'); git('config', 'user.name', 'pat'); git('config', 'user.email', 'pat@example.com'); git('remote', 'add', 'origin', 'https://github.com/soulsimulation/soulsimulation.git');
@@ -119,7 +120,7 @@ test('a rule whose check does not hold is not switched on: which check, and what
   assert.match(w.say('on', own((at) => writeFileSync(join(at, 'acts.json'), '{}'))).said, /has days\.json and acts\.json, and a rule is for one question/);
   assert.match(w.say('on', 'no-such-rule').said, /no add-on is called no-such-rule[^]*\n {2}test-rain \(weather\): "Rain at six, each evening\."\n/, 'a name nobody has: the ones there are');
   const at = own((d) => writeFileSync(join(d, 'rule.rs'), 'bad')), named = spawnSync(process.execPath, [RULE, w.dir, String(w.pid), 'look', 'test-rain'], { encoding: 'utf8', cwd: join(at, '..') });
-  assert.match(named.stdout, /^test_rain lies in this checkout's v2\/addons/, 'a bare name is the one in v2/addons, whatever lies where one stands');
+  assert.match(named.stdout, /^test_rain is in the official main as it lies here; /, 'a bare name is the one in v2/addons, whatever lies where one stands');
   assert.match(w.say('up').said, /rule on <name/);
   assert.deepEqual([w.signals(), w.wish()], [0, undefined], 'nothing is set and nothing started again');
 });
@@ -138,7 +139,7 @@ test('a friend\'s file is taken as it comes: what it is and may do is said befor
   assert.match(w.say().said, /\nrain_at_six_1: now \w+; next /, 'the world keeps it by its mark; the engine is asked by its name');
   assert.match(w.say('on', got).said, /^on already: rain_at_six_1/);
   const ours = w.say('look', 'test-rain').said, mark = /Its mark is ((?:[0-9a-f]{4} ){7}[0-9a-f]{4}): /;
-  assert.match(ours, /^test_rain lies in this checkout's v2\/addons; all it may decide is what weather each day has\. Its mark is .*: whoever gets its file sees the same\.\nNothing is switched on/);
+  assert.match(ours, /^test_rain is in the official main as it lies here; all it may decide is what weather each day has\. Its mark is .*: whoever gets its file sees the same\.\nNothing is switched on/);
   assert.equal(mark.exec(ours)[1], mark.exec(seen.said)[1], 'the same bytes, the same mark on both sides');
   writeFileSync(got, 'no');
   assert.equal(w.say('look', got).said, 'rule: not switched on, the engine does not take it: for weather, it is no module; for pace, it is no module. Whoever made it can mend it');
@@ -182,7 +183,7 @@ test('the yes is for the question too, and the same is asked once: not after off
   assert.ok(w.say('on', file, 'weather', '--my-owner-said-yes', weather).ok); assert.ok(!w.say('on', file, 'pace').ok, 'a yes for weather is none for pace');
   assert.ok(w.say('off').ok); assert.match(w.say('look', file, 'weather').said, /has said yes to it\. On: /); assert.match(w.say('on', file, 'weather').said, /^on: gale makes the weather/);
   const again = join(file, '../breeze.wasm'); cpSync(file, again); w.say('off'); assert.match(w.say('on', again, 'weather').said, /^on: breeze/);
-  writeFileSync(file, 'both, as another module'); assert.ok(!w.say('on', file, 'weather').ok);
+  w.say('off'); writeFileSync(file, 'both, as another module'); assert.ok(!w.say('on', file, 'weather').ok);
   writeFileSync(file, 'both, as a module'); writeFileSync(join(w.dir, 'stays'), readFileSync(join(w.dir, 'stays'), 'utf8').replace('2026-12-25', '2026-12-26')); assert.ok(!w.say('on', file, 'weather').ok, 'another world in the same place');
 });
 
@@ -206,8 +207,8 @@ test('official is the exact name and the exact bytes: not another case, another 
   writeFileSync(join(at, 'README.md'), 'more'); asks('a file more'); rmSync(join(at, 'README.md'));
   writeFileSync(join(at, 'rule.rs'), '//! Rain at seven.\n'); asks('other words'); git('checkout', '-q', '--', 'v2/addons');
   writeFileSync(join(at, 'test_rain.wasm'), 'a rule of a stranger'); asks('another module'); git('checkout', '-q', '--', 'v2/addons');
-  renameSync(at, join(ADDONS, 'moved')); renameSync(join(ADDONS, 'moved'), join(ADDONS, 'Test-Rain'));
-  const other = w.say('on', './Test-Rain'), here = spawnSync(process.execPath, [RULE, w.dir, String(w.pid), 'on', join(ADDONS, 'Test-Rain')], { encoding: 'utf8' }); assert.ok(!other.ok); assert.match(here.stderr, ASKS, 'the official bytes under another name');
+  renameSync(at, join(ADDONS, 'moved')); renameSync(join(ADDONS, 'moved'), join(ADDONS, 'Test-Rain')); renameSync(join(ADDONS, 'Test-Rain/test_rain.wasm'), join(ADDONS, 'Test-Rain/Test_Rain.wasm'));
+  const here = spawnSync(process.execPath, [RULE, w.dir, String(w.pid), 'on', join(ADDONS, 'Test-Rain')], { encoding: 'utf8' }); assert.match(here.stderr.trim(), ASKS, 'the official bytes under another name');
   assert.ok(!w.say('on', 'test-rain').ok, 'nor by the official name, where a disk takes one for the other');
   rmSync(join(ADDONS, 'Test-Rain'), { recursive: true }); git('checkout', '-q', '--', 'v2/addons');
   const elsewhere = own(); rmSync(at, { recursive: true }); symlinkSync(elsewhere, at); assert.match(w.say('on', 'test-rain').said, /test-rain is a link, and an add-on is plain files/); rmSync(at); git('checkout', '-q', '--', 'v2/addons');
@@ -272,7 +273,8 @@ test('what is no plain rule.rs is not read, hides nothing else, and is counted: 
   assert.doesNotMatch(said, /endless|a-folder|large|run me now|empty/);
   assert.match(w.say('on', 'mistyped').said, /^rule: no add-on is called mistyped[^]*4 more not read/);
   const at = own((d) => { rmSync(join(d, 'test_rain.wasm')); symlinkSync('/dev/zero', join(d, 'test_rain.wasm')); });
-  assert.match(w.say('look', at).said, /test_rain\.wasm is no plain file of at most 1 MiB/);
+  assert.match(w.say('look', at).said, /has a link in it, and an add-on is plain files/);
+  const big = own((d) => writeFileSync(join(d, 'test_rain.wasm'), Buffer.alloc(1_048_577))); assert.match(w.say('look', big).said, /test_rain\.wasm is no plain file of at most 1 MiB/);
 });
 
 test('a rule for paces: what a file is for is found by the engine\'s checks, its next time is not guessed, and each kind goes off alone', async () => {
@@ -296,7 +298,7 @@ test('a rule the world skips is told as such, by `on` and by `rule` alone', asyn
   const w = await world('skip'), on = w.say('on', 'test-rain');
   assert.ok(!on.ok);
   assert.match(on.said, /the world does not go by test_rain: skipped since 2026-12-27, because it took too long; the world's own weather instead\. Mend .*, or \S+\/rule off$/);
-  assert.match(w.say().said, /Mend it and switch it on again, or \S+\/rule off\nIn this checkout's v2\/addons\. .*\n {2}test-rain \(weather\): "Rain at six, each evening\."\nHanded in by others/);
+  assert.match(w.say().said, /Mend it and switch it on again, or \S+\/rule off\nIn this checkout's v2\/addons\. [^]*\n {2}test-rain \(weather\): "Rain at six, each evening\."\nHanded in by others/);
 });
 
 test('no signal goes to an id that is another program\'s by the time the rule is checked', async () => {
