@@ -114,7 +114,7 @@ pub(super) fn agreed(
     if members.iter().any(|m| at_own.contains(&m.body)) {
         return Err(refusal(
             NOT_FREE,
-            "one of you is at something of its own; it begins once all of you are free".into(),
+            "one of you is at something of its own; it begins once all of you are free",
         ));
     }
     let Some((asker, others)) = members.split_first() else {
@@ -123,7 +123,7 @@ pub(super) fn agreed(
     let far = |_| {
         refusal(
             "together.too-far",
-            "not all of you are near enough; it begins once you stand together".into(),
+            "not all of you are near enough; it begins once you stand together",
         )
     };
     for m in others {
