@@ -108,3 +108,9 @@ test('a scene no picture is found of is given up, and not gone back to for a min
   assert.equal(at(107, scene('1', ['a', 'b', 'c'], 107), scene('2', ['d', 'e'], 107)), '2'); one.giveUp(['d', 'e'], 110);
   assert.equal(at(111, scene('5', ['a'], 111), scene('1', ['a', 'b', 'c'], 111)), null, 'nobody else: the director has the camera'); assert.equal(at(106 + SCENE.barred, scene('1', ['a', 'b', 'c'], 196)), '1');
 });
+test('one of a scene is left and the rest go on under another number: the picture that has just come stands first, the line is finished, and it takes 12 s at most', () => {
+  const AP = 20, near = (id: string, members: string[]) => ({ id, key: 'soul:' + id, members, place: [0, 0, 0] });
+  const on = (t: number) => t < AP ? [near('1', ['a', 'b', 'c'])] : [near('1', ['a']), near('2', ['b', 'c'])];
+  const went = (talking: (t: number, since: number) => boolean) => { const r = run(40, on, lively, talking); return r.at.indexOf('2') / 2; };
+  assert.deepEqual([went(() => false), went((t) => t < AP + 3), went(() => true)], [AP, AP + 3, AP + 12]);
+});
