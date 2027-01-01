@@ -8,6 +8,7 @@ import type { GrownKind } from './growth/plan.ts';
 import { partOf } from './growth/shapes.ts';
 import { grownPlants, growHere } from './grown-plants.ts';
 import { leavingAs, shapedAbout } from './grown-swap.ts';
+import { surfaceUniforms } from './plant-surface.ts';
 import { sortScene } from './ground-light.ts';
 import { setTextureRenderer } from '../../gen-mesh/texture-budget.ts';
 import type { LookFrameContext } from './registry.ts';
@@ -221,6 +222,7 @@ void test('of the far ones the page draws those it can see, and every other eye 
 
 void test('nothing of a wood is made before the first picture stands; then its plants change a few a picture, the nearest first, and no picture lacks one', async () => {
   const asked: string[] = [], v = view(30), linked = new Set<string>(), wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms)); (v.ctx as { shot: boolean }).shot = false;
+  const town = { since: -Infinity }; (v.ctx as { dt: number }).dt = 0.03; (v.ctx.light as unknown as { baked: unknown }).baked = { userData: { townShadow: town } };
   (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, part: '*', woods: true }];
   const release = setTextureRenderer({ compile: (o: THREE.Object3D) => { o.traverse((x) => { const m = x as unknown as THREE.BatchedMesh & { _colorsTexture: unknown }; if (m.isBatchedMesh) assert.ok(m._colorsTexture, 'its shades are there when its program is asked for'); if (x.name) asked.push(x.name); }); return new Set(); }, properties: { get: (m: THREE.Material) => ({ currentProgram: { isReady: () => linked.has(m.name) } }) } } as never, v.scene, v.ctx.camera as THREE.Camera) as () => void;
   const at = new THREE.Matrix4(), wide = (m: THREE.InstancedMesh | THREE.BatchedMesh, i: number) => { m.getMatrixAt(i, at); return [Math.round(at.elements[12] / 10), Math.hypot(at.elements[0], at.elements[1], at.elements[2])] as const; };
@@ -253,7 +255,12 @@ void test('nothing of a wood is made before the first picture stands; then its p
     assert.ok(v.clay.userData.undrawn); assert.ok(!v.instancer.group.children.some((o) => o.name === 'published plants, leaving'));
     linked.add('grown, far'); for (let i = 0; i < 4000; i++) { p = picture(); assert.ok(all.every((k) => !!p.grown[k] !== !!p.far[k]), 'each once'); if (p.far.some((w) => w > 0)) break; await wait(1); }
     assert.ok(p.far[29] > 0 && p.grown[0] > 0);
+    // their shade comes from the kept maps only when these hold them, and then bit by bit
+    const shade = surfaceUniforms.uPlantNew; for (let i = 0; i < 30; i++) picture(); assert.equal(shade.value, 1, 'the town\'s map still has the published ones');
+    town.since = performance.now(); let steps = 0; for (let was = 1; shade.value; was = shade.value) { picture(); assert.ok(shade.value < was && was - shade.value < 0.05); steps++; } assert.ok(steps > 20);
+    picture(); assert.equal(shade.value, 0);
   } finally { release(); v.undo(); }
+  assert.equal(surfaceUniforms.uPlantNew.value, 0);
   assert.equal(copies(v.clay), 30); assert.ok(!v.clay.userData.undrawn);
 });
 

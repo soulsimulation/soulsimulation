@@ -17,6 +17,8 @@ export const surfaceUniforms = {
   uPlantDust: { value: new THREE.Color('#b0653a') },
   /** Metres the dust reaches up. */
   uPlantDustHigh: { value: 0.5 },
+  /** How little a crown goes by the kept shadow maps yet, 1 to 0: while they still hold the plants it took the place of (grown-plants.ts). */
+  uPlantNew: { value: 0 },
 };
 
 const VERTEX = /* glsl */`attribute vec4 grain;
@@ -136,6 +138,7 @@ diffuseColor.a = opacity;
 const FRAGMENT_PLAIN = /* glsl */`#define SUN_READS 4 /* town-shade.ts */
 varying vec4 vLeaf;
 uniform vec4 uPlant;
+uniform float uPlantNew;
 float plantThin = 0.0;
 vec3 plantGlow = vec3( 0.0 );`;
 /* What SURFACE comes to where a pixel is wider than any of its marks. */
@@ -146,6 +149,13 @@ diffuseColor.a = opacity;
 	diffuseColor.rgb *= mix( 0.98, 0.97, leafy ); plantRough = mix( 0.84, mix( 0.66, 0.34, vLeaf.y ), leafy ); plantThin = vLeaf.x;
 	plantGlow = uPlant.x * pow( max( diffuseColor.rgb, vec3( 0.0 ) ), vec3( 0.8 ) ) * vec3( 0.84, 0.95, 0.78 );
 }`;
+/* Until the kept maps hold the new crowns, these have one even shade, the mean of a crown's leaves: from the maps they would get the shade of the published crown they stand in,
+ * and grow lighter in one picture when that leaves the map. After the page's last word on the sun's shade (shadowmap_pars_fragment). */
+const NEW_PLAIN = /* glsl */`#ifdef LOOK_SUN_SHADE
+float plantSunShade() { return mix( LOOK_SUN_SHADE, 0.45, uPlantNew ); }
+#undef LOOK_SUN_SHADE
+#define LOOK_SUN_SHADE plantSunShade()
+#endif`;
 const RELIEF = /* glsl */`{
 	vec3 plantX = dFdx( - vViewPosition ), plantY = dFdy( - vViewPosition ), plantA = cross( plantY, normal ), plantB = cross( normal, plantX );
 	float plantDet = dot( plantX, plantA ) * faceDirection;
@@ -227,6 +237,7 @@ const surface = (plain: boolean): LookPatch => ({
     && insertShaderText(shader, 'vertexShader', '#include <shadowmap_vertex>', 'transformedNormal = plantNormal;')
     && insertShaderText(shader, 'fragmentShader', '#include <common>', plain ? FRAGMENT_PLAIN : FRAGMENT)
     && insertShaderText(shader, 'fragmentShader', '#include <lights_physical_pars_fragment>', plain ? LIGHT_PLAIN : THROUGH)
+    && (!plain || insertShaderText(shader, 'fragmentShader', '#include <bumpmap_pars_fragment>', NEW_PLAIN, 'before'))
     && insertShaderText(shader, 'fragmentShader', '#include <color_fragment>', plain ? SURFACE_PLAIN : SURFACE)
     && insertShaderText(shader, 'fragmentShader', '#include <roughnessmap_fragment>', 'roughnessFactor = clamp( plantRough, 0.08, 1.0 );')
     && (plain || insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_begin>', RELIEF))

@@ -30,6 +30,7 @@ import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { settlesWith } from '../../gen-mesh/gltf-assets.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { arrivalOver } from '../../start/arrival-marks.ts';
+import { BAKE_REVISION_MS, type TownShadow } from '../SunShadowCache.ts';
 import { BEHIND_MS, behindCard } from './behind-card.ts';
 import { GrowAway } from './growth/away.ts';
 import type { GrownKind, Packed } from './growth/plan.ts';
@@ -426,6 +427,8 @@ class Nearest {
 const GROW_MS = 4;
 /** So long the shadows of both are drawn, while the programs for the new ones are linked. */
 const SHADES_MS = 1500;
+/** Then the crowns go by the kept shadow maps, over so many seconds, once these hold them and not the published ones; no longer than this after the change, ms. */
+const BY_MAPS = 1.5, MAPS_MS = 20_000;
 
 /** One material each: near ones are drawn in one batch, far ones as copies, and a material that serves both changes its program at every draw. */
 type Surfaces = Record<'patterned' | 'near' | 'far', THREE.MeshStandardMaterial>;
@@ -437,8 +440,8 @@ export function grownPlants(): LookFrame {
    *  next picture is drawn from a shared mesh, which is covered already. */
   let scattered: Scattered | null = null, due = 0, shared: THREE.Object3D | undefined;
   /** The change that is under way, the kinds in it, and since when their shadows are awaited. */
-  let turns: Turns | null = null, changing: Kind[] = [], shading = 0, began = false, /** One that came throws shadows at once. */ throws = false;
-  const clear = () => { turns = null; changing = []; shading = 0; began = false; away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); if (surfaces) for (const m of Object.values(surfaces)) m.dispose(); surfaces = null; seen = -1; wanted = null; foreseen = false; scattered?.dispose(); scattered = null; due = 0; shared = undefined; };
+  let turns: Turns | null = null, changing: Kind[] = [], shading = 0, settled = 0, began = false, /** One that came throws shadows at once. */ throws = false;
+  const clear = () => { turns = null; changing = []; shading = settled = 0; surfaceUniforms.uPlantNew.value = 0; began = false; away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); if (surfaces) for (const m of Object.values(surfaces)) m.dispose(); surfaces = null; seen = -1; wanted = null; foreseen = false; scattered?.dispose(); scattered = null; due = 0; shared = undefined; };
   /** Looked for through the whole scene once, not in every frame; again when it has left the scene. */
   let pools: THREE.Object3D | undefined;
   const instancerIn = (scene: THREE.Scene) => { let top: THREE.Object3D | null = pools ?? null; while (top && top !== scene) top = top.parent; if (!top) pools = scene.getObjectByName('entity-instances'); return pools?.userData.instancer as EntityInstancer | undefined; };
@@ -474,7 +477,7 @@ export function grownPlants(): LookFrame {
       return () => { stop(); unask(); clear(); seer = null; const i = instancerIn(scene); if (i) i.revision++; };   // the kept sun shadow is drawn again
     },
     frame(ctx: LookFrameContext) {
-      const { record: { plants }, scene, camera, renderer, light, shot } = ctx;
+      const { record: { plants }, scene, camera, renderer, light, shot, dt } = ctx;
       if (ctx.changed && wanted !== plants.kinds) { if (JSON.stringify(wanted) !== JSON.stringify(plants.kinds)) clear(); wanted = plants.kinds; }
       if (!plants.kinds.length) return;
       seer = camera;
@@ -496,10 +499,13 @@ export function grownPlants(): LookFrame {
       for (const k of kinds.values()) { if (arrivalOver()) k.letCopies(); k.levels(camera.position, ppu, plants.strayPx, within); k.look(); }
       if (!shot) {
         const now = performance.now();
-        if (!turns && !changing.length) { const before = [...kinds.values()].filter((k) => k.state === 'before'); if (before.length && before.every((k) => k.able)) { changing = before; turns = new Turns(before.flatMap((k) => k.change(camera.position)).sort((a, b) => a.away - b.away).map((x) => x.one), now); for (const k of before) k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); } }
+        if (!turns && !changing.length) { const before = [...kinds.values()].filter((k) => k.state === 'before'); if (before.length && before.every((k) => k.able)) { changing = before; surfaceUniforms.uPlantNew.value = 1; turns = new Turns(before.flatMap((k) => k.change(camera.position)).sort((a, b) => a.away - b.away).map((x) => x.one), now); for (const k of before) k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); } }
         if (turns && !turns.step(now)) { turns = null; shading = now; for (const k of changing) k.shade(); instancer.revision++; }
         for (const k of changing) k.follow();
-        if (shading && now - shading > SHADES_MS) { shading = 0; for (const k of changing) { k.settle(); k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); } changing = []; instancer.revision++; }
+        if (shading && now - shading > SHADES_MS) { shading = 0; for (const k of changing) { k.settle(); k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); } changing = []; settled = now; instancer.revision++; }
+        // the page's near square is drawn anew within a moment, a town's map some seconds later
+        const town = light.baked?.userData.townShadow as TownShadow | undefined, { uPlantNew } = surfaceUniforms;
+        if (settled && (town ? town.since > settled : now - settled > 2 * BAKE_REVISION_MS) || settled && now - settled > MAPS_MS) { uPlantNew.value = Math.max(0, uPlantNew.value - Math.min(0.05, dt) / BY_MAPS); if (!uPlantNew.value) settled = 0; }
       }
       if (throws || shown) instancer.revision++; throws = false;   // shown: they were placed while their program was linked, so the kept shadows are still the published plants'
       if (arrivalOver()) away?.forget();
