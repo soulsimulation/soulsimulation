@@ -1362,15 +1362,36 @@ fn a_follower_walks_up_to_a_leader_who_sits_and_goes_on_when_they_get_up() {
     let (mut b, mut walks, mut now, mut next, most) = follows_one_who_sits(30 * M);
     let feet = Vec3::new(0, 0, 8_450_000);
     let gap = apart(at(&b, id(2)).1, feet);
-    println!("{} mm from the one who sits, {} mm the most in a tick", gap / 1000, most / 1000);
+    println!(
+        "{} mm from the one who sits, {} mm the most in a tick",
+        gap / 1000,
+        most / 1000
+    );
     assert_eq!(ended(&b), None, "the follow goes on");
-    assert!((sim::orders::GAP_LEAST..=2_500_000).contains(&gap), "by them: {gap} µm");
+    assert!(
+        (sim::orders::GAP_LEAST..=2_500_000).contains(&gap),
+        "by them: {gap} µm"
+    );
     assert!(most <= 200_000, "it walked there: {most} µm in a tick");
     let stood = at(&b, id(2)).1;
     for _ in 0..200 {
         tick(&mut b, &mut walks, &mut now, &mut next);
     }
     assert!(apart(stood, at(&b, id(2)).1) <= 20_000, "it stands there");
+    let up = b.start(vec![(
+        id(14),
+        Asked {
+            body: id(1),
+            actor: Actor::Soul(id(1)),
+            ask: Ask::Rise,
+            fallbacks: vec![],
+        },
+    )]);
+    assert!(up.iter().all(|(_, r)| r.is_ok()), "{up:?}");
+    for _ in 0..80 {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    assert_eq!(b.slots.held_by(id(1)), None, "the leader is up");
     let ground = at(&b, id(2)).0;
     walk(&mut b, 13, ground, Vec3::new(-12 * M, 0, 12 * M));
     while b.moving(id(1)).is_some() || at(&b, id(1)).1.x > -11 * M {
