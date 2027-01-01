@@ -11,6 +11,22 @@ other body slot is a passenger seat), `steer` (a form of this kind, `who` is `ho
 the drive seat steers), `speed_mm_s` (whole millimetres per second above zero, 30000 at most), `ground` (`level`: ground without doors,
 stairs or ladders; `deep_water`: water deep enough to swim in), and on level ground, optional, `turn_mm` (the radius of its
 tightest bend, whole millimetres, 1000000 at most; its own length when it says none). Its size is `geometry.bounds_mm`, which is required.
+A creator's own kind may hold the section too, for `level` ground and `deep_water`, and is driven by the same rules
+([#11169](https://github.com/soulsimulation/soulsimulation/issues/11169)); it is checked when it is defined, and each fault is
+refused `kind.invalid` by its path, with what to write there. Not together with a `building` section, whose thing stands where
+it is placed. Without the section a thing is sat in and stays where it is put, a chair on wheels too: its steer is refused
+`not-a-carrier`, saying so.
+**Rowed or sailed over deep water** (`v2/crates/worldd/src/carrier.rs`, `hulls.rs`). Its mooring is where it was put down on
+water at least 120 mm deep. Whoever sits in the drive seat steers it to a point (`carrier:steer`): one straight leg, all of its
+width and length clear of the shore, of a pier, of what stands in the water or begins less than 1 m over it, and of other
+boats where they lie; it ends short of what is in its way. How much room there is under a bridge is not looked at, nor a boat
+that is under way: that one counts where it is moored. With less than 2 m to go the steer is refused `no-water-route`, naming
+what is in its way. A boat is at most 80 m long and 80 m wide: a larger kind of a creator's own is refused when it is
+defined, at `geometry.bounds_mm`, and a larger boat's steer `no-water-route`, each saying so. One steer looks at a counted
+amount of water (`LOOKS`), so a very large boat goes less far in one: the largest some 5 m, then
+steer it again. It holds there for two minutes, or is sent back at once (`carrier:land`), and returns to its mooring. Its riders get off at its
+mooring alone: a rise before that is refused `boarding-frame-away`, naming `carrier:land`. A
+restart changes none of this.
 **The form that `steer` names drives** ([#11276](https://github.com/soulsimulation/soulsimulation/issues/11276)), on
 the ground and on the water alike. When its `move` step is made `toward` a thing the form takes, an act of it is the
 steer to that thing: first who may and every need of the form (a motor that runs), then the driving, whose answer is

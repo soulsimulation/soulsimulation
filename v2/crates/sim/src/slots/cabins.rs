@@ -400,7 +400,30 @@ impl Slots {
     /// `boarding-frame-away` unless `thing`, when it moves on a course, stands at its home at `now`: where its riders
     /// rise from it. The refusal says when it is back there.
     pub fn leavable(&self, thing: Id, now: Micros) -> R<()> {
-        self.at_home(thing, now, 0)
+        let mut r = self.at_home(thing, now, 0);
+        if let Err(e) = &mut r
+            && !e.detail.contains("next: ")
+            && self.holds_away(thing, now)
+        {
+            e.detail
+                .push_str("; next: send carrier:land, which takes it back there now, then rise");
+        }
+        r
+    }
+
+    /// Whether `thing`, steered from its home, still stands or is to stand elsewhere before it goes back (#11169): a rider
+    /// can send it home sooner.
+    fn holds_away(&self, thing: Id, now: Micros) -> bool {
+        let Some((t, home)) = self.moving.get(&thing) else {
+            return false;
+        };
+        let now = self.judged(now);
+        let last = t.ends().filter(|(_, at)| at == home);
+        last.is_some_and(|(station, _)| {
+            t.next(now, None, 1)
+                .first()
+                .is_some_and(|stop| stop.station != station)
+        })
     }
 
     /// `boarding-frame-away` unless a seat of `thing` that moves with its cabin (N14) stands at `now` at the stop nearest

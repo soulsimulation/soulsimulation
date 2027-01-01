@@ -9,9 +9,11 @@
 //!
 //! Integer arithmetic only (T4): the loop's 16 directions are a fixed table, no platform `sin` or `cos`.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use super::{Course, Shape, Station};
+use crate::ground::scene::{Solid, wet};
 use crate::ground::{Terrain, Water};
 use replica::effects::{Refusal, read_id};
 use replica::encode::Value;
@@ -424,32 +426,74 @@ impl Steer {
     }
 }
 
+/// `waters` as they are anywhere in `bb` (x and z, µm: least, then most), and no further: a point there lies in the same
+/// ones, and a long shore or a long river is not gone through for each (#11169).
+fn about(waters: &[Water], bb: [i64; 4]) -> Vec<Water> {
+    // The sides of `bb` a point lies beyond. What joins points beyond one side never comes into it, by whatever way.
+    let beyond = |p: Xz| [p[0] < bb[0], p[1] < bb[1], p[0] > bb[2], p[1] > bb[3]];
+    let all = |pts: &[Xz]| (0..4).any(|k| pts.iter().all(|&p| beyond(p)[k]));
+    let mut out = Vec::new();
+    for w in waters {
+        let part = |ring: Vec<Xz>, line: Vec<Xz>| Water {
+            place: w.place,
+            ring,
+            line,
+            width: w.width,
+            level: w.level,
+        };
+        let mut ring: Vec<Xz> = Vec::new();
+        for &p in &w.ring {
+            while let [.., a, b] = ring[..]
+                && all(&[a, b, p])
+            {
+                ring.pop();
+            }
+            ring.push(p);
+        }
+        if !all(&ring) {
+            out.push(part(ring, Vec::new()));
+        }
+        let r = w.width / 2 + 1;
+        for s in w.line.windows(2) {
+            let (a, b) = (s[0], s[1]);
+            let over = |k: usize| a[k].min(b[k]) - r <= bb[k + 2] && a[k].max(b[k]) + r >= bb[k];
+            if over(0) && over(1) {
+                out.push(part(Vec::new(), vec![a, b]));
+            }
+        }
+    }
+    out
+}
+
+/// The box round `a` and `b`, `more` beyond them.
+fn round(a: Xz, b: Xz, more: i64) -> [i64; 4] {
+    [
+        a[0].min(b[0]) - more,
+        a[1].min(b[1]) - more,
+        a[0].max(b[0]) + more,
+        a[1].max(b[1]) + more,
+    ]
+}
+
 /// Whether the hull's middle at (x, z) is on water deep enough to float it, of any of `waters`.
 pub fn floating(waters: &[Water], terrain: Option<&Terrain>, x: i64, z: i64) -> bool {
     floats_at(waters, terrain, x, z).is_some()
 }
 
-/// The level of the water that floats a hull with its middle at (x, z) ([`floating`]), the highest of them.
+/// The level of the water that floats a hull with its middle at (x, z) ([`floating`]), the highest of them: standing
+/// water, or running water within its width.
 pub fn floats_at(waters: &[Water], terrain: Option<&Terrain>, x: i64, z: i64) -> Option<i64> {
     let ground = terrain.and_then(|t| t.height_at(x, z)).unwrap_or(0);
     waters
         .iter()
-        .filter(|w| w.ring.len() >= 3 && inside(&w.ring, [x, z]))
+        .filter(|w| w.level - ground >= FLOAT_DEPTH && wet([*w], [x, z]))
         .map(|w| w.level)
-        .filter(|level| level - ground >= FLOAT_DEPTH)
         .max()
 }
 
-/// The level, µm, of the water that floats a thing with its middle at (x, z) (#11249): standing water, or running water
-/// within its width, at least [`FLOAT_DEPTH`] deep there; the highest where several lie over each other. `None` on dry
-/// ground and in shallower water.
+/// The level, µm, of the water that floats a thing with its middle at (x, z) (#11249): [`floats_at`].
 pub fn level_at(waters: &[Water], terrain: Option<&Terrain>, x: i64, z: i64) -> Option<i64> {
-    let ground = terrain.and_then(|t| t.height_at(x, z)).unwrap_or(0);
-    waters
-        .iter()
-        .filter(|w| crate::ground::scene::wet([*w], [x, z]) && w.level - ground >= FLOAT_DEPTH)
-        .map(|w| w.level)
-        .max()
+    floats_at(waters, terrain, x, z)
 }
 
 /// Where a punt at `from` can row toward `to` in a straight line over water (today's `waterReach`): `to` itself, or the
@@ -465,11 +509,12 @@ pub fn reach(waters: &[Water], terrain: Option<&Terrain>, from: Vec3, to: Xz) ->
         let k = |d: i128| (d * i128::from(s) / i128::from(len)) as i64;
         Vec3::new(from.x + k(dx), from.y, from.z + k(dz))
     };
+    let waters = about(waters, round([from.x, from.z], to, 0));
     let mut ok = 0;
     let mut s = 1_000_000;
     while s <= len {
         let p = along(s);
-        if !floating(waters, terrain, p.x, p.z) {
+        if !floating(&waters, terrain, p.x, p.z) {
             break;
         }
         ok = s;
@@ -480,6 +525,182 @@ pub fn reach(waters: &[Water], terrain: Option<&Terrain>, from: Vec3, to: Xz) ->
     }
     let keep = ok - SHORT_OF_SHORE;
     (keep >= 2_000_000).then(|| along(keep))
+}
+
+/// A hull on the water, for the way it takes ([`reach_whole`]): half its width and half its length, µm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hull {
+    pub half: Xz,
+}
+
+/// What keeps a hull from the way it is to take: the land, the box of that number, or that there is more to look at for
+/// its size than one steer may ([`LOOKS`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shut {
+    Land,
+    Box(usize),
+    Looks,
+}
+
+/// How far a hull stays from what lies ahead of it, and beside a box it passes, µm.
+const CLEAR_AHEAD: i64 = 500_000;
+const CLEAR_BESIDE: i64 = 100_000;
+/// What begins this high over the water or higher (a bridge) shuts no way, µm: how much room those under it need is not
+/// looked at, as before.
+const OVERHEAD: i64 = 1_000_000;
+/// Its lanes, and the points of each, lie this far apart at most, µm.
+const LANE: i64 = 1_000_000;
+/// How much one steer may look at, in points of the water, whatever the hull's size and however far it is to go: all
+/// of it is worked out on the world's clock, while everybody waits. About 10 ms at most (`worldd`'s tests/punts.rs).
+/// Counted, never timed: every copy of a world comes to the same end.
+pub const LOOKS: i64 = 5_000;
+/// So many boxes cost what one of those points does.
+const BOXES: i64 = 8;
+/// So many points of a shore about the way make each look at it cost one more; a piece of a river is as dear as [`PIECE`]
+/// of them.
+const SHORE: i64 = 1_000;
+const PIECE: i64 = 50;
+/// The longest and the widest hull that goes anywhere, µm: one look at so large a one, this far to go, is within
+/// [`LOOKS`]. Whoever makes a kind is told the same ([`replica::kinds::defined::driven`]).
+pub const LARGEST: i64 = replica::kinds::defined::driven::LONGEST_AFLOAT_MM as i64 * 1_000;
+/// Nearer than this a way is none, µm.
+const LEAST: i64 = 2_000_000;
+
+/// [`reach`] for the whole of `hull`, its front ahead (#11169): as far as [`reach`] says, or less where its sides or its
+/// ends would come onto the land first, `tops` with what stands on it (a pier), or against one of `boxes`. What its
+/// side touches where it lies, its own bank and jetty, does not hold it there: a lane that is no water from its middle
+/// on may be so for the hull's length more. Else what shuts the way off. All it looks at is taken from `looks`
+/// ([`LOOKS`]); where they run out its way ends, as it does before the land: never over what was not looked at.
+pub fn reach_whole(
+    (waters, terrain, tops): (&[Water], Option<&Terrain>, Option<&Terrain>),
+    from: Vec3,
+    to: Xz,
+    hull: Hull,
+    boxes: &[&Solid],
+    looks: &Cell<i64>,
+) -> Result<Vec3, Shut> {
+    let d = [to[0] - from.x, to[1] - from.z];
+    let len = (i128::from(d[0]).pow(2) + i128::from(d[1]).pow(2)).isqrt() as i64;
+    let take = |n: i64| {
+        looks.set(looks.get() - n);
+        looks.get() >= 0
+    };
+    if !take(boxes.len() as i64 / BOXES) {
+        return Err(Shut::Looks);
+    }
+    let end = reach(waters, terrain, from, to).ok_or(Shut::Land)?;
+    if end == from {
+        return Ok(from);
+    }
+    let [half, front] = hull.half;
+    // `p` as it lies ahead of the hull's middle and to its side, times `len`; and the point there.
+    let lies = |p: Xz| {
+        let q = [p[0] - from.x, p[1] - from.z].map(i128::from);
+        let d = d.map(i128::from);
+        [q[0] * d[0] + q[1] * d[1], q[1] * d[0] - q[0] * d[1]]
+    };
+    let whole = i128::from(len);
+    let um = |v: i128| (v / whole) as i64;
+    let part = |a: i64, b: i64| um(i128::from(a) * i128::from(b));
+    let ahead = |a: i64| [from.x + part(d[0], a), from.z + part(d[1], a)];
+    let wanted = um(lies([end.x, end.z])[0]);
+    take(wanted / LANE);
+    let mut far = (wanted, Shut::Land);
+    let beside = half + CLEAR_BESIDE;
+    for (n, b) in boxes.iter().enumerate() {
+        if b.y1 <= from.y - FLOAT_DEPTH || b.y0 >= from.y + OVERHEAD {
+            continue;
+        }
+        let ring = b.ring.map(lies);
+        // Most lie wholly to one side of the way, or beyond its end: seen before anything is divided.
+        let side = i128::from(beside + 1) * whole;
+        let past = i128::from(far.0 + front + CLEAR_AHEAD + 1) * whole;
+        if ring.iter().all(|p| p[1] > side)
+            || ring.iter().all(|p| p[1] < -side)
+            || ring.iter().all(|p| p[0] > past)
+        {
+            continue;
+        }
+        let ring = ring.map(|p| p.map(um));
+        let over = |side: i64| within(&ring, side);
+        let Some((near, _)) = over(beside) else {
+            continue;
+        };
+        // One that begins beside or behind its front where it lies holds it only when its middle would go through it.
+        let near = match near > front {
+            true => near,
+            false => match over(0) {
+                Some((a, b)) if a > 0 && b > 0 => a,
+                _ => continue,
+            },
+        };
+        if near - front - CLEAR_AHEAD < far.0 {
+            far = (near - front - CLEAR_AHEAD, Shut::Box(n));
+        }
+    }
+    // The water, all lanes abreast, row by row: so the first row that holds one of them ends it for all.
+    let lanes = 2 * half / LANE + 1;
+    let sides: Vec<Xz> = (0..=lanes)
+        .map(|k| -half + 2 * half * k / lanes)
+        .map(|side| [-part(d[1], side), part(d[0], side)])
+        .collect();
+    let mut afloat = vec![false; sides.len()];
+    let waters = about(
+        waters,
+        round([from.x, from.z], ahead(far.0.max(0)), half + front + LANE),
+    );
+    let shore = |w: &Water| w.ring.len() as i64 + PIECE * w.line.len() as i64;
+    let row = (lanes + 1) * (1 + waters.iter().map(shore).sum::<i64>() / SHORE);
+    let last = far.0 + front;
+    let (mut at, mut next) = (0, 0);
+    while at < last {
+        let [x, z] = ahead(next);
+        // A lane that came to no water yet may still: its side lies at its own bank.
+        let must = next > 0 && at >= 3 * front;
+        if !take(row) {
+            far = (at - front - CLEAR_AHEAD, Shut::Looks);
+            break;
+        }
+        let clear = sides.iter().zip(&mut afloat).all(|(s, afloat)| {
+            let water = floating(&waters, tops, x + s[0], z + s[1]);
+            let held = !water && (*afloat || must);
+            *afloat |= water;
+            !held
+        });
+        if !clear {
+            far = (at - front - CLEAR_AHEAD, Shut::Land);
+            break;
+        }
+        at = next;
+        next = (at + LANE).min(last);
+    }
+    let (far, shut) = far;
+    if far >= wanted {
+        return Ok(end);
+    }
+    let [x, z] = ahead(far);
+    match far >= LEAST {
+        true => Ok(Vec3::new(x, from.y, z)),
+        false => Err(shut),
+    }
+}
+
+/// From where to where along its first axis the four-sided outline `ring` lies within `side` of that axis.
+fn within(ring: &[Xz; 4], side: i64) -> Option<(i64, i64)> {
+    let mut at = Vec::new();
+    for k in 0..4 {
+        let (a, b) = (ring[k], ring[(k + 1) % 4]);
+        if a[1].abs() <= side {
+            at.push(a[0]);
+        }
+        for edge in [-side, side] {
+            if (a[1] < edge) != (b[1] < edge) {
+                let part = i128::from(b[0] - a[0]) * i128::from(edge - a[1]);
+                at.push(a[0] + (part / i128::from(b[1] - a[1])) as i64);
+            }
+        }
+    }
+    Some((*at.iter().min()?, *at.iter().max()?))
 }
 
 /// A course rowed once at [`ROWING`] from `here` through `points` from world time `now`, standing at the last for good.
@@ -689,5 +910,230 @@ mod tests {
             vec![short, from, home],
             "no lap from its home stop"
         );
+    }
+
+    /// #11169: a way over water is a hull's whole width and length, not a line. On a pond 40 m by 12 m a rowing boat goes
+    /// wherever the line went; a boat of 12 m ends with its bow short of the far bank, one wider than a neck stops before
+    /// it, and none goes through what stands in the water or on it; what is under the water or high over it, or lies
+    /// beside its berth, is in nobody's way.
+    #[test]
+    fn a_hull_keeps_clear_with_its_whole_width_and_length() {
+        let m = 1_000_000;
+        let place = Id::new(replica::ids::Scope([0x36; 16]), 1).unwrap();
+        let water = |ring: Vec<Xz>, line: Vec<Xz>, width: i64| Water {
+            place,
+            ring,
+            line,
+            width,
+            level: m,
+        };
+        let pond = water(
+            vec![[0, 0], [40 * m, 0], [40 * m, 12 * m], [0, 12 * m]],
+            Vec::new(),
+            0,
+        );
+        let hull = |wide: i64, long: i64| Hull {
+            half: [wide * 1_000 / 2, long * 1_000 / 2],
+        };
+        let (small, long) = (hull(1_300, 3_200), hull(2_100, 12_000));
+        let go = |w: &Water, from: Vec3, to: Xz, h: Hull, boxes: &[&Solid]| {
+            let looks = Cell::new(LOOKS);
+            reach_whole(
+                (std::slice::from_ref(w), None, None),
+                from,
+                to,
+                h,
+                boxes,
+                &looks,
+            )
+        };
+        let from = Vec3::new(8 * m, m, 6 * m);
+        // The small one, everywhere the line went: to the same place, or short of a bank its bow or its side would touch.
+        for x in 0..=20 {
+            for z in 0..=6 {
+                let to = [2 * m * x, 2 * m * z];
+                let line = reach(std::slice::from_ref(&pond), None, from, to);
+                let whole = go(&pond, from, to, small, &[]);
+                assert_eq!(line.is_some(), whole.is_ok(), "{to:?}: {line:?} {whole:?}");
+                if (2..=18).contains(&x) && (2..=4).contains(&z) {
+                    assert_eq!(whole.ok(), line, "{to:?}");
+                }
+            }
+        }
+        // The long one ends short of the bank by half its length and more, where the line ends 3 m short.
+        let end = go(&pond, from, [60 * m, 6 * m], long, &[]).unwrap();
+        assert!(end.x + 6 * m < 40 * m && end.x > 30 * m, "{end:?}");
+        assert_eq!(go(&pond, from, [8 * m, 60 * m], long, &[]), Err(Shut::Land));
+        // A neck 1.8 m wide between two ponds: a hull narrower goes through, one wider stops before it.
+        let neck = water(
+            vec![
+                [0, 0],
+                [18 * m, 0],
+                [18 * m, 5_100_000],
+                [22 * m, 5_100_000],
+                [22 * m, 0],
+                [40 * m, 0],
+                [40 * m, 12 * m],
+                [22 * m, 12 * m],
+                [22 * m, 6_900_000],
+                [18 * m, 6_900_000],
+                [18 * m, 12 * m],
+                [0, 12 * m],
+            ],
+            Vec::new(),
+            0,
+        );
+        let over = [35 * m, 6 * m];
+        assert_eq!(go(&neck, from, over, small, &[]).map(|p| p.x), Ok(35 * m));
+        let held = go(&neck, from, over, hull(2_100, 3_200), &[]).unwrap();
+        assert!(held.x + 1_600_000 < 18 * m, "{held:?}");
+        // A box across the way at 20 m: in the water it holds it, under it or high over it does not; one beside does not.
+        let solid = |x: [i64; 2], z: [i64; 2], y: [i64; 2]| Solid {
+            ring: [[x[0], z[0]], [x[1], z[0]], [x[1], z[1]], [x[0], z[1]]],
+            y0: y[0],
+            y1: y[1],
+            loose: false,
+            lying: false,
+        };
+        let jetty = |y| solid([20 * m, 21 * m], [0, 7 * m], y);
+        let stands = jetty([0, 2 * m]);
+        let end = go(&pond, from, over, small, &[&stands]).unwrap();
+        assert_eq!(end.x, 20 * m - 1_600_000 - CLEAR_AHEAD);
+        let low = jetty([1_700_000, 3 * m]);
+        assert_eq!(go(&pond, from, over, small, &[&low]), Ok(end));
+        for free in [
+            jetty([0, 500_000]),
+            jetty([2 * m, 4 * m]),
+            solid([20 * m, 21 * m], [0, 5 * m], [0, 2 * m]),
+        ] {
+            assert_eq!(
+                go(&pond, from, over, small, &[&free]).map(|p| p.x),
+                Ok(35 * m)
+            );
+        }
+        // At its berth: the jetty its side lies against is left along it and away from it, never through it.
+        let berth = solid([m, 15 * m], [6_600_000, 8 * m], [0, 2 * m]);
+        for (to, free) in [
+            (over, true),
+            ([10 * m, 2 * m], true),
+            ([9 * m, 11 * m], false),
+        ] {
+            let r = go(&pond, from, to, small, &[&berth]);
+            assert_eq!(r.is_ok(), free, "{to:?}: {r:?}");
+        }
+        assert_eq!(
+            go(&pond, from, [8 * m, 11 * m], small, &[&berth]),
+            Err(Shut::Box(0))
+        );
+        // Running water, drawn as a line and a width: along it, and not out over its bank.
+        let river = water(Vec::new(), vec![[0, 6 * m], [40 * m, 6 * m]], 6 * m);
+        assert_eq!(go(&river, from, over, small, &[]).map(|p| p.x), Ok(35 * m));
+        assert_eq!(
+            go(&river, from, [8 * m, 20 * m], small, &[]),
+            Err(Shut::Land)
+        );
+    }
+
+    /// #11169: what is left of the waters about a place floats a hull there exactly as all of them do: a shore that goes in
+    /// and out of it by every side, and a river that comes through it twice.
+    #[test]
+    fn the_waters_about_a_place_are_the_waters_there() {
+        let m = 1_000_000;
+        let place = Id::new(replica::ids::Scope([0x36; 16]), 1).unwrap();
+        // A shore of 400 points round (0, 0), each as far out as a row of remainders says: 20 to 79 m.
+        let shore: Vec<Xz> = (0..400i64)
+            .map(|k| {
+                let (x, z) = TURN16[(k / 25) as usize];
+                let (u, v) = TURN16[(k / 25 + 1) as usize % 16];
+                let (a, b) = (25 - k % 25, k % 25);
+                let far = 20 + k * k * 7 % 60;
+                let on = |x: i64, u: i64| (x * a + u * b) / 25 * far;
+                [on(x, u), on(z, v)]
+            })
+            .collect();
+        let water = |ring: Vec<Xz>, line: Vec<Xz>, level: i64| Water {
+            place,
+            ring,
+            line,
+            width: 5 * m,
+            level,
+        };
+        let river = vec![
+            [-90 * m, 3 * m],
+            [30 * m, 9 * m],
+            [31 * m, -40 * m],
+            [-90 * m, -30 * m],
+        ];
+        let all = [water(shore, Vec::new(), m), water(Vec::new(), river, 2 * m)];
+        let (mut wet, mut dry, mut fewer) = (0, 0, 0);
+        for at in 0..64i64 {
+            let least = [(at % 8 * 20 - 80) * m, (at / 8 * 20 - 80) * m];
+            let bb = [least[0], least[1], least[0] + 13 * m, least[1] + 17 * m];
+            let near = about(&all, bb);
+            fewer += usize::from(near.iter().map(|w| w.ring.len()).sum::<usize>() < 200);
+            for i in 0..=13 {
+                for k in 0..=17 {
+                    let (x, z) = (bb[0] + i * m, bb[1] + k * m);
+                    let there = floats_at(&all, None, x, z);
+                    assert_eq!(floats_at(&near, None, x, z), there, "({x}, {z}) in {bb:?}");
+                    *(if there.is_some() { &mut wet } else { &mut dry }) += 1;
+                }
+            }
+        }
+        assert!(
+            wet > 1_000 && dry > 1_000 && fewer > 40,
+            "{wet} {dry} {fewer}"
+        );
+    }
+
+    /// #11169: however large a hull is and however far it is to go, one look takes no more than what is left to look at, and
+    /// where that runs out the way ends as before a shore. So a small one goes as far as it is asked to, the largest that is
+    /// steered at all goes 5 m, and a long spit in its way, seen or not reached, is never under it.
+    #[test]
+    fn a_steer_looks_at_no_more_than_it_may_whatever_its_size() {
+        let m = 1_000_000;
+        let place = Id::new(replica::ids::Scope([0x36; 16]), 1).unwrap();
+        // A sea 3 km by 2 km with a spit 1 m wide, as thin as rows 1 m apart never miss, across all but 100 m of it, 900 m ahead.
+        let sea = Water {
+            place,
+            ring: vec![
+                [0, 0],
+                [1_200 * m, 0],
+                [1_200 * m, 1_900 * m],
+                [1_201 * m + 300_000, 1_900 * m],
+                [1_201 * m + 300_000, 0],
+                [3_000 * m, 0],
+                [3_000 * m, 2_000 * m],
+                [0, 2_000 * m],
+            ],
+            line: Vec::new(),
+            width: 0,
+            level: m,
+        };
+        let from = Vec3::new(300 * m, m, 1_000 * m);
+        let go = |wide: i64, long: i64, to: Xz| {
+            let hull = Hull {
+                half: [wide * m / 2, long * m / 2],
+            };
+            let looks = Cell::new(LOOKS);
+            let sea = std::slice::from_ref(&sea);
+            let end = reach_whole((sea, None, None), from, to, hull, &[], &looks);
+            (end.map(|p| (p.x - from.x) / m), LOOKS - looks.get())
+        };
+        for (wide, long) in [(1, 4), (4, 12), (8, 30), (20, 80), (80, 80)] {
+            for to in [[1_190 * m, 1_000 * m], [1_490 * m, 1_000 * m]] {
+                let (end, took) = go(wide, long, to);
+                let end = end.unwrap_or_else(|why| panic!("{wide} by {long} m: {why:?}"));
+                assert!(took <= LOOKS + wide + 2, "{wide} by {long} m: {took}");
+                let least = if long == 4 { 890 } else { 5 };
+                assert!(
+                    end >= least && end + long / 2 < 900,
+                    "{wide} by {long} m: {end} m"
+                );
+            }
+        }
+        // One that is larger than any that is steered is said to be too much to look at, never to be ashore.
+        assert_eq!(go(200, 200, [1_190 * m, 1_000 * m]).0, Err(Shut::Looks));
+        assert_eq!(LARGEST, 80 * m, "the largest of the above");
     }
 }

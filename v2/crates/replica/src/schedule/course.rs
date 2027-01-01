@@ -192,6 +192,14 @@ pub struct Stopped {
     pub left: Micros,
 }
 
+impl Table {
+    /// The station, and its place, where a track run once comes to stand for good; none for one that goes on and on.
+    pub fn ends(&self) -> Option<(usize, Vec3)> {
+        let last = self.legs.last().filter(|l| l.dur == FOR_GOOD)?;
+        last.stop.map(|station| (station, last.from))
+    }
+}
+
 impl Course {
     /// The fixed table, checked: at least two stations and a positive speed (`track-malformed`), and a stop
     /// reached from any time within `within` (`track-no-stop-within`). A course that says its headings says one for each
