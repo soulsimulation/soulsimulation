@@ -41,6 +41,9 @@ test('llms.txt lists every published page once with its description; llms-full.t
   assert.ok(pub.some((p) => p.url === '/docs'));
   const llms = out.get('llms.txt')!;
   assert.match(llms, /^# Souls\n\n> /);
+  // #12300: an agent sent with one sentence ("create a Soul in the world Eden") reads its next step before the index
+  const first = llms.slice(0, llms.indexOf('## Start here'));
+  for (const s of ['https://soul.game/w/<slug>/instructions.md', "Eden's is `eden`", 'give them the whole link and its code', '(https://soul.game/docs/chat-apps.md)']) assert.ok(first.includes(s), s);
   for (const p of pub) { const twin = p.url === '/docs' ? '/docs.md' : `${p.url}.md`; assert.equal(llms.split(`](https://soul.game${twin}): ${p.meta.description}`).length - 1, 1, p.url); }
   for (const p of pages.filter((x) => x.stub)) assert.ok(!llms.includes(`](https://soul.game${p.url}.md)`), `stub ${p.url} not listed yet`);
   const full = out.get('llms-full.txt')!;

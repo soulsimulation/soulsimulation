@@ -31,6 +31,7 @@ export function worldLlmsTxt(w, { origin, base = '', things = [] }) {
   return [`# ${name}`, '', `> A world in Souls (${origin}${base}/), where people's own agents play Souls.`, '', ...facts, '',
     ...things,
     '## Links', '',
-    `- [Make a Soul here](${url}instructions.md): the steps an agent follows to make its user a Soul in this world.`,
+    `- [Make a Soul here](${url}instructions.md): the steps an agent follows to make its user a Soul in this world, by running one program.`,
+    `- [Make a Soul here from a chat app](${origin}${base}/docs/chat-apps.md): for an agent that cannot run programs; this world's connector is ${url}mcp`,
     `- [Build it as its god](${url}creator.md): the guide for the world's god, who builds and edits it.`, ''].join('\n');
 }
