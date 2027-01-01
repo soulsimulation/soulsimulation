@@ -2419,7 +2419,10 @@ fn a_floor_is_as_far_as_its_nearest_point_never_as_its_record() {
 fn lawn_and_bench() -> [String; 2] {
     let lawn = r#"{"id": "place", "of": "area", "kind": "test", "name": "a lawn",
         "polygon": [[-12000, -12000], [12000, -12000], [12000, 12000], [-12000, 12000]]}"#;
-    [lawn.to_owned(), solid("bench", (21_500, 0), (900, 400), 450)]
+    [
+        lawn.to_owned(),
+        solid("bench", (21_500, 0), (900, 400), 450),
+    ]
 }
 
 /// `body`'s walk to `node`, by intent `id`.

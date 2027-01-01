@@ -602,7 +602,13 @@ fn i10165_a_can_is_not_filled_at_a_dry_barrel() {
     let wet_at = Vec3::new(at1().x + 1_000_000, 0, at1().z + 1_500_000);
     let mut r = Round::new(vec![
         (can, "eden:watering_can", it_at(), count(28, 0), None),
-        (dry, "eden:rain_collector", beside_at(), BTreeMap::new(), None),
+        (
+            dry,
+            "eden:rain_collector",
+            beside_at(),
+            BTreeMap::new(),
+            None,
+        ),
         (wet, "eden:rain_collector", wet_at, count(28, 3_000), None),
     ]);
     r.act(can, "take", &[], 10).act(can, "fill", &[], 20);

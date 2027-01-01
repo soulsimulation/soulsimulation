@@ -98,7 +98,10 @@ pub(super) fn gives(view: &View<'_>, limits: &Limits, node: Id, field: &Name) ->
 pub fn none_to_give(from: Id, field: &Name) -> String {
     let field = field.as_str();
     let field = field.split_once(':').map_or(field, |(_, f)| f);
-    format!("{} has no {field} to give, so nothing would change", show(from))
+    format!(
+        "{} has no {field} to give, so nothing would change",
+        show(from)
+    )
 }
 
 /// What a `no-room` refusal says to do.
@@ -872,11 +875,12 @@ impl Cx<'_> {
             let (from, into) = (self.of(*from), self.of(*into));
             // One that cannot be worked out is refused by its own name, as it is written.
             let (nf, src) = self.named(from, field).ok()?;
-            let dst = self.lands(into, into_field.as_ref().unwrap_or(field)).ok()?;
+            let dst = self
+                .lands(into, into_field.as_ref().unwrap_or(field))
+                .ok()?;
             let has = self.view.amount(from, nf).unwrap_or(src.default);
             if has > src.min.unwrap_or(0) {
-                let scale =
-                    unit_scale(src.unit.as_ref().map(Name::as_str), dst.unit.as_deref())?;
+                let scale = unit_scale(src.unit.as_ref().map(Name::as_str), dst.unit.as_deref())?;
                 let full = dst.max.is_some_and(|m| m.saturating_sub(dst.has) < scale);
                 // A count past the room is `no-room` already, by its own rule.
                 if !full || !matches!(amount, Amount::Room) {
@@ -884,13 +888,25 @@ impl Cx<'_> {
                 }
                 found.get_or_insert_with(|| {
                     let detail = format!("{}; next: {MAKE_ROOM}", no_room(into, amount));
-                    (i, Refusal { name: "no-room", detail })
+                    (
+                        i,
+                        Refusal {
+                            name: "no-room",
+                            detail,
+                        },
+                    )
                 });
                 continue;
             }
             found.get_or_insert_with(|| {
                 let detail = format!("{}; next: use one that has some", none_to_give(from, field));
-                (i, Refusal { name: NOTHING_TO_MOVE, detail })
+                (
+                    i,
+                    Refusal {
+                        name: NOTHING_TO_MOVE,
+                        detail,
+                    },
+                )
             });
         }
         found

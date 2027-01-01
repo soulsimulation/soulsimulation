@@ -427,10 +427,11 @@ impl Bodies {
     /// from there the map knows no way to anywhere.
     fn sets_out_from(&self, body: Id) -> Option<(Id, Vec3)> {
         let c = &self.runner.controller;
-        (c.carried(body).then(|| c.landings().find(|(who, ..)| *who == body)))
-            .flatten()
-            .map(|(_, node, at)| (node, at))
-            .or_else(|| self.pose(body))
+        (c.carried(body)
+            .then(|| c.landings().find(|(who, ..)| *who == body)))
+        .flatten()
+        .map(|(_, node, at)| (node, at))
+        .or_else(|| self.pose(body))
     }
 
     /// #10165: where `body`, whose walk to place `node` (a lawn, a square, a wood, a lake) has ended, is to go on to: what a

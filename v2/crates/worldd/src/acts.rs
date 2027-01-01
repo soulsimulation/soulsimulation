@@ -3020,8 +3020,9 @@ impl Acts {
         (from, field): (Id, &Name),
         now: Micros,
     ) -> Option<String> {
-        let arg = (all.iter())
-            .find_map(|(k, a)| matches!(a, skills::form_runner::Arg::Node(n) if *n == from).then_some(k))?;
+        let arg = (all.iter()).find_map(|(k, a)| {
+            matches!(a, skills::form_runner::Arg::Node(n) if *n == from).then_some(k)
+        })?;
         let select = (entry.get("forms")?.get(form)?.get("takes")?.get(arg)?).get("select")?;
         let kinds: Vec<&str> = match select.get("kind")? {
             Json::Arr(l) => l.iter().filter_map(Json::str).collect(),
