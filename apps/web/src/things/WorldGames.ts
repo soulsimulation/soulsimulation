@@ -8,33 +8,57 @@ const impact=(p:SampledEntity) => {
  const [f,h,r]=STROKE_CONTACT, c=Math.cos(p.yaw), s=Math.sin(p.yaw);
  return [p.p[0]+f*c-r*s,p.p[1]+h,p.p[2]+f*s+r*c];
 };
-/** #12279: a leg of a rally, in seconds from its hit. Nobody knows how long it will be: the next stroke is on record only `ANSWER` before its
- *  hit. So the ball flies evenly for as long as an answer usually takes, and after that hops and rolls on at `SLOW`, never standing in the air. */
-export const SLOW=1.5; // m/s over the ground: the least between two hits up to 3.5 s apart, set before the rest
-const ANSWER=.55, EVEN=1.95, LATEST=3.5-ANSWER, STOPS=1.4, LIES=6, HOPS=[0,1.5,EVEN,2.2,2.36], PULL=3.6, BALL=.075;
-/** A leg as long as nobody has answered it: [the way it has gone, 0 to 1 at the strings opposite, its height over the floor]. */
-function openLeg(length:number,from:number,s:number):[number,number]{
- const slow=Math.min(SLOW,length/LATEST), even=(length-slow*(LATEST+ANSWER-EVEN))/EVEN;
- const late=Math.max(0,s-LATEST), rolls=Math.min(late,STOPS);
- const way=even*Math.min(s,EVEN)+slow*(Math.max(0,Math.min(s,LATEST)-EVEN)+rolls-rolls*rolls/(2*STOPS));
- const n=HOPS.findIndex((_,i)=>i<HOPS.length-1&&s<HOPS[i+1]);
- if(n<0)return [way/length,BALL];
- const t=s-HOPS[n], span=HOPS[n+1]-HOPS[n];
- return [way/length,(n?BALL:from+(BALL-from)*t/span)+PULL*t*(span-t)];
+/** A stroke is recorded 550 ms before contact and may reach a take one tick later.
+ * Both views use the same flight until then, including any bounce already seen. */
+export const SLOW=1.5;
+const ANSWER=.55, LEAD=ANSWER-DT, LONG_RETURN=3.5, LATEST=LONG_RETURN-LEAD, STOPS=1.4, LIES=6;
+const BOUNCE=1.5, BALL=.075, REBOUND=2.3, RISE=.98;
+const CRUISE=1.95, FIRST_RETURN=1.75, EARLIEST=FIRST_RETURN-LEAD, MAX_SPEED=17;
+// On the wider court the fast stretch must leave at most 8.4 m for the earliest half-second answer.
+// That keeps the distance between pictures below 30 cm at 60 Hz, including height changes.
+// Trade cruise speed for rolling speed gradually, preserving distance either side of the transition.
+function travel(length:number,s:number){
+ const slow=Math.min(SLOW,length/LONG_RETURN);
+ const even=Math.max((length-slow*(LONG_RETURN-CRUISE))/CRUISE,(length-8.4)/EARLIEST);
+ const cruise=even>slow?(length-slow*LONG_RETURN)/(even-slow):0;
+ const width=Math.max(0,Math.min(.4,cruise-EARLIEST,LATEST-cruise));
+ const t=Math.min(s,LATEST), rolls=Math.min(Math.max(0,s-LATEST),STOPS);
+ const ramp=width>0?Math.max(0,Math.min(1,(t-cruise+width)/(2*width))):Number(t>=cruise);
+ const fast=Math.min(t,cruise+width)-width*ramp*ramp;
+ const metres=slow*(t+rolls-rolls*rolls/(2*STOPS))+(even-slow)*fast;
+ return {u:metres/length,speed:even+(slow-even)*ramp};
 }
-/** Where the ball of one leg is `s` seconds after `a` hit it towards `b`, null when there is none. `answered`: b's own hit, in seconds after
- *  a's, once it is on record: the ball then goes evenly to the strings, with one bounce on the way. */
+function towards(length:number,known:number,s:number,answer:number){
+ const {u,speed}=travel(length,known), span=answer-known, f=(s-known)/span;
+ const average=(1-u)*length/span;
+ // Enter the last half second at the current speed when there is room to recover.
+ // The slope of f*(1-f)^2 lies in [-1/3,1]. Leave early volleys and run-outs alone.
+ const linear=known<BOUNCE || answer>LONG_RETURN || average<=SLOW || average>=MAX_SPEED;
+ const change=linear ? 0 : Math.max(3*(average-MAX_SPEED), Math.min(speed-average,3*(average-SLOW)));
+ return u+(1-u)*f+change*span/length*f*(1-f)**2;
+}
+function height(up:number,s:number){
+ if(s<=BOUNCE)return up+(BALL-up)*s/BOUNCE+3.6*s*(BOUNCE-s);
+ // One rebound. A missed ball comes down on the run-out and rolls to a stop.
+ const t=s-BOUNCE;
+ return BALL+Math.max(0,RISE*t*(REBOUND-t));
+}
+/** The ball at s seconds from the hit. A reply bends only the rest of the current arc towards the racket. */
 export function flightAt(a:SampledEntity,b:SampledEntity,s:number,answered?:number):[number,number,number]|null{
  if(!Number.isFinite(s)||s<0||s>(answered??LIES))return null;
  const start=impact(a), end=impact(b), floor=(a.p[1]+b.p[1])/2, length=Math.hypot(end[0]-start[0],end[2]-start[2]), up=start[1]-floor;
+ if(!(length>0) || (answered!==undefined && !Number.isFinite(answered)))return null;
  const put=(u:number,h:number):[number,number,number]=>[start[0]+(end[0]-start[0])*u,floor+h,start[2]+(end[2]-start[2])*u];
- const known=answered===undefined?Infinity:Math.max(0,answered-ANSWER);
- if(s<=known)return put(...openLeg(length,up,s));
- const [u,h]=openLeg(length,up,known), left=answered!-known, t=s-known;
- // where it comes down before the strings: at the place of its first bounce, or a third of the way that is left
- const first=openLeg(length,up,HOPS[1])[0], down=u<first?(first-u)/(1-u)*left:left/3, falls=t<=down;
- const x=falls?t:t-down, span=falls?down:left-down, from=falls?h:BALL, to=falls?BALL:end[1]-floor;
- return put(u+(1-u)*t/left,from+(to-from)*x/span+PULL*x*(span-x));
+ const known=answered===undefined?Infinity:Math.max(0,answered-LEAD);
+ if(answered===undefined||s<=known)return put(travel(length,s).u,height(up,s));
+ const way=towards(length,known,s,answered);
+ // The record has contacts but no volley flag. Intercept the first arc for a very early
+ // answer. Otherwise allow at least 200 ms for the ball to rise from the shared bounce.
+ const join=answered<BOUNCE+.2?known:Math.max(known,BOUNCE);
+ if(s<=join)return put(way,height(up,s));
+ const h=height(up,join), t=s-join, span=answered-join, target=end[1]-floor;
+ const curve=join<BOUNCE ? 1 : Math.max(0,(RISE*(REBOUND-2*(join-BOUNCE))-(target-h)/span)/span);
+ return put(way,h+(target-h)*t/span+curve*t*(span-t));
 }
 /** The leg in the air: the hitter's own once the ball is hit, before that the one that is still arriving (#11834). No future picture is needed. */
 export function exchangeAt(hitter:SampledEntity,receiver:SampledEntity,now:number){

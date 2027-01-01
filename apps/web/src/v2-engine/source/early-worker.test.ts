@@ -129,3 +129,25 @@ test('drawn early, then put by its part into something the page does not draw: i
   w.cut(0, 103, [[id(2), thing(5, 9)]]); await w.until(() => count(w.posts, 'part') === 1);
   assert.deepEqual(w.seen(), ['2:5', '2:-']);
 }));
+
+test('the weather of the whole world is said before its part, though its node lists seats on a course, none of them there; what its part says then is so', () => open(async (w) => {
+  const world = (kind: string) => new Map<number, unknown>([[1, 'souls:world@1'], [4, 0], [5, new Map<number, unknown>([[60, 86400], [75, kind], [88, new Map()]])]]);
+  const sky = (c?: { nodes: readonly { parent: string | null; sky?: Record<number, unknown> }[] }) => c?.nodes.map((n) => [n.parent, n.sky?.[75]]);
+  w.now(0, 101, [[id(0), world('souls:snow')]]); w.told(101);
+  await w.until(() => count(w.posts, 'early') === 1);
+  assert.deepEqual(sky(w.posts.find((p) => p.t === 'early')!.e), [[null, 'souls:snow']]);
+  // another creator's weather came after it within the same half second: the part holds that one, and nothing is drawn over it
+  w.cut(0, 102, [[id(0), world('souls:rain')]]); await w.until(() => count(w.posts, 'part') === 1);
+  const part = w.posts.find((p) => p.t === 'part')!.p!;
+  assert.deepEqual([sky(part), part.early?.nodes, part.early?.removed], [[[null, 'souls:rain']], [], []]);
+}));
+
+test('a ride with a seat on a course waits for its part, also when that seat has just come or just gone', () => open(async (w) => {
+  const ride = (x: number, seats: number) => new Map(thing(x)).set(5, new Map([[88, new Map(seats ? [[0, new Map()]] : [])]]));
+  w.cut(0, 101, [[id(2), ride(1, 1)], [id(3), ride(2, 0)], [id(4), ride(3, 0)]]); await w.until(() => count(w.posts, 'part') === 1);
+  // had a seat, now none; had none, now one; none before and after
+  w.now(1, 102, [[id(2), ride(5, 0)], [id(3), ride(6, 1)], [id(4), ride(7, 0)]]); w.told(101); await w.until(() => count(w.posts, 'early') === 1);
+  assert.deepEqual(w.posts.find((p) => p.t === 'early')!.e!.nodes.map((n) => n.pos[0]), [7]);
+  w.cut(1, 102, [[id(2), ride(5, 0)], [id(3), ride(6, 1)], [id(4), ride(7, 0)]]); await w.until(() => count(w.posts, 'part') === 2);
+  assert.deepEqual(w.seen(), ['2:1', '3:2', '4:3', '4:7', '2:5', '3:6'], 'each once, and none back');
+}));

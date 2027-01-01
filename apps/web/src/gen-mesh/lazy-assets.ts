@@ -15,6 +15,7 @@ import type { Entity, StoredDef } from '@souls/world-compiler';
 import { meshLodAsset, type LodMake } from './mesh-lod.ts';
 import { browserQuality, progressiveNearM } from '../drawing/quality-tier.ts';
 import { whenMarked } from '../start/arrival-marks.ts';
+import { slowLine, turnRank } from '../start/slow-line.ts';
 
 const qs = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
 export const LAZY = !qs.has('shot') && qs.get('assets') !== 'eager';
@@ -133,6 +134,26 @@ const inFlight = new Set<Promise<unknown>>();
 let eager: Set<string> | null = null;            // null: no plan, everything is eager
 const waiting = new Map<string, { start: () => void; at: THREE.Vector3 }[]>();
 const started = new Set<string>();
+/** On a slow line files wait for one another (slow-line.ts), those of the plan too, and the plan was made for where the page opened. Once the card is gone the
+ *  next is what looks largest from where the camera is by then (loadRank). One whose thing isn't built yet comes after those. */
+const places = new Map<string, { thing: THREE.Object3D; size: number; stands: () => boolean }[]>();
+let looking: THREE.Camera | null = null;
+/** Where the page draws from, every frame. */
+export const lookedFrom = (from: THREE.Camera) => { looking = from; };
+/** This thing waits for its file: until assetShown, or until it is taken away. */
+export function waitsFor(sha: string, thing: THREE.Object3D, size: number, stands: () => boolean = () => false) {
+  const all = places.get(sha) ?? [], one = { thing, size, stands }; all.push(one); places.set(sha, all);
+  const gone = () => { thing.removeEventListener('removed', gone); const i = all.indexOf(one); if (i >= 0) all.splice(i, 1); if (!all.length && places.get(sha) === all) places.delete(sha); }; thing.addEventListener('removed', gone);
+}
+const _at = new THREE.Vector3(), _seen = new THREE.Vector3();
+turnRank.of = (file) => {
+  if (!cardGone || !looking) return 0;
+  let rank = 0; const from = looking.position;
+  for (const { thing, size, stands } of places.get(/[0-9a-f]{64}/.exec(file)?.[0] ?? '') ?? []) {
+    thing.getWorldPosition(_at); rank = Math.min(rank, loadRank(size, _at.distanceTo(from), inView(_seen.copy(_at).applyMatrix4(looking.matrixWorldInverse), size / 2, looking.projectionMatrix.elements), stands()));
+  }
+  return rank;
+};
 /** Files some thing stands with: another thing's wait for one of these is over at once. */
 const stands = new Set<string>();
 const camera = new THREE.Vector3(0, 30, 60);
@@ -146,7 +167,7 @@ const shasOf = (d: StoredDef | undefined, distance = 0, scale = 1) => { const a 
 /** Choose the eager GLBs for a snapshot: nearest-first to `centre` until EAGER_BYTES. Returns the loading bar's sizes. */
 export function planEager(snap: { entities: Entity[]; assetBytes?: Record<string, number> }, defOf: (ref: string) => StoredDef | undefined, posOf: (e: Entity) => [number, number] | null, centre: [number, number] = [0, 0], eye?: [number, number], seen?: (e: Entity) => boolean): Record<string, number> {
   // Called once by a new entity layer, before its holders are built. Old loader/worker promises do not own its slots.
-  loadQueue.reset(snap.assetBytes); waiting.clear(); inFlight.clear(); started.clear(); stands.clear(); backgroundReady = false; lateLeft.clear(); latePlaces.clear(); lateUntil = Infinity; plannedBytes = 0;
+  loadQueue.reset(snap.assetBytes); waiting.clear(); places.clear(); inFlight.clear(); started.clear(); stands.clear(); backgroundReady = false; lateLeft.clear(); latePlaces.clear(); lateUntil = Infinity; plannedBytes = 0;
   if (background) { clearTimeout(background); background = null; }
   // lane PERF: with the arrival eye known, rank by how big a thing looks from it: distance from the eye over the thing's
   // size, for things in front (a 60° half-cone towards the centre); things behind the camera come last. Measured on
@@ -190,6 +211,8 @@ export function planEager(snap: { entities: Entity[]; assetBytes?: Record<string
 /** The arrival gate (lane PERF): true while the eager GLBs (nearest the arrival) are not yet drawn, for at most GATE_MS.
  *  ViewerFrame keeps the arrival card (and its byte bar) up meanwhile. Old worlds never plan, so it is always false. */
 const GATE_MS = PHONE ? 3_000 : 30_000;
+/** On a slow line, from when everything else is ready: the largest in view stand by then, and the rest come in the same order without the card. */
+const SLOW_GATE_MS = 8_000;
 const eagerLeft = new Set<string>(); let gateUntil = 0;
 /** #10759: the same for what was placed since the world began, at most LATE_MS after everything else is ready (`ready`; under 2 s with
  *  the frame that takes the card away). How large their files are nobody has said: each counts as UNKNOWN_BYTES of the plan. */
@@ -203,13 +226,13 @@ export const arrivalGate = {
   /** Whether it waits for what was placed since the world began (planLate). */
   late: (): boolean => LAZY && lateLeft.size > 0 && performance.now() < Math.min(gateUntil, lateUntil),
   /** But for these files the card would go now (ViewerFrame). */
-  ready() { if (lateUntil !== Infinity) return; lateUntil = performance.now() + LATE_MS; setTimeout(notifyGate, LATE_MS + 50); },
+  ready() { if (lateUntil !== Infinity) return; if (slowLine()) { gateUntil = Math.min(gateUntil, performance.now() + SLOW_GATE_MS); setTimeout(notifyGate, SLOW_GATE_MS + 50); } lateUntil = performance.now() + LATE_MS; setTimeout(notifyGate, LATE_MS + 50); },
   subscribe(fn: () => void) { gateListeners.add(fn); return () => { gateListeners.delete(fn); }; },
   left: () => [...eagerLeft, ...lateLeft],
 };
 if (typeof window !== 'undefined') (window as unknown as { __arrivalGate?: unknown }).__arrivalGate = arrivalGate;   // probes
 /** A model is in the scene (or its placeholder, when it failed), or its thing went before it came (`there` false): it no longer holds the arrival card. */
-export function assetShown(sha: string, there = true) { if (there) stands.add(sha); const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if (planned && !eagerLeft.size || late && !lateLeft.size) notifyGate(); }   // each for itself: the time of the later ones may be up
+export function assetShown(sha: string, there = true) { places.delete(sha); if (there) stands.add(sha); const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if (planned && !eagerLeft.size || late && !lateLeft.size) notifyGate(); }   // each for itself: the time of the later ones may be up
 /** Whether the card still covers the world (never longer than it may wait at all, for a page that has none). */
 export const covered = () => LAZY && !cardGone && performance.now() < gateUntil;
 /** Whether it may wait for more (planLate). */

@@ -10,6 +10,8 @@ const atLoad = typeof window === 'undefined' ? undefined : (window as unknown as
 export const siteLook = saidOfLook(atLoad);
 /** This page's world, kept at load for the same reason. */
 export const pageWorldId: string | null = typeof atLoad?.worldId === 'string' ? atLoad.worldId : null;
+/** Whether this page draws its world from the new engine's stream (kept from load: the config itself is taken once). */
+export const pageStreams: boolean = typeof (atLoad as { v2Stream?: unknown } | null | undefined)?.v2Stream === 'string';
 
 /** The page's inline config as the response /v1/config would have given, at most once per page (a retry fetches). */
 export function takeInlineConfig(): Promise<Response> | null {

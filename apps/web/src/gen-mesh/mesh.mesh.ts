@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { frameHook, instantiate, loadAsset, loadLevel, type ModelInstance } from './gltf-assets.ts';
 import { levelSource } from './placed-models.ts';
-import { assetShown, deferLoad, isEager, LIGHT_FIRST, noteDeferred, plannedArrivalEye } from './lazy-assets.ts';
+import { assetShown, deferLoad, isEager, LIGHT_FIRST, noteDeferred, plannedArrivalEye, waitsFor } from './lazy-assets.ts';
 import { registerMesh, type MeshBuilder } from './registry.ts';
 import { assetHidden } from '../account/moderation-hidden.ts';
 import { bindMotionModel, isBoat, makeRig, type Gait } from './motion.ts';
@@ -112,7 +112,7 @@ const meshBuilder: MeshBuilder = {
     // G8: a file hidden by moderation is not drawn at all (no request, no placeholder)
     if (assetHidden(make.asset)) return holder;
     const size = Math.max(...ctx.def.size.box) * (ctx.entity.s ?? 1), stands = (sha: string) => sha === make.asset ? variants.has(make.lod1!) && !variants.get(make.lod1!)!.failed : !!variants.get(make.asset)?.inst;
-    const start = (sha: string, target?: THREE.Object3D): Promise<void> => { if (isEager(sha)) return load(sha, target); return new Promise((done) => { holder.add(deferLoad(sha, () => load(sha, target).then(done), frameHook, holder, size, () => stands(sha))); noteDeferred(); }); };
+    const start = (sha: string, target?: THREE.Object3D): Promise<void> => { waitsFor(sha, holder, size, () => stands(sha)); if (isEager(sha)) return load(sha, target); return new Promise((done) => { holder.add(deferLoad(sha, () => load(sha, target).then(done), frameHook, holder, size, () => stands(sha))); noteDeferred(); }); };
     if (make.lod1 && !assetHidden(make.lod1)) {
       const at = new THREE.Vector3(); let tick = Math.floor(phase * 7) % 8;
       const want = (sha: string) => {
