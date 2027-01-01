@@ -356,7 +356,8 @@ function command(seat, words, { onChild, timeoutMs = 120_000 } = {}) {
 /** Runs the yardstick. → the `speed/1` result */
 export async function run({ dir, runs = 10, stepMs = 5000, log = console.error }) {
   const { startOldPage } = await import('../../playtest/arena/new-engine/old-page.mjs');
-  const { pairSeat, seatEnv, CLI } = await import('../../playtest/arena/new-engine/seat.mjs');
+  const { pairSeat, seatClient, seatEnv } = await import('../../playtest/arena/new-engine/seat.mjs');
+  const CLI = (await seatClient()).cli;
   const { mailboxSoul } = await import('../../playtest/arena/new-engine/director.mjs');
   const { resolvePlaywright, browsersPath, launchArgs } = await import('../../playtest/lib/platform.mjs');
   dir = resolve(dir);
