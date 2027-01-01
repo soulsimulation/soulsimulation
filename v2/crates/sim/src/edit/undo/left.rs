@@ -109,16 +109,16 @@ pub struct Stays {
 
 /// Where a thing is, and whether it is in motion there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct At {
-    parent: Option<Id>,
-    slot: Option<u64>,
-    place: Option<Place>,
-    moving: bool,
+pub(super) struct At {
+    pub(super) parent: Option<Id>,
+    pub(super) slot: Option<u64>,
+    pub(super) place: Option<Place>,
+    pub(super) moving: bool,
 }
 
 /// What the fact that a write changes reads as.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Reads {
+pub(super) enum Reads {
     /// Not compared: a thing brought back, a link, and the sky, which has a rule of its own (`super::Sky`).
     Nothing,
     Place(Option<At>),
@@ -131,23 +131,23 @@ enum Reads {
 /// What an edit left of the fact that one write of its inverse changes.
 #[derive(Clone, Debug)]
 pub(super) struct Left {
-    reads: Reads,
+    pub(super) reads: Reads,
     /// The thing's kind then; none for a link.
-    kind: Option<Name>,
+    pub(super) kind: Option<Name>,
     /// The thing and all that was in it, of one that is taken away; and what was in it directly, of one that is moved or
     /// given another entry to borrow.
-    within: BTreeSet<Id>,
+    pub(super) within: BTreeSet<Id>,
     /// Where the write puts a thing back on the open ground, that ground under it as the edit left it.
-    under: Option<Under>,
+    pub(super) under: Option<Under>,
     /// Of a thing that is moved back, what stood on it as the edit left it, without being in it.
-    on: BTreeSet<Id>,
+    pub(super) on: BTreeSet<Id>,
     /// The writes of one number are taken back together or not at all.
-    with: usize,
+    pub(super) with: usize,
 }
 
 /// The height of the open ground at a spot, µm; none where it has no tile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Under(Option<i64>);
+pub(super) struct Under(pub(super) Option<i64>);
 
 impl Left {
     pub(super) fn within(&self) -> impl Iterator<Item = Id> + '_ {
@@ -160,9 +160,9 @@ impl Left {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Kept {
     pub(super) writes: Vec<Write>,
-    left: Vec<Left>,
+    pub(super) left: Vec<Left>,
     /// What was in each thing that was taken away, and is elsewhere by now.
-    within: BTreeMap<Id, Vec<Id>>,
+    pub(super) within: BTreeMap<Id, Vec<Id>>,
 }
 
 impl Kept {
@@ -808,6 +808,25 @@ impl Since {
     pub(super) fn watch(&mut self, ids: impl IntoIterator<Item = Id>) {
         for id in ids {
             self.0.entry(id).or_default().0 += 1;
+        }
+    }
+
+    /// Each fact it knows of, and who changed it.
+    pub(super) fn facts(&self) -> impl Iterator<Item = (Id, (Fact, Actor))> + '_ {
+        let of = |(id, (_, facts)): (&Id, &(usize, BTreeMap<Fact, Actor>))| {
+            let id = *id;
+            let all: Vec<_> = facts.iter().map(|(f, by)| (id, (*f, *by))).collect();
+            all
+        };
+        self.0.iter().flat_map(of)
+    }
+
+    /// Those an earlier run knew, of the things that an edit kept names.
+    pub(super) fn know(&mut self, facts: impl IntoIterator<Item = (Id, (Fact, Actor))>) {
+        for (id, (fact, by)) in facts {
+            if let Some((_, known)) = self.0.get_mut(&id) {
+                known.insert(fact, by);
+            }
         }
     }
 

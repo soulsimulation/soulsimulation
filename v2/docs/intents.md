@@ -471,8 +471,10 @@ where it stepped off.
     An undo takes back what its edit wrote and still reads as the edit left it; what has changed since stays and is
     named (rule 8, #10401). A removed thing comes back with its pending timers, due when they were. An undo is in the
     log as the changes it wrote, so a replay never works it out again. For the question, nothing is written: no part,
-    no log row, no kept answer, and the creator's own mailbox calls it a question, not an edit (#8881). The history is in memory, so a start has none: a creator who edited before it and has no edit since is
-    refused an undo or a redo `undo.before-start` (#10099), whose detail says that those edits stand and are changed by
+    no log row, no kept answer, and the creator's own mailbox calls it a question, not an edit (#8881). The history is in no log entry and no checkpoint; the world files a copy of it, at most 8 MiB and the
+    newest edits first, as `edits.kept` in its folder, and a start goes on with that. Where the file is missing, does
+    not read, or is not of the world as it stands (a build that doesn't know it ran since), a start has none: a
+    creator who edited before it and has no edit since is refused an undo or a redo `undo.before-start` (#10099), whose detail says that those edits stand and are changed by
     hand; `undo.nothing` and `undo.nothing-to-redo` are for one with none at all. A world
     before it refuses the question unread, `intent.edit-not-a-batch`. An undo or a redo may name the edit it means
     (#10541) by its `first` in that list, `{5: 1, 9: first}`: the world turns that one, wherever it is among those

@@ -39,6 +39,7 @@ pub mod follows;
 pub mod handover;
 pub mod held_way;
 pub mod hulls;
+pub mod kept_edits;
 pub mod kept_ways;
 pub mod lines;
 mod locks;

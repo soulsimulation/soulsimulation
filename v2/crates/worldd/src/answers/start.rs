@@ -941,7 +941,18 @@ pub fn start<S: Storage + 'static>(
         cfg.seal_clock.take(),
     )
     .map_err(io)?;
-    let edited_before = edited(&sequences);
+    let edited_before = edited(&sequences, &BTreeMap::new());
+    let (kept_edits, filed) = match cfg.kept_edits.take() {
+        Some(path) => {
+            let fits = |f: &sim::edit::undo::Filed| {
+                // Ahead of the world, or behind an edit that it took since: the history of another course of it.
+                f.version <= world.version() && edited(&sequences, &f.taken).is_empty()
+            };
+            let (keeper, filed) = crate::kept_edits::open(path, zone, fits).map_err(io)?;
+            (Some(keeper), filed)
+        }
+        None => (None, None),
+    };
     let fresh = if cfg.checkpoints.is_some() {
         first.nodes
     } else {
@@ -1083,7 +1094,14 @@ pub fn start<S: Storage + 'static>(
         ways_out: 0,
         ways_gone: false,
         edited: Vec::new(),
-        history: sim::edit::undo::History::of(&kinds).after(edited_before),
+        history: {
+            let history = sim::edit::undo::History::of(&kinds).after(edited_before);
+            match filed {
+                Some(f) => history.going_on(f),
+                None => history,
+            }
+        },
+        kept_edits,
         closed,
         containers,
         creator: edits_of,

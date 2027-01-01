@@ -6470,7 +6470,8 @@ fn i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it() {
         let laid = done(ask(&mut world, set(64)));
         let first = shown(laid);
         drop((s, world));
-        // This build: rows changed until two checkpoints of its own are kept.
+        // This build: rows changed until two checkpoints of its own are kept. With no history filed by the build before.
+        let _ = std::fs::remove_file(w.dir.join("edits.kept"));
         let (s, mut world) = up(this_build(), &["--checkpoint-every", "4096"]);
         // An undo reaches only what was edited since the start: no build ever compares what another kept for its own.
         let got = ask(&mut world, Asked::Undo);

@@ -1828,6 +1828,7 @@ fn serve(args: &[String]) -> R<()> {
     cfg.no_reach = Arc::new(no_reach);
     cfg.place_classes = Some(place_classes);
     cfg.kept_ways = Some(kept_ways);
+    cfg.kept_edits = Some(dir.join(worldd::kept_edits::FILE));
     // #11555: what a creator's acts are tried in, each in a process of its own.
     cfg.tries = this_program().map(|program| worldd::tryout::Base {
         program,

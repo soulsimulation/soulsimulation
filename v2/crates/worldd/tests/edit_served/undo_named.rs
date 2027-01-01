@@ -214,6 +214,7 @@ async fn an_undo_by_name_takes_no_seat_from_under_anybody_nor_twice_nor_half() {
     assert_eq!(stand(), [false, false, true]);
 
     // The third is named, and the world starts again before its undo is sent.
+    super::undo_first::undo_filed(&w, id, 1_000);
     drop((one, other, hand, s));
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 120);
@@ -221,8 +222,8 @@ async fn an_undo_by_name_takes_no_seat_from_under_anybody_nor_twice_nor_half() {
     let mut ws = sign_in(&url, &tokens[0]).await;
     let of = asked_intent(&w, maker, 2_000, ends[0].version, &Asked::UndoOf(third));
     let (got, _) = send(&mut ws, of).await;
-    assert_eq!((got.kind, got.reason.as_str()), (2, "undo.before-start"));
-    assert_eq!(stand(), [false, false, true], "it stands whole");
+    assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
+    assert_eq!(stand(), [false; 3], "that one, and no other");
 }
 
 /// The creator's edits on the world's socket, each asked again while the world has moved on since it was planned.
@@ -496,6 +497,7 @@ fn land_is_taken_out_after_a_start_but_for_what_is_another_by_now_or_stood_on() 
     let built = asks.done(Asked::Batch(ops, None)).names[&1];
     let (sequence, version) = (asks.sequence, asks.version);
     drop((asks, s));
+    let _ = std::fs::remove_file(w.dir.join("edits.kept"));
 
     let s = serve_with(&w, &at, None);
     s.line("listening ", 120);

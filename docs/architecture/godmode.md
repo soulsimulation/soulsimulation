@@ -80,8 +80,8 @@ ordinary edit.
 - **Undo and redo.** `undo` takes back the newest edit, `redo` the newest undo; a new edit clears the redo. An edit
   sent with `--build <name> --step <name>` (or inside a `build start` session) is kept under that build, and
   `undo --build <name>` takes it back step by step. An undo is refused like any edit when a Soul is in the way. Both
-  reach only the edits made since the world last started: for those before it they are refused `undo.before-start`, the
-  edits stand, and a thing is moved, set or removed by its id.
+  go on over a restart of the world, as far as its folder keeps the edits (`edits.kept`, at most 8 MiB). What a world
+  has no record of, as after a move to another machine, is refused `undo.before-start`: the edits stand, and a thing is moved, set or removed by its id.
 - **In flight.** The world checks at most eight of a creator's edits at once; a ninth is refused
   `edit.checker-busy` until answers come back.
 
