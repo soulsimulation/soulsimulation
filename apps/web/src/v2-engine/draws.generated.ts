@@ -10,6 +10,7 @@ export const DRAWS: Readonly<Record<string, Drawing>> = {
   "dance": {"activity":"dance","pose":"dance","whole_body":true,"loop":true,"seated_ok":false,"pair":true,"hold":false},
   "dance_hand_in_hand": {"activity":"dance","pose":"dance","whole_body":true,"loop":true,"seated_ok":false,"pair":true,"hold":true},
   "dine": {"activity":"eat","pose":"eat","whole_body":false,"loop":true,"seated_ok":true,"pair":false,"hold":false},
+  "dip": {"activity":"dips","pose":"dips","whole_body":true,"loop":false,"seated_ok":false,"pair":false,"hold":false},
   "fill": {"activity":"clip:fill","clip":{"clip":"Interact","mode":"loop","body":"stand"},"whole_body":true,"loop":true,"seated_ok":false,"pair":false,"hold":false},
   "fist_bump": {"activity":"fist-bump","pose":"fist-bump","whole_body":false,"loop":false,"seated_ok":true,"pair":true,"hold":false},
   "handshake": {"activity":"handshake","pose":"handshake","whole_body":false,"loop":false,"seated_ok":true,"pair":true,"hold":false},

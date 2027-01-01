@@ -31,13 +31,14 @@ pub struct Never {
 
 /// The moves made with a hand, which reach an arm's length. A look or a wave reaches as far as one sees, and a tool held
 /// in the hand reaches further than the hand. A test holds them to `content/moves`.
-const BY_HAND: [&str; 44] = [
+const BY_HAND: [&str; 45] = [
     "cheer",
     "clap",
     "craft",
     "dance",
     "dance_hand_in_hand",
     "dine",
+    "dip",
     "fist_bump",
     "handshake",
     "high_five",

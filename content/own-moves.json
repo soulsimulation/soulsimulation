@@ -22,14 +22,14 @@
   "engine": ["lie", "rise", "sit"],
   "places": ["brow", "heart", "hip", "mouth"],
   "common": [
-    "bow", "cheer", "clap", "consume", "craft", "dance", "dance_hand_in_hand", "dine", "fill", "fist_bump", "handshake", "high_five", "hold_hand", "hug",
+    "bow", "cheer", "clap", "consume", "craft", "dance", "dance_hand_in_hand", "dine", "dip", "fill", "fist_bump", "handshake", "high_five", "hold_hand", "hug",
     "juggle", "jump", "jumping_jacks", "knock", "listen", "lock", "look", "look_around", "nod", "pass", "play_card", "play_music",
     "point", "pour", "press", "pull_up", "pump", "push_along", "push_ups", "raise_glass", "serve", "shake_head", "shrug", "sing", "sit_ups", "slide", "slump",
     "stargaze", "steer", "stretch", "strike", "stroke", "swing", "swing_round", "tell_story", "touch", "tug", "turn", "wave", "yoga"
   ],
   "common_us": {
     "bow": 1100000, "cheer": 1200000, "clap": 900000, "consume": 2600000, "craft": 4800000, "dance": 800000, "dance_hand_in_hand": 1000000,
-    "dine": 800000, "fill": 4200000, "fist_bump": 800000, "handshake": 2300000, "high_five": 800000, "hold_hand": 1000000,
+    "dine": 800000, "dip": 10500000, "fill": 4200000, "fist_bump": 800000, "handshake": 2300000, "high_five": 800000, "hold_hand": 1000000,
     "hug": 2800000, "juggle": 600000, "jump": 700000, "jumping_jacks": 4200000, "knock": 750000, "listen": 3300000,
     "lock": 800000, "look": 550000, "look_around": 1200000, "nod": 1500000, "pass": 2000000, "play_card": 1500000,
     "play_music": 800000, "point": 800000, "pour": 3700000, "press": 550000, "pull_up": 9700000, "pump": 2100000, "push_along": 3400000,

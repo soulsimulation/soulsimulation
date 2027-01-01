@@ -48,7 +48,9 @@ export type Gesture = { /** The move is a swing (a racket's stroke, where a rall
   touch?: [number, number, number];
   /** #11263: two who greet each other: when the world has them touch, begin to let go and be done (as planned: `end` may be cut), world µs, and where the hands
    *  meet, world metres `[x, y, z]` (bridge.ts `handsMeet`; none in a hug, and while the page has not placed them both). */
-  meets?: { contact: number; leaves: number; end: number; at?: [number, number, number] };
+  meets?: { contact: number; leaves: number; end: number; at?: [number, number, number]; /** #12300: the other hand's own point (`other`), where the thing has one for each. */ other?: [number, number, number] };
+  /** #12300: where the other hand of one whose two hands carry it goes, world mm `[x, z, y]`. */
+  other?: [number, number, number];
   /** #8364: the body's hand slot a take's or a put's reach is on (its hand is named from the body's hands). */
   slot?: number;
   /** #11415: with `touch`, of a thing held off its middle (`Shape`). */
@@ -188,7 +190,10 @@ export function reachAt(at: number, touch: [number, number, number], slot: numbe
  *  reach that start at one moment the reach is the later, whichever is read first: the hand must be at its thing.
  *  #12300: one who hangs by its hands meets the point its move touches, also while it lets go. */
 export function addGesture(gestures: Gesture[], g: Gesture): void {
-  if (g.meets && g.touch && g.activity && HANGS_BY_HANDS.has(g.activity)) g.meets.at = [g.touch[0] / 1000, g.touch[2] / 1000, g.touch[1] / 1000];
+  if (g.meets && g.touch && g.activity && HANGS_BY_HANDS.has(g.activity)) {
+    g.meets.at = [g.touch[0] / 1000, g.touch[2] / 1000, g.touch[1] / 1000];
+    if (g.other) g.meets.other = [g.other[0] / 1000, g.other[2] / 1000, g.other[1] / 1000];
+  }
   let i = gestures.length;
   const later = (x: Gesture) => x.start > g.start || (x.start === g.start && x.activity === REACH && g.activity !== REACH);
   while (i > 0 && later(gestures[i - 1])) i--;

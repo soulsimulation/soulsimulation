@@ -4,19 +4,18 @@
   "owner": "thing",
   "points": {
     "between": { "role": "stand", "at_mm": [0, 0, 0], "yaw_mdeg": 0 },
-    "left_bar": { "role": "grip", "at_mm": [-300, 1200, 0] },
-    "right_bar": { "role": "grip", "at_mm": [300, 1200, 0] }
+    "left_bar": { "role": "contact", "at_mm": [-300, 1225, 0] },
+    "right_bar": { "role": "contact", "at_mm": [300, 1225, 0] }
   },
   "geometry": { "bounds_mm": [700, 1250, 1200] },
   "forms": {
     "dip": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "hand", "free": true }],
+      "needs": [{ "need": "hand", "empty": true, "says": "put_down_first" }],
       "steps": [
         { "step": "walk_to", "point": "between" },
-        { "step": "move", "move": "press", "at": "left_bar" },
-        { "step": "wait", "us": 20000000 }
+        { "step": "move", "move": "dip", "at": "left_bar" }
       ],
       "effects": []
     }
@@ -29,6 +28,7 @@
   },
   "text": {
     "card": "Parallel dip bars at 1.2 m: grip both and lower yourself between them.",
+    "put_down_first": "Put down what you hold first: the bars take both hands.",
     "gym": "gym",
     "parallel_bars": "parallel bars",
     "exercise": "exercise",

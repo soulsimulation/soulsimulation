@@ -117,7 +117,7 @@ export type FrameOpts = { /** #11292: how this body holds the one it hugs (hug-p
   meetUp?: number; shHalf?: number;
   /** #11263: two who greet each other by the world's own times, seconds from the act's start: their hands touch at `contact`, begin to
    *  let go at `leaves` and are back at `end`; `at`: where they meet, world metres. Undefined: the library's times (GREETS). */
-  meets?: { contact: number; leaves: number; end: number; at?: readonly [number, number, number]; /** #11938: how high `at` is over the feet, in heights of this body's own shoulders. */ up?: number; /** #12300: those shoulders' height in the frames' standard body's. */ size?: number };
+  meets?: { contact: number; leaves: number; end: number; at?: readonly [number, number, number]; /** #11938: how high `at` is over the feet, in heights of this body's own shoulders. */ up?: number; /** #12300: those shoulders' height in the frames' standard body's. */ size?: number; /** #12300: a point for each hand, [left, right], world metres. */ each?: readonly [readonly [number, number, number], readonly [number, number, number]] };
 instrument?:string;/** #12026 */ playedAt?:PlayedAt;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:string;
   /** Entry 36: whom a singer sings along with (her voice and the head/breath motion follow its sung notes), and, after
    *  her singing ended, the seconds since (the hand lets go of the mic and the pose eases out). */
@@ -239,7 +239,7 @@ const SING_REACH = 1.1;
 export const SING_LET_GO = 1.0;
 /** One-off gestures whose pose is still out when their move ends (a greeting's bow and point are 1.15 s, their arcs
  *  2.5 s), and the seconds such a gesture takes to come back after it ends (`released`), from where it was at `priorAge`. */
-export const RETURNS: ReadonlySet<string> = new Set(['bow', DRINK_AT, 'point', 'handshake', 'high-five', 'fist-bump', 'hug', 'pull-ups']);
+export const RETURNS: ReadonlySet<string> = new Set(['bow', DRINK_AT, 'point', 'handshake', 'high-five', 'fist-bump', 'hug', 'pull-ups', 'dips']);
 export const GESTURE_RETURN = 0.5;
 /** #11263: the library's times of what two do to each other (content/moves), s: they touch, begin to let go, are back. Used where the
  *  take brings none (an old recording). */
@@ -346,6 +346,21 @@ function pullUps(f: ActivityFrame, since: number, m: { contact: number; leaves: 
   f.hop = (hang + (top - hang) * pull) * S(unit((into - 0.4) / 0.6)) * (1 - unit(off / 0.6) ** 2);
   const grip: HandGoal = [BEFORE, 0.07, over - f.hop], hand = HANGS.map((v, i) => v + (grip[i] - v) * reached) as unknown as HandGoal, on: HandGoal = [0, half + 0.07, 0], k = S(unit((into - 0.3) / 0.7)) * free;
   f.hands = [hand, hand]; f.work = { off: [on, on], k }; f.curl = [k, k]; f.look = -0.15 * reached * (1 - pull); f.hop *= size;
+  return f;
+}
+/** #12300: dips between two bars, a point of each for its own hand. The hands go onto them and the body pushes itself up by the move's contact; whole
+ *  repetitions, the arms straight and bent; then it lowers itself and lets go. */
+const STRAIGHT = 0.5, BENT = 0.25, CLEAR = 0.05, A_DIP = 2.7;
+function dips(f: ActivityFrame, since: number, m: { contact: number; leaves: number; end: number }, up: number, each: readonly [Meet['at'], Meet['at']], size = 1): ActivityFrame {
+  const unit = (v: number) => Math.max(0, Math.min(1, v)), over = (up - 1) * SH, top = Math.max(CLEAR, over + STRAIGHT), low = Math.min(top, Math.max(CLEAR, over + BENT)), lasts = m.leaves - m.contact;
+  const into = unit(since / Math.max(1e-6, m.contact)), off = unit((since - m.leaves) / Math.max(1e-6, m.end - m.leaves)), sets = Math.max(1, Math.round(lasts / A_DIP));
+  const bent = since > m.contact && since < m.leaves ? (1 - Math.cos(2 * Math.PI * sets * (since - m.contact) / lasts)) / 2 : 0;
+  const raised = S(unit(into / 0.5)) * (1 - S(unit((off - 0.6) / 0.4))), k = S(unit((into - 0.15) / 0.35)) * (1 - S(unit((off - 0.5) / 0.35)));
+  f.hop = (top - (top - low) * bent) * S(unit((into - 0.5) / 0.5)) * (1 - S(unit(off / 0.5)));
+  // (from over the bars, not from under them)
+  const above: HandGoal = [0.1, 0, over - f.hop + 0.08], hand = HANGS.map((v, i) => v + (above[i] - v) * raised) as unknown as HandGoal;
+  const on = (at: Meet['at']): Meet => ({ at, k, off: [0, 0, 0], fingers: [0.3, 1, -0.2], faces: [0, -0.2, -1], elbow: [-1, 0.25, 0] });
+  f.hands = [hand, hand]; f.meet = [on(each[0]), on(each[1])]; f.curl = [0.8 * k, 0.8 * k]; f.lean = 0.16 * bent * k; f.hop *= size;
   return f;
 }
 function frameOf(activity: string, base: string, seconds: number, id: string, opts: FrameOpts): ActivityFrame | null {
@@ -545,7 +560,7 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
     case 'situps': { const k = S(tri(t * 0.55)); f.lying = { face: 'back', raise: 1.1 * k, planted: true }; f.hands = [[0.1, -0.12, 0.15], [0.1, -0.12, 0.15]]; return f; }
     case 'bench-press': { const k = S(tri(t * 0.45)); f.lying = { face: 'back', raise: 0, planted: true }; f.hands = [[0.22 + 0.38 * k, 0.16, -0.02], [0.22 + 0.38 * k, 0.16, -0.02]]; return f; }
     case 'pull-ups': { if (opts.meets?.at && opts.meets.up !== undefined) return pullUps(f, since, opts.meets, opts.meets.up, MH, opts.meets.size); const k = S(tri(t * 0.4)); f.hands = [[0.06, 0.16, 0.66 - 0.42 * k], [0.06, 0.16, 0.66 - 0.42 * k]]; f.hop = 0.12 + 0.42 * k; f.look = -0.15; return f; }
-    case 'dips': { const k = S(tri(t * 0.5)); f.hands = [[0.0, 0.14, -0.32 - 0.14 * (1 - k)], [0.0, 0.14, -0.32 - 0.14 * (1 - k)]]; f.hop = 0.18 + 0.14 * k; f.lean = 0.12; return f; }
+    case 'dips': { if (opts.meets?.each && opts.meets.up !== undefined) return dips(f, since, opts.meets, opts.meets.up, opts.meets.each, opts.meets.size); const k = S(tri(t * 0.5)); f.hands = [[0.0, 0.14, -0.32 - 0.14 * (1 - k)], [0.0, 0.14, -0.32 - 0.14 * (1 - k)]]; f.hop = 0.18 + 0.14 * k; f.lean = 0.12; return f; }
     case 'lift-weights': { const a = S(tri(t * 0.5)), b = S(tri(t * 0.5 + 1)); f.hands = [[0.18 + 0.12 * a, -0.04, -0.5 + 0.38 * a], [0.18 + 0.12 * b, -0.04, -0.5 + 0.38 * b]]; f.feetOut = 0.1; return f; }
     case 'play-volleyball': { const k = S(Math.max(0, Math.sin(t * 0.9) - 0.4) * 1.6), j = Math.max(0, Math.sin(t * 0.45) - 0.85) * 6;
       f.hands = j > 0 ? [[0.2, 0.18, 0.5 + 0.1 * j], [0.2, 0.18, 0.5 + 0.1 * j]] : [[0.32, -0.12, -0.42 + 0.12 * k], [0.32, -0.12, -0.42 + 0.12 * k]]; f.hop = 0.3 * j * j / 4; f.lean = 0.18 * (1 - j); f.feetOut = 0.16; return f; }
