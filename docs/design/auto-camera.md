@@ -186,7 +186,7 @@ Broadcast is on and somebody first has a floor; until it is there the table film
   `channels.goTo(people)` goes to the scene with most of them and holds it past its end, until automatic.
 - **Subtitles** (`subtitles.ts`, `Subtitles.tsx`). One line at a time, 12 letters a second and 2.5 s at least, 1 s between two (`READ_PER_S`,
   `PART_MIN_MS`, `REST_MS`). With a scene followed or stayed on, only its people's words, and none after it. What cannot begin within 5 s or be read
-  within 8 s of being said is left out whole, and who answers it with it (`addInExchange`; an answer to a line shown is waited for longer); the conversation's panel holds it. Automatic shows them while Broadcast or Follow has the camera and
+  within 8 s of being said is left out whole, and who answers it with it (`addInExchange`; an answer to a line shown is waited for longer). Where nothing has stood for 2 s (`ROOM_MS`) nothing is left out, also what begins 8 s late; the conversation's panel holds it. Automatic shows them while Broadcast or Follow has the camera and
   bubbles in the free one; the choice is in the camera menu.
 - **Taking over.** A drag, a zoom or any other move key gives the viewer the camera where it stands (`WorldRtsCamera.ts`).
   Its lens goes back to 45° in 0.8 s (`camera/free-lens.ts`). What a press meets is what a drag turns round; a double click

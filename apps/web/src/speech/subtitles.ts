@@ -125,16 +125,18 @@ const whole:Cut=l=>cutLine(l.text);
 /** Between two lines nothing stands for this long. A line waits at most WAIT_MS for the one before it, and is read to its end at most
  *  BEHIND_MS after it was said: else the whole line is left out (the log of the conversation holds it). */
 export const REST_MS=1_000,WAIT_MS=5_000,BEHIND_MS=8_000;
+/** Where nothing has stood or waited for so long there is room: every line is shown, also one that begins BEHIND_MS late. Leaving out is for crowded moments. */
+export const ROOM_MS=2_000;
 /** Who says something within this long after another in the same conversation answers them, or goes on. */
 export const ANSWER_MS=10_000;
 const partsFrom=(texts:readonly string[],from:number,until:number)=>{const all=texts.reduce((n,x)=>n+partMs(x),0);let t=from;return texts.map(text=>{const p={text,from:t};t+=partMs(text)/all*(until-from);return p;});};
 /** Finds `line` its time after the lines of `out`, which keep theirs: one line at a time, each read to its end; false: it is left out.
  *  `since`: nothing begins before it (the moment last drawn), so what has been on the screen never changes afterwards. */
-export function addLine(out:Timed[],line:Spoken,tickMs:number,cut:Cut=whole,since=-Infinity,wait=WAIT_MS):boolean{
+export function addLine(out:Timed[],line:Spoken,tickMs:number,cut:Cut=whole,since=-Infinity,wait=WAIT_MS,room=false):boolean{
  const at=line.tick*tickMs,last=out.at(-1),from=Math.max(at,since,last?last.until+REST_MS:-Infinity);
  if(from-at>wait)return false;
  const texts=cut(line),until=from+texts.reduce((n,x)=>n+partMs(x),0);
- if(!texts.length||until-at-voiceMs(line.text)>BEHIND_MS&&from>at+PART_MIN_MS)return false;
+ if(!texts.length||!room&&until-at-voiceMs(line.text)>BEHIND_MS&&from>at+PART_MIN_MS)return false;
  out.push({line,from,until,parts:partsFrom(texts,from,until)});return true;
 }
 /** `lines`, in the order they were said, each with its time and place. */
@@ -146,7 +148,8 @@ export type Up={key:string;soulId:string;name:string;text:string;whole:string;pa
 export type Exchange=Map<string,{soul:string;at:number;shown:boolean;/** An answer, or what goes on after one. */answer:boolean}>;
 export function addInExchange(last:Exchange,out:Timed[],line:Spoken,tickMs:number,cut:Cut=whole,since=-Infinity):boolean{
  const at=line.tick*tickMs,id=line.thread??'',b=last.get(id),to=b&&at-b.at<ANSWER_MS?b:null,same=to?.soul===line.soulId;
- const lost=!!to&&!to.shown&&(same||!to.answer),shown=!lost&&addLine(out,line,tickMs,cut,since,to?.shown?BEHIND_MS:WAIT_MS);
+ const room=!out.length||Math.max(at,since)-out.at(-1)!.until>=ROOM_MS;
+ const lost=!room&&!!to&&!to.shown&&(same||!to.answer),shown=!lost&&addLine(out,line,tickMs,cut,since,room||to?.shown?BEHIND_MS:WAIT_MS,room);
  last.set(id,{soul:line.soulId,at,shown,answer:!!to&&(same?to.answer:lost||to.shown&&shown)});return shown;
 }
 /** What stands at world time `now` (ms). */
@@ -216,7 +219,7 @@ export class SubtitleStage{
  /** Another person looks at this page, or it shows another world: no private line among `threads`, all it holds, is shown from now on. */
  forget(threads:Threads){
   this.closed=new Set(threads.flatMap(t=>t.sealed?t.lines.map(l=>l.key):[]));
-  for(const k of this.talks)k.out=k.out.filter(t=>!k.private&&!t.line.private);
+  for(const k of this.talks)k.out=k.out.filter(t=>!k.private&&!t.line.private);if(this.scene)this.scene.out=this.scene.out.filter(t=>!t.line.private);
  }
 
  at(by:Look):Shown|null{
@@ -270,7 +273,12 @@ export class SubtitleStage{
  private scene:{id:string;out:Timed[];from:number;spoke:Map<string,number>;last:Exchange}|null=null;
  private ofScene(by:Look,scene:SceneOnAir,now:number,since:number):Shown{
   const {threads,places,tickMs,past}=by,cut=by.cut??whole;
-  if(this.scene?.id!==scene.id){this.scene={id:scene.id,out:[],from:now,spoke:new Map(),last:new Map()};this.talks=[];this.onAir=[];this.shown=null;}
+  if(this.scene?.id!==scene.id){
+   // (a line that stands goes on if its speaker is in this scene; one that had not begun yet finds its place anew)
+   const were=this.scene?.out??this.talks.flatMap(k=>k.out.map(t=>k.private?{...t,line:{...t.line,private:true}}:t)),out:Timed[]=[];
+   for(const t of were)if(t.until>now){if(t.from>now)this.placed.delete(t.line.key);else if(!out.length&&scene.has(t.line.soulId)&&(this.scene||this.onAir.some(x=>x.line.key===t.line.key)))out.push(t);}
+   this.scene={id:scene.id,out,from:now,spoke:new Map(),last:new Map()};this.talks=[];this.onAir=[];this.shown=null;
+  }
   const s=this.scene!,news:Spoken[]=[];
   for(const t of threads){
    const sealed=!!t.sealed;
@@ -278,9 +286,8 @@ export class SubtitleStage{
     const at=l.tick*tickMs,age=now-at;
     if(!(l.tick>0)||age<0||age>=RECENT_MS||!scene.has(l.soulId)||!allowed(sealed,l.replay,past))continue;
     if((s.spoke.get(l.soulId)??-Infinity)<at)s.spoke.set(l.soulId,at);
-    if(age>WAIT_MS||this.placed.has(l.key)||sealed&&(this.closed.has(l.key)||l.text==='…'||!places.get(l.soulId)?.seen))continue;
-    // (what was said before the picture came here is half over)
-    this.placed.add(l.key);if(at<s.from-GLIMPSE_MS)continue;
+    if(age>BEHIND_MS||this.placed.has(l.key)||sealed&&(this.closed.has(l.key)||l.text==='…'||!places.get(l.soulId)?.seen))continue;
+    this.placed.add(l.key);
     news.push({key:l.key,tick:l.tick,soulId:l.soulId,name:l.name,text:l.text,thread:t.id,...(sealed?{private:true}:{})});
    }
   }
