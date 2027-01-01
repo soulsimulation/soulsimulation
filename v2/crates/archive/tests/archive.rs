@@ -3373,8 +3373,14 @@ fn i12168_a_forks_latest_minutes_are_there_before_its_open_is_through() {
     .unwrap();
     // The open read the 40 records of its closed objects only: the other 20 are the edge's.
     assert_eq!(a.source_cursor(), 40);
-    assert_eq!(bundles_and_rows(&store).1, truth, "all is there, as the remake has it");
-    let index = store.get(&format!("{PREFIX}bundles/00000000/index")).unwrap();
+    assert_eq!(
+        bundles_and_rows(&store).1,
+        truth,
+        "all is there, as the remake has it"
+    );
+    let index = store
+        .get(&format!("{PREFIX}bundles/00000000/index"))
+        .unwrap();
     let index = DayIndex::read(&index.unwrap().bytes).unwrap();
     assert_eq!(index.unsure, []);
     for (n, raw) in raws.iter().enumerate().skip(40) {

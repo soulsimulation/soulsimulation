@@ -79,7 +79,12 @@ pub struct Edge {
 impl Edge {
     /// An edge that goes on from `tree`, a checkpoint's, in an archive that is not based; `closed` and `kept` as the
     /// archiver has them ([`Archiver::keeping_fields`]).
-    pub fn new(tree: &Tree, header: &Header, closed: ClosedKinds, kept: Option<KeptFields>) -> Edge {
+    pub fn new(
+        tree: &Tree,
+        header: &Header,
+        closed: ClosedKinds,
+        kept: Option<KeptFields>,
+    ) -> Edge {
         let state = tree.to_state();
         let mut bundler = Bundler::new(state.root, state.nodes[&state.root].kind.clone());
         (bundler.before, bundler.after) = (state.clone(), state);
@@ -232,7 +237,9 @@ impl<S: Store> Shelf<S> {
         let mut days: BTreeMap<i64, Vec<Shelved>> = BTreeMap::new();
         let mut keys = Vec::new();
         for b in m.made {
-            let run_has = self.reached.is_some_and(|r| b.start.saturating_add(WINDOW) <= r);
+            let run_has = self
+                .reached
+                .is_some_and(|r| b.start.saturating_add(WINDOW) <= r);
             if run_has || self.thins(b.start) {
                 continue;
             }
@@ -291,7 +298,10 @@ impl<S: Store> Shelf<S> {
         ix.day = day;
         let mut passed = Vec::new();
         for row in rows {
-            let old = ix.bundles.iter().filter(|(s, k, _)| *s == row.start && *k != row.key);
+            let old = ix
+                .bundles
+                .iter()
+                .filter(|(s, k, _)| *s == row.start && *k != row.key);
             passed.extend(old.map(|(_, k, _)| k.clone()));
             ix.bundles.retain(|(s, _, _)| *s != row.start);
             self.older.remove(&row.key);
@@ -353,6 +363,7 @@ impl<S: Store> Shelf<S> {
                 }
             }
         }
-        self.newest_found.map_or(Ok(()), |at| self.say_unsure(day_of(at)))
+        self.newest_found
+            .map_or(Ok(()), |at| self.say_unsure(day_of(at)))
     }
 }

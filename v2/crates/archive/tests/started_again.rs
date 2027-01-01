@@ -172,7 +172,8 @@ fn says(ix: &DayIndex, truth: &DayIndex) -> usize {
         } else {
             let minutes = at / MINUTE;
             // An open minute's key ends in its hash.
-            let named = minute(ix, at).map(|(start, key)| (start, &key[..truth.bundles[0].1.len()]));
+            let named =
+                minute(ix, at).map(|(start, key)| (start, &key[..truth.bundles[0].1.len()]));
             assert_eq!(named, minute(truth, at), "at minute {minutes}");
         }
     }
@@ -409,7 +410,10 @@ fn i12168_the_latest_minutes_are_there_while_the_rest_is_made_again() {
     }
     let sent = a.shelf.writes.bundles;
     ends(&mut a);
-    assert!(a.shelf.writes.bundles <= sent + 2, "the open minute at most");
+    assert!(
+        a.shelf.writes.bundles <= sent + 2,
+        "the open minute at most"
+    );
     #[allow(clippy::disallowed_methods)] // As in `ends`.
     let now = std::time::Instant::now();
     let grace = std::time::Duration::ZERO;
@@ -431,7 +435,8 @@ fn i12168_what_lies_before_the_latest_minutes_is_not_told_as_still() {
     a.catching_up().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     a.follow(rx);
-    tx.send(edge(&w, w.parts.len() * 3 / 4, w.parts.len()).1).unwrap();
+    tx.send(edge(&w, w.parts.len() * 3 / 4, w.parts.len()).1)
+        .unwrap();
     let mut before = usize::MAX;
     for (n, p) in w.parts.iter().enumerate() {
         a.push(n as u64, p.clone()).unwrap();
@@ -459,7 +464,8 @@ fn i12168_an_edge_that_ends_takes_its_minutes_with_it() {
     let was = public(&store);
     let (tx, rx) = std::sync::mpsc::channel();
     a.follow(rx);
-    tx.send(edge(&w, w.parts.len() / 2 - 9, w.parts.len()).1).unwrap();
+    tx.send(edge(&w, w.parts.len() / 2 - 9, w.parts.len()).1)
+        .unwrap();
     a.push(0, w.parts[0].clone()).unwrap();
     assert!(public(&store) != was);
     drop(tx);

@@ -2320,8 +2320,12 @@ impl<S: Store> Archiver<S> {
                 views.extend(indexer.feed(&part.effects, &unseen, bundler.world())?);
             }
         }
-        let made = bundler.finish()?.into_iter().collect();
-        keep(&mut self.shelf, &mut bundler, made, reached)?;
+        // While the history is made again, a minute half made here never takes the place of the whole one (#12168), the last
+        // run's or an edge's: the records after the closed objects' come next, and finish it.
+        if !self.shelf.catching {
+            let made = bundler.finish()?.into_iter().collect();
+            keep(&mut self.shelf, &mut bundler, made, reached)?;
+        }
         views.extend(indexer.clone().finish()?);
         // A removed event may leave an old mutable index with no surviving rows. Publish its canonical empty form.
         for key in self
