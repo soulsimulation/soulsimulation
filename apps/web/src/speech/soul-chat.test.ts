@@ -85,6 +85,7 @@ test('closed by default, remembered per browser, and open on air only when the a
   assert.deepEqual(firstChatView('?onair=1', only('souls:chat')), { ...closed, calm: true, air: true }, 'a stream is the picture and its subtitles, whoever used the browser');
   assert.deepEqual(firstChatView('?onair=1', only('souls:chat-on-air')), { ...closed, open: true, calm: true, air: true }, 'key C is remembered for the stream');
   assert.deepEqual(firstChatView('?onair=1&chat=1', null), { open: true, calm: true, air: true, talk: false });
+  assert.deepEqual(firstChatView('?onair=1&chat=0', only('souls:chat-on-air')), { ...closed, calm: true, air: true }, 'the address decides, not what the browser remembers'); assert.deepEqual(firstChatView('?onair=1&chat=1', kept('0')), { open: true, calm: true, air: true, talk: false });
   assert.deepEqual(firstChatView('?onair=1&chat=talk', null), { open: true, calm: true, air: true, talk: true });
 });
 
