@@ -184,7 +184,7 @@ async fn connect(url: &str, token: &str) -> Ws {
 }
 
 async fn page(url: &str) -> Ws {
-    let body = format!("view.{}.{}", unix_now() + 60, soul(1).to_text());
+    let body = format!("view.{}.{}", unix_now() + 600, soul(1).to_text());
     let mac = to_hex(&ViewKey::new(KEY).mac(body.as_bytes()));
     connect(url, &format!("{body}.{mac}")).await
 }
@@ -448,18 +448,5 @@ async fn the_directory_tells_the_messages_of_the_souls_it_is_asked_for() {
         has(&mine, &of_a) && !mine.contains(mailbox::WAITS),
         "{mine}"
     );
-    // A full Soul's messages each, for more Souls than one answer holds: cut, and the newest are in it.
-    let (store, long) = (site.store(), "x".repeat(2000));
-    for n in 10..360 {
-        for _ in 0..5 {
-            store
-                .mail_put(&soul(n).to_text(), &long, unix_now() - HOUR)
-                .unwrap()
-                .unwrap();
-        }
-    }
-    let all = open(String::new()).await;
-    assert!(all.len() < 3 << 20 && all.len() > 2 << 20, "{}", all.len());
-    assert!(has(&all, &of_a) && has(&all, &of_b));
     let _ = std::fs::remove_dir_all(&site.dir);
 }

@@ -636,6 +636,17 @@ impl AccountRates {
     }
 }
 
+/// The last of `lines`, oldest first, that are at most `most` bytes together.
+fn newest(mut lines: Vec<String>, most: usize) -> String {
+    let mut bytes = 0;
+    let fits = |l: &&String| {
+        bytes += l.len();
+        bytes <= most
+    };
+    let fit = lines.iter().rev().take_while(fits).count();
+    lines.split_off(lines.len() - fit).concat()
+}
+
 /// A gateway's read of the open messages that found none, as its log note says it.
 const EMPTY_READ: &str = "0 open 0 answers";
 /// How often the empty reads counted are told, in seconds.
@@ -918,7 +929,7 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
                 let here = String::from_utf8_lossy(&req.body);
                 let here: std::collections::BTreeSet<&str> = here.lines().collect();
                 m.retain(|m| here.is_empty() || here.contains(m.soul.as_str()));
-                let mut lines: Vec<String> = m
+                let lines: Vec<String> = m
                     .iter()
                     .map(|m| {
                         let mut frame = json!({"mail": {"id": m.id, "text": m.text, "at": m.at}});
@@ -929,14 +940,7 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
                         format!("{} {} {frame}\n", m.soul, m.id)
                     })
                     .collect();
-                // the newest stay
-                let mut bytes = 0;
-                let fit = |l: &&String| {
-                    bytes += l.len();
-                    bytes <= OPEN_BYTES_MOST
-                };
-                let fit = lines.iter().rev().take_while(fit).count();
-                let lines = lines.split_off(lines.len() - fit).concat();
+                let lines = newest(lines, OPEN_BYTES_MOST);
                 // G11: the answers not yet taken, to their Souls' sockets the same way.
                 let answers = match app.store.answers_open(now()) {
                     Ok(a) => a,
@@ -3156,6 +3160,14 @@ mod request_log_tests {
             log.line("GET", "/v1/worlds", 200, "list", 1_120).as_deref(),
             Some("directoryd: GET /v1/worlds 200 list\n")
         );
+    }
+
+    #[test]
+    fn of_more_messages_than_a_gateway_reads_the_newest_are_told() {
+        let lines = || ["one\n", "two\n", "three\n"].map(String::from).to_vec();
+        assert_eq!(newest(lines(), 14), "one\ntwo\nthree\n");
+        assert_eq!(newest(lines(), 13), "two\nthree\n");
+        assert_eq!(newest(lines(), 5), "");
     }
 
     /// A message may wait for hours: what two gateways find again each second is told once, then once a minute.
