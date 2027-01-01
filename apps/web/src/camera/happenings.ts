@@ -86,6 +86,8 @@ export class Happenings {
   to: number | null = null;
   private all = new Map<string, Happening>();
   private n = 0;
+  /** The acts done to their end, by name: for who reads what was done (the world's log), no happening of their own. */
+  private acts: Extract<Told, { t: 'done' }>[] = [];
   private walks = new Map<string, Happening>();
   /** Each body's seat, and the one it moved over from. */
   private seats = new Map<string, Happening>();
@@ -165,6 +167,8 @@ export class Happenings {
     for (const h of this.all.values()) { const e = endOf(h); if (e > since && e <= t) out.push({ happening: h, at: e, how: howOf(h) }); }
     return out.sort((a, b) => a.at - b.at);
   }
+  /** The acts that were done after `since`, up to `t`, by name. */
+  done(since: number, t: number): readonly Extract<Told, { t: 'done' }>[] { return this.acts.filter((a) => a.at > since && a.at <= t); }
   next(t: number, within: number): Next[] {
     const out: Next[] = [], soon = (x: number | null): x is number => x !== null && x > t && x <= t + within;
     for (const h of this.all.values()) {
@@ -243,6 +247,7 @@ export class Happenings {
         if (this.lastAct.get(e.body) === a) this.lastAct.delete(e.body);
         return;
       }
+      case 'done': return void this.acts.push(e);
       case 'move': return this.move(e.move, e.at);
       case 'said': {
         this.add({ what: 'line', who: [e.body], target: e.to, since: e.at, begun: e.at, ends: at(e.at + e.length) });
@@ -352,5 +357,6 @@ export class Happenings {
     this.talks = this.talks.filter((h) => !gone(h));
     for (const m of [this.joined, this.lastLeft]) for (const id of m.keys()) if (!this.groups.has(id)) m.delete(id);
     for (const [b, d] of this.due) if (d.at < before) this.due.delete(b);
+    if (this.acts.length && this.acts[0].at < before) this.acts = this.acts.filter((a) => a.at >= before);
   }
 }

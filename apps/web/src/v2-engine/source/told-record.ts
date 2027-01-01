@@ -25,6 +25,8 @@ export type Told =
   | { t: 'act'; at: number; body: string; run: string; thing: string | null }
   /** `souls:form-ended` (`write_end`). */
   | { t: 'acted'; at: number; body: string; run: string; how: string }
+  /** `souls:act-ended`, for everyone: an act was done to its end. `act`: its name ("add_fuel"); `to`: the thing or body it was done to. */
+  | { t: 'done'; at: number; body: string; act: string; to: string | null }
   /** `souls:form-move`: one move with its phase ends (move-record.ts); again, with `move.ended`, when it is let go or cut. */
   | { t: 'move'; at: number; move: MoveRec }
   /** `souls:said` (replica speech.rs): `length` µs, `reach` mm, whom it was said to, and the hearers where the world names them. */
@@ -70,12 +72,13 @@ const ids = (v: unknown): string[] => (Array.isArray(v) ? v.map(id) : []);
 const run = (v: unknown): string => (typeof v === 'number' || typeof v === 'bigint' ? String(v) : id(v));
 
 /** Each event's row, from its fields, the node it was written at, and its time. */
-const READ: Record<string, (f: Fields, node: unknown, at: number) => Wrote> = {
+const READ: Record<string, (f: Fields, node: unknown, at: number) => Wrote | null> = {
   'move-started': (f, _, at) => ({ t: 'walk', at, body: id(f.get(1)), to: maybe(f, 6, id) }),
   'move-ended': (f, _, at) => ({ t: 'walked', at, body: id(f.get(1)), how: maybe(f, 2, text) ?? 'done', ...(f.has(7) ? { short: num(f.get(7)) } : {}) }),
   'act-deadline': (f, _, at) => ({ t: 'due', at, body: id(f.get(1)), by: num(f.get(5)) }),
   'form-started': (f, node, at) => { const body = id(f.get(2)), n = id(node); return { t: 'act', at, body, run: run(f.get(1)), thing: n === body ? null : n }; },
   'form-ended': (f, _, at) => ({ t: 'acted', at, body: id(f.get(2)), run: run(f.get(1)), how: text(f.get(3)) }),
+  'act-ended': (f, _, at) => { const act = maybe(f, 12, text)?.replace(/^.*:/, ''), body = id(f.get(1)), to = maybe(f, 13, id); return maybe(f, 2, text) === 'done' && act ? { t: 'done', at, body, act, to: to === body ? null : to } : null; },
   'form-move': (f, _, at) => ({ t: 'move', at, move: moveRec(f.get(3) as Fields, f.get(1)) }),
   said: (f, node, at) => ({ t: 'said', at, body: id(node), length: num(f.get(4)), reach: num(f.get(2)), to: maybe(f, 5, id), heard: ids(f.get(3)) }),
   'said-privately': (f, node, at) => ({ t: 'private', at, body: id(node), talk: id(f.get(1)), members: ids(f.get(3)) }),
