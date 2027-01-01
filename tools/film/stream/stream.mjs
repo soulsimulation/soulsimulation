@@ -222,6 +222,13 @@ export function airUrl(worldUrl) {
   u.searchParams.set('onair', '1');
   return u.toString();
 }
+// The watchdog's reload of the page; where Chrome refuses it, the same address opened on a fresh connection. → the page to go on with, or null.
+export async function reloadPage(page, { url, attach, say = log }) {
+  const r = await page.send('Page.reload', { ignoreCache: false });
+  if (!r.error) return page;
+  say(`watchdog: reload over CDP failed (${r.error.message}); navigating instead`); page.close();
+  try { const fresh = await attach(); await fresh.send('Page.navigate', { url: airUrl(url) }); return fresh; } catch { return null; }
+}
 // What `open` starts: Chrome for Testing on that address.
 export function chromeArgs({ app, dir, url, port }) {
   return ['-na', app, '--args', `--user-data-dir=${join(dir, 'chrome')}`, `--app=${airUrl(url)}`,
@@ -553,8 +560,7 @@ async function watch() {
     for (const a of actions) {
       if (a.do === 'reload' && page) {
         log(`watchdog: reload page: ${a.why}`);
-        const r = await page.send('Page.reload', { ignoreCache: false });
-        if (r.error) { log(`watchdog: reload over CDP failed (${r.error.message}); navigating instead`); page.close(); page = null; try { page = await cdpPage(s.port); await page.send('Page.navigate', { url: airUrl(s.url) }); } catch { page = null; } }
+        page = await reloadPage(page, { url: s.url, attach: () => cdpPage(s.port) });
         w.lastFrames = undefined;
       } else if (a.do === 'restart-output' && obs) {
         log(`watchdog: restart ${oc.label}: ${a.why}`);
