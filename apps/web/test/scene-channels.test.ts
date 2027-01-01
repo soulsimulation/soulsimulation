@@ -205,3 +205,11 @@ test('one scene; nobody', () => {
 test('no line on the page: nothing is worked out, and nothing is stayed on', () => {
   const c = new Channels(() => 0); assert.equal(c.wanted, false); const off = c.subscribe(() => {}); assert.equal(c.wanted, true); c.hear([row('a'), row('b')], 'a'); c.step(1); off(); assert.equal(c.wanted, false); assert.equal(c.on, null);
 });
+test('gone to by its people, from the log say: stayed on past its end, with no line on the page, until automatic', () => {
+  let now = 0; const c = new Channels(() => now), row = (id: string, members: string[]): SceneRow => ({ id, name: id, detail: '', mine: false, idle: false, ended: false, members });
+  const all = [row('1', ['a', 'b']), row('2', ['c', 'd', 'e']), row('3', ['f'])]; c.hear(all, '1');
+  assert.equal(c.goTo(['z']), false); assert.equal(c.on, null); assert.equal(c.goTo(['d', 'e', 'a']), true); assert.equal(c.on, '2'); assert.equal(c.read().held, true);
+  for (; now < 60_000; now += 500) c.hear([all[0]!, all[2]!], '2'); assert.equal(c.on, '2'); assert.equal(c.read().ended, null, 'no count back');
+  const off = c.subscribe(() => {}); off(); assert.equal(c.on, '2'); c.automatic(); assert.equal(c.on, null); assert.equal(c.read().held, false);
+  c.go('1'); c.hear([all[2]!], '1'); now += BACK_AFTER_MS + 500; c.hear([all[2]!], '1'); assert.equal(c.on, null, 'an arrow goes back by itself as before');
+});

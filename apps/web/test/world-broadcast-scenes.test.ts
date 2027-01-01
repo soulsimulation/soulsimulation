@@ -191,7 +191,7 @@ test('two at work stop and only stand there: the scene stayed on goes on with bo
 test('the scene ends: the picture stays with it while the line counts, then Broadcast goes on by itself', async () => {
   const w = await open(); w.play(5); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1);
   const id = channels.on; w.play(5); delete w.frame.ada; delete w.frame.bo; w.play(5); assert.equal(channels.on, id); assert.equal(channels.read().on?.ended, true); assert.ok(channels.read().ended! > 0);
-  const after = w.play(12); assert.equal(channels.on, null); assert.ok(after.at(-1)!.key && !after.at(-1)!.key.startsWith('scene:')); w.close();
+  const after = w.play(12); assert.equal(channels.on, null); assert.ok(after.at(-1)!.key && !after.at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')); w.close();
 });
 test('everybody leaves, and nobody is there: no picture is lost and nothing throws', async () => {
   const w = await open(); w.play(5); channels.step(1); w.play(2); for (const id of Object.keys(w.frame)) delete w.frame[id]; w.play(15);
@@ -209,7 +209,7 @@ test('taken by hand from a scene with a lens of its own: the viewer\'s camera go
   const lens = freeLens(), w = await onAda(), planner = (w.b as unknown as { stage: { shot(...a: unknown[]): { pose: { fov: number } } } }).stage, shot = planner.shot.bind(planner); let filmed = 34; planner.shot = (...a) => { const s = shot(...a); s.pose.fov = filmed; return s; };
   w.play(20); const held = w.shot()!.pose.fov; assert.equal(held, 34); let now = lens(held, 'broadcast', .05); assert.equal(now, held);
   for (let i = 0; i < 10; i++) now = lens(now, 'manual', .05, true); assert.equal(now, held, 'not under the hand'); for (let i = 0; i < 20; i++) now = lens(now, 'manual', .05); assert.equal(now, 45);
-  w.b.reset(); assert.equal(channels.on, null); filmed = 50; const back = w.play(5); assert.ok(back.every((r) => !r.stay && !r.key.startsWith('scene:'))); assert.notEqual(w.shot()!.pose.fov, held); w.close();
+  w.b.reset(); assert.equal(channels.on, null); filmed = 50; const back = w.play(5); assert.ok(back.every((r) => r.key)); assert.notEqual(w.shot()!.pose.fov, held); w.close();
 });
 test('private talk: its people\'s names and nothing more', async () => {
   const w = await open(); setBuildNodes(() => new Map(['ada', 'bo'].map((id) => [id, { id, kind: 'souls:body', name: id, soul: id }])) as never);

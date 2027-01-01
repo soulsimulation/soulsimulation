@@ -682,7 +682,7 @@ export class WorldBroadcast {
     // from elsewhere)
     if (why !== 'none' && framing.path === 'planner' && id) this.stage?.screen?.(id, [pose.position[0], pose.position[1], pose.position[2]], now + EMPTY.rest);
     if (why === 'hidden' && key.startsWith('ride:') && id) this.lost(id, now);
-    if (this.stay?.staying && key === this.stay.staying.id) { broadcastLog('empty', `${key} ${why}`); this.stay.unseen(now); this.empty.reset(); return; }
+    if (this.stay?.staying && (key === this.stay.staying.id || this.stay.staying.auto)) { broadcastLog('empty', `${key} ${why}`); this.stay.unseen(now); this.empty.reset(); return; }
     broadcastLog('empty', `${key} ${why}`);
     // (#10945: something in the way of one who is busy: another place first, the same Soul)
     if (why !== 'none' && this.choice && this.picker.goesOn(this.choice, now)) { broadcastLog('goes-on', key); this.lastPick = -Infinity; this.stage?.leave(); this.empty.reset(); return; }
@@ -740,7 +740,7 @@ export class WorldBroadcast {
     const scenes = this.stay ??= scenesPiece() ? new (scenesPiece()!.SceneStay)(this, { activityScore, candidates, inFrame, maxHold: MAX_HOLD, fov: PLANNER_FOV }) : null; if (!people.length) scenes?.nobody(wallSeconds);
     // (#10946: a channel the viewer presses comes before the page's first picture, and #11377 before its move: once an opening, so automatic
     //  goes on from there; a phone that still builds its world has its first picture again)
-    const asked = !!scenes && (scenes.turned || !!scenes.staying); if (asked) this.interrupted(wallSeconds);
+    const asked = !!scenes?.viewers; if (asked) this.interrupted(wallSeconds);
     // (#11377: while it stands, the first scene is filmed behind it: `setOff`. Not while a phone still builds the world, nor under the card,
     //  where a second picture's programs would hold the first one up)
     const first = this.over = asked ? null : this.overviewShot(wallSeconds, tick, dt, people, frame, records); if (first && (this.overview?.view.id === FIRST || this.uncovered(wallSeconds) === null)) return first;
@@ -781,9 +781,13 @@ export class WorldBroadcast {
       // #10979: whoever waited through the page's first picture waits for its Souls: the first of them who is awake and drawn is filmed at once, not after the view's hold
       // (#10946: the channels too are of those who can be filmed; of all of them, whomever the first move can go to)
       const film = wait.size ? bodies.filter(b => !wait.has(b.id)) : bodies;
-      const stay = scenes?.wanted ? scenes.scenes({ bodies: film, speaking, now: wallSeconds, landmarks: [], stories: told }, frame, records, tick, dt, !!hints?.past) : null;
+      // (by itself Broadcast follows one scene, once the world's opening is over; `?director=stories` chooses in its own way)
+      const alone = !this.storiesFirst && !to && wallSeconds >= this.stays, own = scenes?.wanted || alone ? scenes?.scenes({ bodies: film, speaking, saying: this.speaking, asleep, now: wallSeconds, landmarks: [], stories: told }, frame, records, tick, dt, !!hints?.past, alone) : null;
       // #10938: what one has the floor of, by the world's facts (not behind an overview, nor with a viewer's own channel)
-      const floors = to || stay ? null : this.stage?.floors?.(withSouls(frame, records, this.souls), speaking, wallSeconds, !!hints?.past, asleep).filter(x => !x.members.some(id => wait.has(id)));
+      const floors = to || own && !own.followed ? null : this.stage?.floors?.(withSouls(frame, records, this.souls), speaking, wallSeconds, !!hints?.past, asleep).filter(x => !x.members.some(id => wait.has(id)));
+      // (who has the floor of what they do together is filmed as such, within the scene)
+      const floor = own?.followed && floors?.find(f => own.members.includes(f.focus) && f.members.filter(id => own.members.includes(id)).length > 1);
+      const stay = floor ? { ...own!, key: 'floor:' + floor.id, label: 'floor', focus: floor.focus, members: [...floor.members].filter(id => frame[id]).slice(0, 6), phase: 'presenting', twoShot: false } : own;
       const go = wallSeconds < this.owed && here.some(id => awake(frame[id]));
       for (const [id, until] of this.shut) if (until <= wallSeconds) this.shut.delete(id);
       const pick = (landmarks: readonly TourView[]) => this.picker.choose({ ...(floors?.length ? { floors } : {}), mine: this.mine, shut: new Set(this.shut.keys()), waited: this.waiting.waited, asleep, awakeUnseen: [...wait].some(id => !asleep?.has(id)), bodies: to ? film.filter(b => to.has(b.id)) : film, speaking, saying: this.speaking, now: wallSeconds, landmarks, ...(to ? { behind: true } : {}), daylight: hints?.daylight ?? null, stories, ...(stay ? { stay } : {}),

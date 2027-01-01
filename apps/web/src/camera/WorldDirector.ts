@@ -86,7 +86,9 @@ const ofFloor = (c: { key: string }) => c.key.startsWith('floor:');
 export type SubjectChoice = { kind: 'subjects'; key: string; label: string; score: number; focus: string; members: string[]; phase: string; twoShot: boolean;
   tier?: 1 | 2 | 3 | 4; why?: string; story?: Story;
   /** #6507: these Souls were on screen in the last MEMORY seconds and are back (the planner opens clearly unlike). */
-  returning?: true };
+  returning?: true;
+  /** Broadcast follows these for a whole scene (one-scene.ts): their faces come back within it (broadcast-sequences.ts). */
+  followed?: true };
 /** #6507: one shot as the rundown closed it, on the director's clock: its choice's key, its Souls (the subject first),
  *  start and end, scale (A/W/M/C), move, view id (a town view) and 20 m place, tier and whether a Soul of the viewer's
  *  was in it. */
