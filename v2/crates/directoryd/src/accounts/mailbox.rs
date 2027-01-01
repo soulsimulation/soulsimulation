@@ -182,13 +182,17 @@ mod tests {
             "both, oldest first, with the time each was written"
         );
         // Only its own Soul closes it, once, with a state and an outcome in the form.
-        let close = |soul: &str, state: &str| s.mail_close(&a, soul, state, "completed", week).unwrap();
+        let close =
+            |soul: &str, state: &str| s.mail_close(&a, soul, state, "completed", week).unwrap();
         assert!(!close("soul-other-1", "done"));
         assert!(!close(SOUL, "maybe"));
         assert!(close(SOUL, "done"));
         assert!(!close(SOUL, "failed"));
         let m = s.mail(&a).unwrap().unwrap();
-        assert_eq!((m.state.as_str(), m.outcome.as_deref()), ("done", Some("completed")));
+        assert_eq!(
+            (m.state.as_str(), m.outcome.as_deref()),
+            ("done", Some("completed"))
+        );
         // Read by a client that knows no longer wait: it ends 15 minutes after the first read, and no earlier.
         assert!(!s.mail_ends(&b, "soul-other-1", week).unwrap());
         assert!(s.mail_ends(&b, SOUL, week).unwrap());
@@ -196,7 +200,10 @@ mod tests {
         assert_eq!(s.mail_open(week + OPEN_MOST_S - 1).unwrap().len(), 1);
         assert!(s.mail_open(week + OPEN_MOST_S).unwrap().is_empty());
         let m = s.mail(&b).unwrap().unwrap();
-        assert_eq!((m.state.as_str(), m.outcome.as_deref()), ("failed", Some("expired")));
+        assert_eq!(
+            (m.state.as_str(), m.outcome.as_deref()),
+            ("failed", Some("expired"))
+        );
         // A command to a world's creator ends by itself, as before.
         put(&s, "creator-2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b-1", week).unwrap();
         assert_eq!(s.mail_open(week + OPEN_MOST_S - 1).unwrap().len(), 1);
@@ -212,9 +219,18 @@ mod tests {
             .map(|n| s.mail_put(SOUL, "wave", T0 + n as u64).unwrap().unwrap())
             .collect();
         assert_eq!(s.mail_put(SOUL, "wave", T0 + 90).unwrap(), Err(FULL));
-        assert!(s.mail_put("soul-other-1", "wave", T0 + 90).unwrap().is_ok(), "each Soul its own");
-        assert!(s.mail_close(&ids[0], SOUL, "failed", "taken-back", T0 + 91).unwrap());
-        assert!(s.mail_put(SOUL, "wave", T0 + 92).unwrap().is_ok(), "one went, one fits");
+        assert!(
+            s.mail_put("soul-other-1", "wave", T0 + 90).unwrap().is_ok(),
+            "each Soul its own"
+        );
+        assert!(
+            s.mail_close(&ids[0], SOUL, "failed", "taken-back", T0 + 91)
+                .unwrap()
+        );
+        assert!(
+            s.mail_put(SOUL, "wave", T0 + 92).unwrap().is_ok(),
+            "one went, one fits"
+        );
         let long = "x".repeat(TEXT_MOST);
         for _ in 0..WAITING_BYTES as usize / TEXT_MOST {
             assert!(s.mail_put("soul-long-1", &long, T0).unwrap().is_ok());

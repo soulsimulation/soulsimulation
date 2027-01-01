@@ -1010,7 +1010,11 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
                     Ok(Ok(id)) => (200, json!({"id": id}), "put".to_string()),
                     // 200: the gateway reads no other answer, and the owner is to be told why
                     Ok(Err(why)) => {
-                        let status = if why == super::mailbox::FULL { 200 } else { 400 };
+                        let status = if why == super::mailbox::FULL {
+                            200
+                        } else {
+                            400
+                        };
                         (status, json!({"refused": why}), why.to_string())
                     }
                     Err(e) => store(e),
