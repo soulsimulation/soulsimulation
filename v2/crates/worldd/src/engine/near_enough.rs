@@ -2,10 +2,12 @@
 //! they agreed to begins later (#8136).
 
 use replica::activity::Member;
+use sim::activity::offer::{Agreed, Waits};
 
 use super::*;
+use crate::own_orders::Since;
 
-/// Who waits for what it ordered itself keeps an agreed activity from beginning (#8136).
+/// Who is at what it ordered itself after its yes keeps an agreed activity from beginning (#8136).
 pub(super) const NOT_FREE: &str = "together.not-free";
 
 /// For a kind on the beat, whether `body`, in `role`, stands within twice that role's `within` of `asker`, on its floor:
@@ -102,53 +104,103 @@ pub(super) fn in_reach(
     Ok(())
 }
 
-/// Whether `members` may begin now what they agreed to: none is at something it ordered itself (`at_own`), and each is
-/// where its yes to the first of them would be taken. The words are the world's to all of them.
+/// Whether the members of `what` may begin now what they agreed to: none is at something it ordered itself after its yes
+/// (`at_own`, [`crate::own_orders`]), and each is where its yes to the first of them would be taken. The words are the
+/// world's to all of them, and name whom it waits for.
 pub(super) fn agreed(
     (c, slots): (&Controller, &Slots),
     (library, tree, entries): (&[Move], &Tree, &Json),
-    (kind, members): (&ActivityKind, &[Member]),
-    at_own: &BTreeSet<Id>,
+    what: Agreed<'_>,
+    at_own: &Since,
     now: Micros,
-) -> R<()> {
-    if members.iter().any(|m| at_own.contains(&m.body)) {
-        return Err(refusal(
-            NOT_FREE,
-            "one of you is at something of its own; it begins once all of you are free",
-        ));
+) -> Result<(), Waits> {
+    let (kind, members) = (what.kind, what.members);
+    let waits = |name, detail: String, who: Vec<Id>| Waits {
+        why: refusal(name, detail),
+        who,
+    };
+    let newer = |m: &&Member| {
+        (at_own.get(&m.body)).is_some_and(|by| by.is_none_or(|order| order > what.since(m)))
+    };
+    let busy: Vec<Id> = members.iter().filter(newer).map(|m| m.body).collect();
+    if !busy.is_empty() {
+        let words = format!(
+            "{} at something ordered since it was agreed, or asleep; it begins once all of you are free",
+            are(&busy)
+        );
+        return Err(waits(NOT_FREE, words, busy));
     }
     let Some((asker, others)) = members.split_first() else {
         return Ok(());
     };
-    let far = |_| {
-        refusal(
-            "together.too-far",
-            "not all of you are near enough; it begins once you stand together",
-        )
-    };
+    let mut far = Vec::new();
     for m in others {
         let (Some(r0), Some(r1)) = (kind.role(&asker.role), kind.role(&m.role)) else {
             continue;
         };
-        in_step((c, slots), kind, r1, asker.body, m.body).map_err(far)?;
         let pair = [asker.body, m.body];
+        let mut near = in_step((c, slots), kind, r1, asker.body, m.body);
         if !kind.beat && kind.roles.iter().any(|r| r.moves().next().is_some()) {
             let two = [(pair[0], r0), (pair[1], r1)];
-            let ahead = laid_ahead(c, None, kind, step_of(library, kind), two)?;
-            let feet = Feet::of(c, tree, entries, pair, now);
-            in_reach(c, library, kind, pair, feet, ahead).map_err(far)?;
+            near = laid_ahead(c, None, kind, step_of(library, kind), two).and_then(|ahead| {
+                let feet = Feet::of(c, tree, entries, pair, now);
+                in_reach(c, library, kind, pair, feet, ahead)
+            });
+        }
+        if near.is_err() {
+            far.push(m.body);
         }
     }
-    for m in members {
-        if let Some(how) = kind
-            .role(&m.role)
-            .and_then(|r| gets_up_for((c, slots), (library, tree), (kind, r), m.body))
-        {
-            return Err(refusal(
-                "together.not-standing",
-                format!("one of you is {how}; it begins once all of you stand"),
-            ));
-        }
+    if !far.is_empty() {
+        let at = |b: Id| join_place(c, slots, b);
+        let from = at(asker.body);
+        let each = far.iter().map(|b| match (from, at(*b)) {
+            (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => {
+                let cm = plan_gap(p0, p1) / 10_000;
+                format!("{} stands {}.{:02} m away", show(*b), cm / 100, cm % 100)
+            }
+            _ => format!("{} is on another floor", show(*b)),
+        });
+        let words = format!(
+            "from {}: {}; it begins once you stand together",
+            show(asker.body),
+            each.collect::<Vec<_>>().join(", ")
+        );
+        return Err(waits("together.too-far", words, far));
+    }
+    let rests = |m: &Member| {
+        let role = kind.role(&m.role)?;
+        gets_up_for((c, slots), (library, tree), (kind, role), m.body).map(|how| (m.body, how))
+    };
+    let rest: Vec<(Id, &str)> = members.iter().filter_map(rests).collect();
+    if let Some((_, how)) = rest.first() {
+        let who: Vec<Id> = rest.iter().map(|(b, _)| *b).collect();
+        let words = format!("{} {how}; it begins once all of you stand", are(&who));
+        return Err(waits("together.not-standing", words, who));
     }
     Ok(())
+}
+
+/// What the members of an agreed activity are told of a wait the activities found themselves, in words that name nothing
+/// of the other activity.
+pub(super) fn told(w: Waits) -> Waits {
+    let detail = match w.why.name {
+        "body-in-activity" => format!(
+            "{} in another activity; it begins once all of you are free",
+            are(&w.who)
+        ),
+        "roles-unfilled" => format!("nobody is there yet as {}", w.why.detail),
+        _ => return w,
+    };
+    Waits {
+        why: refusal(w.why.name, detail),
+        ..w
+    }
+}
+
+/// The bodies `who`, as the beginning of a sentence on what they are at.
+fn are(who: &[Id]) -> String {
+    let names: Vec<String> = who.iter().map(|b| show(*b)).collect();
+    let verb = if who.len() == 1 { "is" } else { "are" };
+    format!("{} {verb}", names.join(", "))
 }

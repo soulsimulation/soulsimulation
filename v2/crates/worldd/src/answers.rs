@@ -1161,6 +1161,8 @@ struct Clock {
     at_approach: bool,
     /// Each follower the world walks after a leader on another node (#7183).
     follow_walks: crate::follow_walks::Walks,
+    /// What those an agreed activity waits for have ordered for themselves, and when (#8136).
+    own_orders: crate::own_orders::OwnOrders,
     /// Each walk taken since the last tick that names a carry's heading at its goal (its parameter 3, moving-group
     /// rule 3), by intent: read when it starts, if it leads a carry.
     headings: BTreeMap<Id, [i64; 2]>,

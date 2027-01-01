@@ -2863,6 +2863,18 @@ fn t8_1_a_member_away_too_long_is_taken_out_and_its_place_is_free() {
 
 /// #5378: Soul `n`'s intent `verb` (its `sequence`) on `target`, as its client sends it, never expiring.
 fn intent_bytes(n: u64, sequence: u64, verb: &str, target: Id, p: &[(u64, Value)]) -> Vec<u8> {
+    intent_until(n, sequence, verb, target, p, i64::MAX)
+}
+
+/// [`intent_bytes`] of an intent that expires at `expiry`, as a standing order has to.
+fn intent_until(
+    n: u64,
+    sequence: u64,
+    verb: &str,
+    target: Id,
+    p: &[(u64, Value)],
+    expiry: Micros,
+) -> Vec<u8> {
     let i = Intent {
         actor: Actor::Soul(soul(n)),
         verb: name(verb),
@@ -2876,7 +2888,7 @@ fn intent_bytes(n: u64, sequence: u64, verb: &str, target: Id, p: &[(u64, Value)
             sequence: 0,
         }
         .to_value(),
-        expiry: i64::MAX,
+        expiry,
         resources: Vec::new(),
         fallbacks: Vec::new(),
         replaces: None,

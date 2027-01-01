@@ -1,14 +1,14 @@
 //! What the engine does in a tick, and what follows when a goal is over or a body has gone.
 
-use replica::activity::Member;
 use sim::activity::WaitSaid;
+use sim::activity::offer::Agreed;
 
 use super::*;
 
 impl Engine {
     /// #8136: what some have agreed to begins once the last of them is free, whatever let go of them: looked at after the
-    /// tick's leaves and ends, and only when somebody it waits for has come free, or is no longer at what it ordered or
-    /// too far away. Why one waits for that is told to its members, once for each reason.
+    /// tick's leaves and ends, when somebody it waits for has come free, or it waits for something else than before. Why
+    /// one waits is told to its members, from the first tick on, once for each reason and whom it names.
     fn begin_agreed(
         &mut self,
         live: &Tree,
@@ -18,25 +18,33 @@ impl Engine {
     ) {
         let at_own = std::mem::take(&mut self.at_own);
         let (library, entries) = (&self.library, &self.entries);
-        let mut ready = |tree: &Tree, c: &Controller, kind: &ActivityKind, members: &[Member]| {
-            let world = (&library[..], tree, &**entries);
-            near_enough::agreed((c, slots), world, (kind, members), &at_own, now)
+        let mut ready = |tree: &Tree, c: &Controller, what: Agreed<'_>| {
+            near_enough::agreed(
+                (c, slots),
+                (&library[..], tree, &**entries),
+                what,
+                &at_own,
+                now,
+            )
         };
-        if !self.activities.agreed_free(c) && !self.activities.agreed_ready(live, c, &mut ready) {
+        let seen = tree.as_ref().unwrap_or(live);
+        if !self.activities.agreed_free(c) && !self.activities.agreed_changed(seen, c, &mut ready) {
             self.activities.none_waited(c);
             return;
         }
         let tr = tree.get_or_insert_with(|| live.frozen());
         self.activities.next = tr.next();
         let (begun, waits) = (self.activities).begin_agreed(tr, c, &mut self.due, now, &mut ready);
-        for (activity, why) in waits {
+        for (activity, w) in waits {
+            let w = near_enough::told(w);
             let said = WaitSaid {
                 kept: false,
                 summary: None,
                 somebody: false,
                 leaving: &[],
+                who: &w.who,
             };
-            let told = (self.activities).member_wait(tr, activity, now, (&why, None), said);
+            let told = (self.activities).member_wait(tr, activity, now, (&w.why, None), said);
             if let Err(r) = told {
                 eprintln!("worldd: why {} waits was not told: {r}", show(activity));
             }

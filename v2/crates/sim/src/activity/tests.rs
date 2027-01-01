@@ -410,14 +410,15 @@ impl World {
 
     /// What the world asks once a tick (#8136): whether it had anything to look at.
     fn looks(&mut self, now: Micros) -> bool {
-        let any = self.acts.agreed_free(&self.c);
+        let any = self.acts.agreed_free(&self.c)
+            || (self.acts).agreed_changed(&self.tree, &self.c, &mut |_, _, _| Ok(()));
         if any {
             self.acts.begin_agreed(
                 &mut self.tree,
                 &mut self.c,
                 &mut self.due,
                 now,
-                &mut |_, _, _, _| Ok(()),
+                &mut |_, _, _| Ok(()),
             );
         } else {
             self.acts.none_waited(&mut self.c);
@@ -1472,6 +1473,7 @@ fn member_scope_requires_start_restores_without_claims_and_leave_revokes_steps()
         summary: None,
         somebody: false,
         leaving: &[],
+        who: &[],
     };
     let now = 2_500;
     let mut wait = |tested| {

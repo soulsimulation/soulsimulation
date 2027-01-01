@@ -1028,8 +1028,8 @@ pub struct Engine {
     /// own reading on a free-running clock, the recording's in a replay); given at each tick. See [`Engine::opened`].
     pub(crate) newest_due: Option<Micros>,
     /// #8136: of those an agreed activity waits for ([`Engine::agreed_members`]), who is at something it ordered itself
-    /// this tick, or asleep: the clock's word, for it knows the bodies' orders.
-    pub at_own: BTreeSet<Id>,
+    /// this tick, and since which intent: the clock's word, for it knows the bodies' orders.
+    pub at_own: crate::own_orders::Since,
     /// The world's clock runs in lockstep: it waits for each result asked of another thread (#9493: a place for a load
     /// that hangs), so two runs write the same records. Given at each tick.
     pub(crate) lockstep: bool,
@@ -2539,7 +2539,7 @@ impl Engine {
         Engine {
             controller_tick: None,
             newest_due: None,
-            at_own: BTreeSet::new(),
+            at_own: BTreeMap::new(),
             lockstep: false,
             counted_late: None,
             activities: Activities::new(header.clone(), rules.clone(), 0, kinds.clone()),

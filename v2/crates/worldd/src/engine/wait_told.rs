@@ -471,6 +471,7 @@ impl Engine {
                 summary,
                 somebody: told.somebody,
                 leaving: &leaving,
+                who: &[],
             },
         )
     }

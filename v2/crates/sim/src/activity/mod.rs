@@ -550,6 +550,8 @@ pub struct WaitSaid<'a> {
     /// The bodies whose leaves wait for this (#9545), or waited, when it says the wait is over: `9: [body, ...]` on the
     /// event, left out when there are none. None is one a member may not see, said as `souls:somebody` (#9552).
     pub leaving: &'a [Option<Id>],
+    /// Whom an activity agreed to waits for (#8136), members of it: `11: [body, ...]` on the event, left out when none.
+    pub who: &'a [Id],
 }
 
 /// Who turns to face its activity's middle (#423, [`Activities::turns`]).
@@ -1052,7 +1054,7 @@ impl Activities {
         Some(match self.offers.why.get(&activity) {
             Some(r) => format!("its start was refused {}: {}", r.name, r.detail),
             None if self.offers.pairs.contains_key(&activity) => {
-                "its pair waits behind its asker's earlier one".to_owned()
+                "the world looks at the next tick whether its members are free".to_owned()
             }
             None if l.node.members.len() > 1 => {
                 "nobody has started it yet, or a role it needs is still free".to_owned()
@@ -1860,14 +1862,7 @@ impl Activities {
         self.unclaimed.remove(&activity);
         self.member_scopes.remove(&activity);
         self.offers.open.remove(&activity);
-        if let Some(asker) = self.unpair(activity) {
-            // The asker's next one is no longer behind it.
-            self.freed.insert(asker);
-            for q in self.offers.queues.values_mut() {
-                q.retain(|p| *p != activity);
-            }
-        }
-        self.offers.why.remove(&activity);
+        self.no_longer_waits(activity);
         // #8991: an offer ended with its withdrawn kind keeps its lapse timer, which forgets it at its lapse time.
         let withdrawn = &self.offers.withdrawn;
         self.offers
@@ -2004,6 +1999,10 @@ impl Activities {
         if !said.leaving.is_empty() {
             let who = said.leaving.iter().map(|b| said_as(*b)).collect();
             fields.insert(9, Value::Array(who));
+        }
+        if !said.who.is_empty() {
+            let who = said.who.iter().map(|b| b.to_value()).collect();
+            fields.insert(11, Value::Array(who));
         }
         if let Some((slot, _)) = summary {
             fields.insert(8, Value::Uint(slot));

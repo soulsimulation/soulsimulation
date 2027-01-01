@@ -57,9 +57,21 @@ impl Crowd {
 
     /// Soul `n` sends `verb` at `target` in the next tick.
     pub(super) fn send(&mut self, n: u64, verb: &str, target: Id, p: &[(u64, Value)]) {
+        self.send_until(n, verb, target, p, i64::MAX);
+    }
+
+    /// [`Crowd::send`], the intent expiring at `expiry`.
+    pub(super) fn send_until(
+        &mut self,
+        n: u64,
+        verb: &str,
+        target: Id,
+        p: &[(u64, Value)],
+        expiry: Micros,
+    ) {
         let sequence = self.sent.entry(n).or_default();
         *sequence += 1;
-        let bytes = intent_bytes(n, *sequence, verb, target, p);
+        let bytes = intent_until(n, *sequence, verb, target, p, expiry);
         let tick = self.tick + 1;
         let (reply, _) = std::sync::mpsc::channel();
         self.run

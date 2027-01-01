@@ -2225,6 +2225,12 @@ impl Forms {
         self.runs.values().any(|r| r.node == node && sets(r))
     }
 
+    /// The newest intent of `body`'s acts: its run in progress, and the one that waits for that run's posture to end.
+    pub fn newest_intent(&self, body: Id) -> Option<Id> {
+        let waits = self.waiting.get(&body).map(|w| w.intent.id);
+        self.run_intent(body).max(waits)
+    }
+
     /// The intent of `body`'s run in progress, if it has one (#6482: whether the run is still the one an intent
     /// started).
     pub fn run_intent(&self, body: Id) -> Option<Id> {
