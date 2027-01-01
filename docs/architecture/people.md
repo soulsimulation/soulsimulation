@@ -109,6 +109,10 @@ the sitter's middle as they face out of that place, over the seat and within an 
 hands go with the body, so they stay there while the thing goes round or tilts, and a rider far off or out of the view is posed as seldom as
 anybody seated there.
 
+**Two who hold a hand**, side by side or face to face, have them in each other at the contact the world's record of their move names, and
+until it ends (`hand-games.ts`, `facing-hold.ts`). The stand-in: the world names the moment and the partner, not the place, and it names the left hand
+for both. The page puts the joined hands between the two bodies and picks which hand each gives by how they stand.
+
 **A hand round a thing.** Where a hand steers or pulls something round (a wheel's rim, a handlebar, an oar),
 `round-thing.ts` reads from the shape the entry draws which way it runs there and how thick it is, and `hand-round.ts`
 lays the hand across it and closes the fingers until they touch it. The stand-in: the world names the point, not the

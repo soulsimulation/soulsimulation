@@ -48,11 +48,12 @@ export type HandGameDiag = { kind: 'hold' | 'offer'; w: number; side: 'left' | '
 const S = (x: number) => smooth(clamp01(x));
 const V = () => new THREE.Vector3();
 export const holdWeight = (hh: HandHoldState, tick: number, dt: number) => {
+  const join = hh.joined !== undefined && hh.since !== undefined ? Math.max(dt, (hh.joined - hh.since) * dt) : JOIN_SECONDS;   // (the world's own moment of touch, where it gives one)
   const at = (k: number) => {
     const offer = hh.offered !== undefined ? S((k - hh.offered) * dt / OFFER_SECONDS) : 0;
     if (hh.since === undefined || k < hh.since) return { w: offer, mix: 0, grip: 0 };
-    const base = hh.offered !== undefined ? S((hh.since - hh.offered) * dt / OFFER_SECONDS) : 0, j = S((k - hh.since) * dt / JOIN_SECONDS);
-    return { w: base + (1 - base) * j, mix: j, grip: S(((k - hh.since) * dt - JOIN_SECONDS * 0.55) / (JOIN_SECONDS * 0.45)) };
+    const base = hh.offered !== undefined ? S((hh.since - hh.offered) * dt / OFFER_SECONDS) : 0, j = S((k - hh.since) * dt / join);
+    return { w: base + (1 - base) * j, mix: j, grip: S(((k - hh.since) * dt - join * 0.55) / (join * 0.45)) };
   };
   if (hh.release === undefined || tick < hh.release) return at(tick);
   const r = at(hh.release), u = (tick - hh.release) * dt;

@@ -12,8 +12,13 @@ const HELD = [1.12, 0.27], DANCED = [1.18, 0.22];
 const BOB = 0.035, SWAY = 0.06, BEAT = 0.5;
 /** How far short of the middle between them the free hand of one who dances stays, m. */
 const OWN_HALF = 0.06;
-/** How far the fingers close there (1: round a hand held side by side): the two palms lie flat on each other, their fingers the other way round. */
-const FACE_CURL = 0.15;
+/** How far each hand points outward for what it points at the other body: at 1 the two lie square across each other, palm on palm, and the fingers of
+ *  each close round the other hand. (Pointed at each other, the fingers of each lay along the other's wrist.) */
+const ACROSS = 1;
+/** How far the fingers close there (1: round a hand held side by side). */
+const FACE_CURL = 0.7;
+/** How far short of the middle between the two each palm stays, m: the fingers then close on the other's hand, not on its wrist. */
+const BACK = 0.018;
 /** Two who dance hand in hand open towards their joined hands and close again, each by this much either way (rad), eight beats a turn there and back. */
 const OPENS = 0.5;
 const V = () => new THREE.Vector3();
@@ -40,7 +45,7 @@ export function facingHold(v: HandGameView, arms: Arm[], holder: THREE.Object3D,
   const goal = V().set((P.x + Q.x) / 2, (P.y + Q.y) / 2 + high + bob, (P.z + Q.z) / 2).addScaledVector(fp, aside + sway).addScaledVector(N, -PALM_HALF);
   const from = bonesOf(arm);
   if (hh.moves) restHand(arm, 1);   // the hand it holds is open first, whatever its pose does with it (a dance closes both)
-  placeHand(arm, holder, goal, handQuat(arm, V().copy(u).addScaledVector(fp, 0.35), N), V().copy(fp).multiplyScalar(0.5).addScaledVector(UP, -0.8));
+  placeHand(arm, holder, goal.addScaledVector(u, -BACK), handQuat(arm, V().copy(u).addScaledVector(fp, ACROSS), N), V().copy(fp).multiplyScalar(0.5).addScaledVector(UP, -0.8));
   shapeFingers(arm, mixShape(OPEN, GRIP, grip * FACE_CURL));
   blendArm(arm, from, w, holder);
   // the other hand keeps to its own half: a dance's free arm went into the partner's chest

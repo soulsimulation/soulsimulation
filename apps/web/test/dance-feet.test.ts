@@ -44,7 +44,7 @@ async function pair([a, b]: [number, number], frames: [string, string], apart: n
   for (let k = SINCE; k < SINCE + (2 + seconds) / DT; k++) {
     const at = (i: number): SampledHuman => ({ id: 'd' + i, bodyModel: '' + i, p: [i * apart, 0, 0], yaw: i * Math.PI, walk: 0, walkDist: 0, activity: moves ? 'dance' : 'idle', ...(moves ? { activityAge: (k - SINCE) * DT, prevActivity: 'idle', onBeat: 'dance' } : { restAge: 30 }), handHold: { with: 'd' + (1 - i), hand: i ? 'right' : 'left', since: SINCE, facing: true, ...(moves ? { moves } : {}) }, handGameTick: k, handGameDt: DT } as SampledHuman);
     v.setFrame([at(0), at(1)], k * DT); v.render(1); if (k < SINCE + 2 / DT) continue;
-    const drawn = v.bones() as unknown as Record<string, Drawn>; ['left', 'right'].forEach((side, i) => { const arm = drawn['d' + i].arms.find((x) => x.side === side)!; reach = Math.max(reach, Math.hypot(...arm.palm.map((c, j) => c - arm.shoulder[j])) / arm.len); if (!i) palms.push(arm.palm); });
+    const drawn = v.bones() as unknown as Record<string, Drawn>; ['left', 'right'].forEach((side, i) => { const arm = drawn['d' + i].arms.find((x) => x.side === side)!; reach = Math.max(reach, Math.hypot(...arm.palm.map((c, j) => c - arm.shoulder[j])) / arm.len); if (!i) palms.push(arm.palm); else palms.push(palms.pop()!.map((c, j) => (c + arm.palm[j]) / 2)); });
     const [one, other] = [0, 1].map((i) => shoes(v.group.getObjectByName('d' + i)!)); assert.ok([...one, ...other].every((s) => s.length > 20), 'both shoes of both');
     for (const p of one) for (const q of other) { // (a foot stepped over the other is not in it)
       const y = (f: (...n: number[]) => number, s: THREE.Vector3[]) => f(...s.map((c) => c.y)); if (Math.max(y(Math.min, p), y(Math.min, q)) >= Math.min(y(Math.max, p), y(Math.max, q))) continue;
@@ -70,6 +70,6 @@ test('the two stand as far apart as the world lets them hold hands, each up to 1
 });
 
 test('two who only hold hands, face to face, hold them where they always did', async () => {
-  const { palms } = await pair([1.75, 1.75], ['masc', 'fem'], .6, false, 1), PALM = .02;
-  for (const [x, y, z] of palms) assert.ok(Math.hypot(x - .3, y - (1.12 - PALM), Math.abs(z) - .27) < .003, `the left palm at ${[x, y, z].map((c) => c.toFixed(3))}`);
+  const { palms } = await pair([1.75, 1.75], ['masc', 'fem'], .6, false, 1);
+  for (const [x, y, z] of palms) assert.ok(Math.hypot(x - .3, y - 1.12, Math.abs(z) - .27) < .003, `the middle between the two palms at ${[x, y, z].map((c) => c.toFixed(3))}`);
 });

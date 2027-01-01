@@ -74,7 +74,7 @@ test('0.134 B4: a handshake aimed at another body faces it and names it the part
   assert.equal(at(0.95).v2_a.state.partner, null, 'no partner once the handshake ends');
   assert.equal(at(0.5).v2_b.activity, 'idle', 'a hold is not a pose');
   // B faces -x and A is on its right: B holds with its right hand, joined from the hold's start.
-  assert.deepEqual(at(0.5).v2_b.state.handHold, { with: 'v2_a', hand: 'right', since: FROM }, 'B holds A\'s hand');
+  assert.deepEqual(at(0.5).v2_b.state.handHold, { with: 'v2_a', hand: 'right', since: FROM, joined: FROM + 12 }, 'B holds A\'s hand');
   assert.ok(Math.abs(Math.abs(at(0.5).v2_b.yaw) - Math.PI) < 0.01, 'holding hands, B keeps facing its way');
 });
 
@@ -152,9 +152,9 @@ test('0.134 T2: holding hands side by side, the left one holds with its right ha
   const D: Body = { entity: 'v2_d', node: 'n-d', soul: 's-d', name: 'Di', heading: 0, samples: [{ at: t0 - 1_000_000, p: [0, 0, 500] }], gestures: [hold('n-c')] };
   for (const b of [C, D]) endGesture(b.gestures!, t0, t0 + 1_000_000);
   const take = chunkOf([C, D], FROM, frame, 100).take as unknown as Take, at = (s: number) => sampleTake(take, s).entities;
-  assert.deepEqual(at(0.5).v2_c.state.handHold, { with: 'v2_d', hand: 'right', since: FROM });
-  assert.deepEqual(at(0.5).v2_d.state.handHold, { with: 'v2_c', hand: 'left', since: FROM });
-  assert.deepEqual(at(1.5).v2_c.state.handHold, { with: 'v2_d', hand: 'right', since: FROM, release: FROM + 20 }, 'let go at 1 s');
+  assert.deepEqual(at(0.5).v2_c.state.handHold, { with: 'v2_d', hand: 'right', since: FROM, joined: FROM + 10 });
+  assert.deepEqual(at(0.5).v2_d.state.handHold, { with: 'v2_c', hand: 'left', since: FROM, joined: FROM + 10 });
+  assert.deepEqual(at(1.5).v2_c.state.handHold, { with: 'v2_d', hand: 'right', since: FROM, joined: FROM + 10, release: FROM + 20 }, 'let go at 1 s');
   assert.equal(at(4.5).v2_c.state.handHold ?? null, null, 'gone once the arms are down and an idle gesture is back in full (3.3 s after)');
 });
 
@@ -166,8 +166,8 @@ test('two who dance hand in hand face to face: both dance on the beat, each a ha
   for (const b of [P, R]) endGesture(b.gestures!, t0, t0 + 3_000_000);
   const take = chunkOf([P, R], FROM, frame, 160).take as unknown as Take, at = (s: number) => sampleTake(take, s).entities;
   for (const id of ['v2_p', 'v2_r']) { assert.equal(at(1)[id].activity, 'dance'); assert.equal(at(1)[id].state.onBeat, 'dance'); assert.equal(at(3.5)[id].activity, 'idle', 'let go, it stands'); }
-  assert.deepEqual(at(1).v2_p.state.handHold, { with: 'v2_r', hand: 'left', since: FROM, facing: true, moves: true });
-  assert.deepEqual(at(1).v2_r.state.handHold, { with: 'v2_p', hand: 'right', since: FROM, facing: true, moves: true });
+  assert.deepEqual(at(1).v2_p.state.handHold, { with: 'v2_r', hand: 'left', since: FROM, joined: FROM + 12, facing: true, moves: true });
+  assert.deepEqual(at(1).v2_r.state.handHold, { with: 'v2_p', hand: 'right', since: FROM, joined: FROM + 12, facing: true, moves: true });
   assert.equal(activityAt(P, t0 + 1_000_000), 'dance', 'so its card says it dances');
   // what draws that hold is fetched for the first pair that needs it (facing-hold.ts)
   const people = new TakePeople(take), drawn = () => (people as unknown as { humans: { facingHold?: { facingHold: unknown } } }).humans.facingHold; people.show(0, 0);
