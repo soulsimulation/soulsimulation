@@ -82,7 +82,7 @@ back row" resolve (Engine v2 E2, #2709). A middle place names no end. Cases are 
 ## A slot's arrangement (`arrange`)
 
 (#6479.) A body slot of several places says how its bodies stand. `shape` is one of `grid` (the default, and every slot with no
-`arrange`: a triangular grid round its point, ring by ring), `rows` (rows across the slot's front, its `yaw_mdeg`, as many in each as its space holds; the slot's
+`arrange`: a triangular grid round its point, ring by ring, every second place in each direction first and then those between, so a few on a wide floor stand twice `apart_mm` from each other), `rows` (rows across the slot's front, its `yaw_mdeg`, as many in each as its space holds; the slot's
 point is the front row's first place, each row is filled from the slot point's column, then from its middle outward,
 and each next row is `row_mm` further back; a row of eight is centred when the slot's point is half a pitch off the
 space's middle), `line` (one behind another from the slot's point, its head) and `pairs` (two lines

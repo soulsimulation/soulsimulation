@@ -9,7 +9,8 @@
 //! `aim_places`), and hands a body into the place it walked to (`sim::slots`, #5883), so bodies fill in this order. A
 //! body in its place is turned to its facing (#6774).
 //!
-//! - `grid`: the points of a triangular grid around the slot's point, ring by ring outward (E16, #5883).
+//! - `grid`: the points of a triangular grid around the slot's point, ring by ring outward (E16, #5883): every second
+//!   one in each direction first, then those between them (#8136), so a few on a wide floor stand twice as far apart.
 //! - `rows`: rows across the slot's front (its `yaw_mdeg`), the front one first (its first place the slot's point), each filled from the slot's point's column, then from its middle outward, each further back by `row_mm`:
 //!   an audience facing a stage. A row of an even count has its middle half a pitch from that column, so an entry
 //!   that wants one centred puts its slot's point half a pitch off its space's middle.
@@ -504,27 +505,26 @@ pub fn pair_places(a: &Arrange, k: usize) -> [(Vec3, i64); 2] {
 }
 
 /// A grid's places beyond its point (E16), offsets from it: the points of a triangular grid `pitch` apart, ring by ring
-/// outward (in a ring by x, then z), each that `fits`, at most `most - 1`. Today's `more_places` (#5883), unchanged.
+/// outward (in a ring by x, then z), each that `fits`, at most `most - 1` (#5883). Of those, every second one in each of
+/// the grid's directions is filled first (#8136): while there is room, two stand twice `pitch` apart.
 fn grid(most: u64, pitch: i64, fits: &dyn Fn(Vec3) -> bool) -> Vec<Vec3> {
     let row = pitch * 866_025 / 1_000_000;
     let rings = if most <= 37 { RINGS } else { RINGS_MOST };
     // Nearest first by ring (the grid's own distance, exact where rounded lengths are not), then by x and z.
-    let mut grid: Vec<(i64, i64, i64)> = (-rings..=rings)
+    let mut grid: Vec<(i64, i64, i64, bool)> = (-rings..=rings)
         .flat_map(|b| (-rings..=rings).map(move |a| (a, b)))
         .map(|(a, b)| {
             let ring = a.abs().max(b.abs()).max((a + b).abs());
-            (ring, a * pitch + b * pitch / 2, b * row)
+            let between = a % 2 != 0 || b % 2 != 0;
+            (ring, a * pitch + b * pitch / 2, b * row, between)
         })
-        .filter(|&(ring, x, z)| ring > 0 && ring <= rings && fits(Vec3::new(x, 0, z)))
+        .filter(|&(ring, x, z, _)| ring > 0 && ring <= rings && fits(Vec3::new(x, 0, z)))
         .collect();
     grid.sort_unstable();
-    let more = usize::try_from(most.saturating_sub(1)).unwrap_or(usize::MAX);
+    grid.truncate(usize::try_from(most.saturating_sub(1)).unwrap_or(usize::MAX));
+    grid.sort_by_key(|&(.., between)| between);
     std::iter::once(Vec3::ZERO)
-        .chain(
-            grid.into_iter()
-                .take(more)
-                .map(|(_, x, z)| Vec3::new(x, 0, z)),
-        )
+        .chain(grid.into_iter().map(|(_, x, z, _)| Vec3::new(x, 0, z)))
         .collect()
 }
 
