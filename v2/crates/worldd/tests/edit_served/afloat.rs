@@ -474,7 +474,11 @@ fn i12300_what_belongs_in_a_water_lies_in_it_and_goes_with_it() {
     for thing in [fish, near, shallow, dry] {
         assert_eq!(up(thing), 0, "each on the new ground");
     }
-    assert_eq!(up(held), 1_000 - BED, "what is held up, as far over the ground");
+    assert_eq!(
+        up(held),
+        1_000 - BED,
+        "what is held up, as far over the ground"
+    );
     y.undo();
     all(LEVEL, "the pond is back, and they are on it");
 }
