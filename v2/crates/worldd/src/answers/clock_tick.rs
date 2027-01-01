@@ -645,7 +645,7 @@ impl Clock {
             self.last_map = Some((Arc::clone(&b.form_map), n));
         }
         // #8385: the places of things this tick's commits moved, before a form or a move of this tick reads them.
-        self.places_follow();
+        self.places_follow(now);
         self.start_forms(now);
         self.start_moves(now);
         self.holders_there(now);
@@ -823,7 +823,7 @@ impl Clock {
         }
         at[6] = mark();
         // #8385: and of things the tick's later commits moved (a form's, a landing set down on the clock).
-        self.places_follow();
+        self.places_follow(now);
         self.places_followed = 0;
         self.owe_maps(now);
         // 6. The frozen copy, for the checkers and readers.

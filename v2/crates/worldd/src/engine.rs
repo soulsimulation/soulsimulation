@@ -66,6 +66,7 @@ use sim::slots::Slots;
 use sim::timers::DueList;
 
 mod act_on;
+mod ashore;
 mod carrier_leaves;
 mod crew_walks;
 mod fed_out;

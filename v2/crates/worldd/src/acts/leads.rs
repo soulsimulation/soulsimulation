@@ -24,8 +24,8 @@ use std::collections::{BTreeMap, BTreeSet};
 const NAMED: usize = 3;
 /// The most places asked about, nearest first.
 const ASKED: usize = 256;
-/// How near the place it is steered to a boat's bow comes for it to be told as one it reaches, µm: a boat keeps
-/// [`SHORT_OF_SHORE`] off, and its way is looked at every metre.
+/// How near the place it is steered to a boat's bow comes for it to be told as one it reaches, µm: one
+/// with no hull keeps [`SHORT_OF_SHORE`] off and its way is looked at every metre; a boat comes nearer (#11169).
 const REACHED: i64 = SHORT_OF_SHORE + 1_000_000;
 /// How far its way there takes it at least for a place to be named, µm: nearer, it lies at that place already, and a steer
 /// there would not move it. As far from where the way to each place named before it ends: nearer, it is the same spot

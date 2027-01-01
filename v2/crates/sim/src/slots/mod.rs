@@ -1444,6 +1444,9 @@ pub struct Slots {
     /// #4932: the things put down where their courses had them, until their places have followed them there
     /// ([`Slots::puts_down`]).
     unfollowed: BTreeSet<Id>,
+    /// #11169: the boats standing out where nobody in them can step ashore: when that was last looked for, and the nearest
+    /// place to steer to where somebody can ([`Slots::no_shore`]). Worked out from the ground, never stored.
+    shores: BTreeMap<Id, (Micros, Option<[i64; 2]>)>,
     /// #8794: the places nobody can stand at to take them, not offered until somebody can ([`Slots::set_ground`]).
     /// Worked out from the ground, never stored: a world opened again works it out again.
     no_ground: BTreeSet<Key>,
@@ -1552,7 +1555,25 @@ impl Slots {
         self.moving.insert(thing, (course.load()?, home));
         self.driven.remove(&thing);
         self.unfollowed.remove(&thing);
+        self.shores.remove(&thing);
         Ok(())
+    }
+
+    /// Where `thing`, which moves on a course, is got on and off: its home ([`Slots::moving`]).
+    pub fn home_of(&self, thing: Id) -> Option<Vec3> {
+        self.moving.get(&thing).map(|(_, home)| *home)
+    }
+
+    /// #11169: nobody in `thing` can step ashore where it stands out on its course, as looked for at `now`; `nearest`: the
+    /// nearest place (x and z, µm) to steer it to where somebody can. Said to whoever would rise ([`Slots::leavable`]), and
+    /// forgotten once its course changes.
+    pub fn no_shore(&mut self, thing: Id, now: Micros, nearest: Option<[i64; 2]>) {
+        self.shores.insert(thing, (now, nearest));
+    }
+
+    /// When a shore was last looked for where `thing` stands out, and the nearest place told ([`Slots::no_shore`]).
+    pub fn shore_looked(&self, thing: Id) -> Option<(Micros, Option<[i64; 2]>)> {
+        self.shores.get(&thing).copied()
     }
 
     /// #10182: thing `thing` goes from stop to stop on `course`, last put down at `home`. `stops`: the station of each

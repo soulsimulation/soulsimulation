@@ -661,6 +661,11 @@ fn read_where_they_rest(
             own = crate::places::footprint(tree, thing, floor);
         }
         let on = town.ground;
+        // #11169: a boat just put down lies by ground its places were never taken from: it is looked for as a start does.
+        let at = places.first().map(|(p, _)| p.point);
+        let mut floors = at
+            .filter(|_| floor == on && slots.is_put_down(thing))
+            .map(|at| crate::places::floors_near(town, thing, at));
         let view = town.view();
         let mut unboarded = Vec::new();
         for (p, reach) in &mut places {
@@ -677,6 +682,12 @@ fn read_where_they_rest(
                     unboarded.push(p.place.slot);
                 }
                 *p = was.clone();
+                continue;
+            }
+            if let Some(floors) = floors.as_mut().filter(|_| *reach > 0) {
+                if !crate::places::file(&view, on, p, *reach, (&mut *boxes, Some(floors))) {
+                    unboarded.push(p.place.slot);
+                }
                 continue;
             }
             let floor_y = p.point.y - p.place.height;
@@ -1153,6 +1164,52 @@ fn boards(tree: &Tree, entries: &Json, thing: Id, slot: Option<u64>) -> bool {
             .iter()
             .any(|s| s.board > 0 && slot.is_none_or(|n| n == s.slot))
     })
+}
+
+/// #11169: the places of `thing` (its entry's, [`declared`]) that somebody in them could step ashore from if it lay at
+/// `here` on the open ground, turned as it is: by the search for the ground a place is taken from that a start makes
+/// ([`crate::places::file`]). None of one that does not lie on the open ground itself.
+pub fn ashore(
+    town: &mut sim::walk::town::Town,
+    tree: &Tree,
+    entries: &Json,
+    thing: Id,
+    here: Vec3,
+) -> BTreeSet<u64> {
+    let ground = town.ground;
+    let node = tree.handle(thing).and_then(|h| tree.node(h));
+    let Some(was) = node
+        .filter(|n| n.parent() == Some(ground))
+        .and_then(|n| n.place())
+        .map(|p| p.position)
+    else {
+        return BTreeSet::new();
+    };
+    let places = {
+        let on = Decks::in_town(tree, ground, town.view());
+        places_of(&on, thing, entries)
+    };
+    let mut floors = crate::places::floors_near(town, thing, here);
+    let mut boxes = crate::places::Boxes::default();
+    let view = town.view();
+    let there = |v: Vec3| {
+        Vec3::new(
+            v.x + here.x - was.x,
+            v.y + here.y - was.y,
+            v.z + here.z - was.z,
+        )
+    };
+    (places.into_iter())
+        .filter(|(p, _)| p.floor == ground)
+        .filter_map(|(mut p, reach)| {
+            p.point = there(p.point);
+            let with = (&mut boxes, Some(&mut floors));
+            let found = crate::places::file(&view, ground, &mut p, reach, with);
+            let stand = p.stand().ok().filter(|_| found)?;
+            let stands = view.stand_near(ground, stand, 1, None).is_some();
+            stands.then_some(p.place.slot)
+        })
+        .collect()
 }
 
 /// The course of its own that each of `things` has where it stands on the open ground `ground` of `tree`
