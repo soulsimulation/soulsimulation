@@ -466,6 +466,11 @@ impl Round<'_> {
                 break;
             }
         }
+        // A world that ends in order hands on all that its log holds first.
+        while next < self.has.get() {
+            a.push(next as u64, log.parts[next].clone())?;
+            next += 1;
+        }
         let until = log.at[next.max(1) - 1];
         if had && !caught {
             self.sure.set(false);
