@@ -929,7 +929,9 @@ export class CreatorKinds {
       // #11008: the scene's def of a way or an area draws nothing without its line or outline: a bridge a creator puts at a
       // point in a world that has some is drawn by its entry's shape, as in a world that has none
       const form = scenes && ((m.resolvedDef?.(scenes) as StoredDef | undefined) ?? libraryDef(n.kind))?.form;
-      const old = (form === 'path' && !((n.line?.length ?? 0) >= 2)) || (form === 'area' && !((n.outline?.length ?? 0) >= 3)) ? undefined : scenes;
+      // #12300: a kind with a part that is thrown is drawn by its own shape: the library's older model of it has no such part
+      const flies = !own && !!this.shapes.get(n.kind)?.goes;
+      const old = flies || (form === 'path' && !((n.line?.length ?? 0) >= 2)) || (form === 'area' && !((n.outline?.length ?? 0) >= 3)) ? undefined : scenes;
       const paint = paintState(n); // R4: a creator's tint, as world-state.ts gives the world's own things theirs
       const eid = entityId(id);
       // a road or an area a creator lays (`place --path | --area`): world-frame geometry along its line or outline, as an
@@ -950,7 +952,7 @@ export class CreatorKinds {
         this.sent.set(eid, key);
         return;
       }
-      const lib = own || old || isBody(n) ? undefined : placedDef(n.kind);
+      const lib = own || old || flies || isBody(n) ? undefined : placedDef(n.kind);
       const d = own ?? (lib ? { def: lib, model: null } : old ? undefined : this.shapes.get(n.kind) ?? this.solidsBox(n));
       if (!d && !old) { if (!n.kind.startsWith('souls:') && !kindEntry(plain(n.kind))) tellNothing(n.kind, kindEntriesGeneration() > 0); return; } // a kind the page knows draws nothing on purpose
       if (d && 'plan' in d && !this.showPlans) return; // never sent, or removed below; its parts are placed by its node, not its drawing
