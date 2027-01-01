@@ -36,6 +36,7 @@ import type {WorldPlaceId} from '../places/WorldPlaces.ts';
 import {WorldSoulAvatars, soulAvatars} from '../souls/SoulAvatars.ts';
 import {WorldFollow} from '../camera/WorldFollow.ts';
 import {newCamera,steerFollow} from '../camera/stream-tap.ts';
+import {onAir} from '../start/on-air.ts';
 import {worldCameraRenderRoots} from '../camera/WorldCameraRenderRoots.ts';
 import {SoulFlight,followShot} from '../camera/WorldSoulFlight.ts';import {WorldRtsCamera,forwardWheel,loadInside} from '../camera/WorldRtsCamera.ts';import {FramePacer} from '../drawing/frame-pacing.ts';
 import {createWorldAtmosphere} from '../light/WorldAtmosphere.ts';
@@ -886,6 +887,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     };
 
     // selection marker and stand-in figures (used only if the people models fail)
+    const streamed=onAir(location.search);
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.64, 40), new THREE.MeshBasicMaterial({ color: 0xffd34d, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }));
     ring.rotation.x = -Math.PI / 2; ring.visible = false; scene.add(ring);
     // C2: name plates hang just outside this ring's drawn outer edge (read from the ring itself, never a separate constant)
@@ -1255,7 +1257,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
         const q = thingId.startsWith('kin:') ? kin.view.object(thingId)?.position.toArray() : at.entities[thingId]?.p;
         if (q) focus = spot.set(q[0], q[1], q[2]);
       }
-      ring.visible = !!focus;
+      ring.visible = !!focus && !streamed;  // (a stream shows the world, not what somebody chose in it)
       followOn?.(following?soulId??null:null);
       if (!following) {followed = null;followView.reset();followMotion.reset();followTick=null;followEpoch=null;}
       // C08: the planner has the camera in a Follow of a Soul, live or past (#5365: in the past it films the Soul alone), until the viewer's hand touches it. A drag or a zoom

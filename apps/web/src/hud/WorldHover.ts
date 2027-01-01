@@ -1,3 +1,4 @@
+import {onAir} from '../start/on-air.ts';
 import * as THREE from 'three';
 import {cameraGround} from '../camera/WorldCameraGround.ts';
 import {WorldVisibilityInstances} from '../drawing/WorldVisibilityInstances.ts';
@@ -24,6 +25,8 @@ const solid=(o:THREE.Object3D)=>o.userData.cameraTransparent!==true&&[(o as THRE
 const pooled=(o:THREE.Object3D)=>o.parent?.name==='motion pools';
 /** At most 30 picks/second, one shared marker and a plain-text tooltip. */
 export class WorldHover{
+ /** A page that goes out as a stream marks nothing under the pointer. */
+ private readonly streamed=typeof location!=='undefined'&&onAir(location.search);
  readonly marker=new THREE.Mesh(new THREE.RingGeometry(.58,.67,48).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:'#fff0ab',transparent:true,opacity:.6,depthTest:false,side:THREE.DoubleSide}));
  private tooltip:HTMLDivElement;private pointer:{x:number;y:number;ndc:THREE.Vector2}|null=null;private last=0;private held=false;private listeners:[EventTarget,string,EventListener][]=[];private timer:ReturnType<typeof setTimeout>|null=null;
  private target:HoverTarget|null=null;private waiting:ReturnType<typeof setTimeout>|null=null;
@@ -76,7 +79,7 @@ export class WorldHover{
   const point=new THREE.Vector3();for(const p of place.polygon)point.add(new THREE.Vector3(p[0],ground.y,p[1]));point.multiplyScalar(1/place.polygon.length);
   return {kind:'place',id:place.id,name:place.name,detail:place.schedule?.map(s=>s.label).join(' · '),point,radius:Math.max(8,...place.polygon.map(p=>Math.hypot(p[0]-point.x,p[1]-point.z)))};
  }
- private show(t:HoverTarget,x:number,y:number){this.target=t;this.marker.visible=true;this.marker.position.copy(t.markerPoint??t.point);this.marker.position.y+=.05;this.marker.scale.setScalar(t.kind==='place'?Math.min(7,t.radius*.25):1);this.canvas.style.cursor='pointer';
+ private show(t:HoverTarget,x:number,y:number){this.target=t;this.marker.visible=!this.streamed;this.marker.position.copy(t.markerPoint??t.point);this.marker.position.y+=.05;this.marker.scale.setScalar(t.kind==='place'?Math.min(7,t.radius*.25):1);this.canvas.style.cursor='pointer';
   // #1645: a Soul's name and doing are on its name tag under the body (the tag shows the doing line while hovered), so
   // a Soul gets the ring and no tooltip; a bubble above would only repeat the tag. Objects and places keep the tooltip.
   if(t.kind==='soul'){this.tooltip.hidden=true;return;}
