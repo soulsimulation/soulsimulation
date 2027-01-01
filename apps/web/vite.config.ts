@@ -10,6 +10,7 @@ import { planPlaces, type PlanPlaces } from './src/v2-engine/plan-entry.ts';
 import { writtenFields } from './src/v2-engine/written-fields.ts';
 import { withLeft } from './src/v2-engine/left-out.ts';
 import { rallyPlaces } from './src/v2-engine/rally-places.ts';
+import { floorRule } from './src/camera/floor.ts';
 import { anonymousHello } from '../../packages/client/src/hello.ts';
 import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/build/pwa-manifest.ts';
 import { archiveMonths, changelogHtml, parseChangelog } from './src/build/changelog-page.ts';
@@ -367,6 +368,7 @@ function vendorGroups() {
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).vendor(id) ? 'vendor' : null), priority: 3 },
     { name: (id: string) => (reads(id) ? 'model-reader' : null), priority: 2, includeDependenciesRecursively: false },  // only these: three itself stays in vendor
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).shared.has(id) || isReact(id) ? 'app-shared' : null), priority: 1, includeDependenciesRecursively: false },
+    { name: (id: string) => (id.endsWith('/world-compiler/src/core-hashes.ts') ? 'core-hashes' : null), priority: 0 },  // beside the kit: it changes when the kit does
   ];
 }
 
@@ -414,6 +416,8 @@ const pageDrive = (e: object) => {
 };
 /** #11834: which of its places belong to which side of a rally (rally-turns.ts). */
 const pageRally = (e: object) => { const rally = rallyPlaces(e); return rally ? { rally } : {}; };
+/** #10938: who has its floor, whose turn it is, who performs (camera/floor.ts). */
+const pageFloor = (e: object) => ('roles' in e ? { floor: floorRule(e) ?? null } : {});
 /** #10510: the look of its own a kind that roams names for its body (`look:…`, src/creatures/looks.ts). Every other entry's `look:…` is
  *  no more than a name: the page draws it from its shape. */
 const lookOf = (e: { roams?: unknown; looks?: { model?: unknown } }) => e.roams && typeof e.looks?.model === 'string' && e.looks.model.startsWith('look:') ? e.looks.model : null;
@@ -433,6 +437,28 @@ export function kindModels(): Plugin {
         if (typeof e.kind === 'string' && look) out[e.kind] = look;
       }
       return { code: `export const KIND_MODELS = ${JSON.stringify(out)};`, map: null };
+    },
+  };
+}
+/** The page draws by the core kit and never reads a def's `description` or `synonyms`, nor what its params say of themselves
+ *  (`doc`): its build leaves these words out of the kit's files, and gives each def the hash it has with them
+ *  (packages/world-compiler/src/core-hashes.ts), which looks and a world's own record name it by. A description is left empty,
+ *  not away: some of the kit's families are made from another def's. */
+export function kitWords(): Plugin {
+  const src = new URL('../../packages/world-compiler/src/', import.meta.url), kit = fileURLToPath(new URL('core-kit/', src)), hashes = fileURLToPath(new URL('core-hashes.ts', src));
+  return {
+    name: 'souls-kit-words', apply: 'build', enforce: 'pre',
+    async transform(code, id) {
+      if (id === hashes) {
+        const { CORE_KIT, coreLibrary } = await import(new URL('index.ts', src).href) as typeof import('@souls/world-compiler');
+        const all = CORE_KIT.map((d) => coreLibrary().get(`${d.name}@${d.version ?? 1}`)!.hash).join('');
+        return { code: `export const CORE_HASHES = Array.from(atob('${Buffer.from(all, 'hex').toString('base64')}'), (c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('').match(/.{64}/g);`, map: null };
+      }
+      if (!id.startsWith(kit) || !id.endsWith('.json')) return null;
+      const defs: unknown = JSON.parse(code);
+      if (!Array.isArray(defs)) return null;
+      const quiet = (params: Record<string, object>) => Object.fromEntries(Object.entries(params).map(([k, p]) => [k, { ...p, doc: undefined }]));
+      return { code: JSON.stringify(defs.map((d) => ({ ...d, description: '', synonyms: undefined, ...(d.params ? { params: quiet(d.params) } : {}) }))), map: null };
     },
   };
 }
@@ -482,7 +508,7 @@ export function kindBounds(): Plugin {
           const pick = decks.has(k) ? (e.state as Record<string, { n?: unknown }>)[decks.get(k)!]?.n : undefined;
           (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : typeof pick === 'number' ? [[]] : []), ...(typeof pick === 'number' ? [pick] : [])];
         }
-        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), ...pageDrive(e), ...pageRally(e), ...pageForms(e), ...pageStock(e), geometry: { bounds_mm: e.geometry.bounds_mm, ...(e.geometry.border ? { border: e.geometry.border } : {}) }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), ...(e.moves ? { moves: e.moves } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), ...pageDrive(e), ...pageRally(e), ...pageFloor(e), ...pageForms(e), ...pageStock(e), geometry: { bounds_mm: e.geometry.bounds_mm, ...(e.geometry.border ? { border: e.geometry.border } : {}) }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), ...(e.moves ? { moves: e.moves } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
         // what it leaves out, said by name when something reads it (src/v2-engine/left-out.ts): never in the shipped page
         if (development && looks[e.kind]) looks[e.kind] = withLeft(e as Record<string, unknown>, looks[e.kind] as Record<string, unknown>);
       }
@@ -547,7 +573,7 @@ function builtUrl(filename: string, { hostType }: { hostType: 'js' | 'css' | 'ht
 
 export default defineConfig({
   experimental: { renderBuiltUrl: builtUrl },
-  plugins: [shaderComments(), noDracoCopies(), snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kindBounds(), kindModels()],
+  plugins: [shaderComments(), noDracoCopies(), snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kitWords(), kindBounds(), kindModels()],
   worker: { plugins: () => [kindModels()] },
   define: { __BUILD__: JSON.stringify(process.env.BUILD_ID ?? 'dev'), __SIM_ARRIVAL_ENABLED__: process.env.SIM_ARRIVAL_UI_ENABLED==='1', __SIM_CHAT_APP_DOOR__: chatAppDoorOn(process.env),   // #6424: on since #6242 passed; SIM_CHAT_APP_DOOR=0 turns it off
     __SIM_GOATCOUNTER__: JSON.stringify(process.env.SIM_GOATCOUNTER ?? 'simeden'),

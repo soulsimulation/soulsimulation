@@ -9,6 +9,9 @@ use super::*;
 use replica::schedule::course::Course;
 use replica::schedule::{F_COURSE, F_STEER};
 
+#[path = "own_driven.rs"]
+mod own;
+
 /// The edges of two waters, least and most x and z, mm.
 const POND: [i64; 4] = [8_000, 48_000, -125_000, -80_000];
 const OTHER: [i64; 4] = [-60_000, -30_000, -125_000, -80_000];
@@ -193,6 +196,10 @@ impl Shore {
         let got = steer(soul, boat, to);
         assert_eq!(got.kind, 1, "off it goes: {got:?}");
         self.until(boat, to, true);
+        soul.send_to("eden:rise", None, BTreeMap::new());
+        let got = socket_end(&mut soul.s);
+        assert_eq!(got.reason, "boarding-frame-away", "{got:?}");
+        assert!(got.detail.contains("next: send carrier:land"), "{got:?}");
         let got = soul.act("carrier:land", boat, BTreeMap::new());
         assert_eq!(got.kind, 1, "back: {got:?}");
         self.until(boat, home, true);

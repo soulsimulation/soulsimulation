@@ -35,20 +35,13 @@ function physicsText(v: Record<string, unknown>): { levels: string; byEntity: st
 }
 const isPhysics = (v: Record<string, unknown>) => v.version === 'entity-physics/1' && typeof v.hash === 'string' && (v.hash as string).length === 64;
 
-/** Where the stable text goes: appended to a string, or handed on in pieces (a streamed hash) once it passes `flushAt`.
- *  Pieces are whole tokens (JSON.stringify output, punctuation, cached texts), so a piece never splits a surrogate pair. */
+/** Where the stable text goes. */
 class Sink {
   s = '';
-  private readonly flush?: (piece: string) => void;
-  constructor(flush?: (piece: string) => void) { this.flush = flush; }
-  put(p: string) {
-    this.s += p;
-    if (this.flush && this.s.length >= 65536) { this.flush(this.s); this.s = ''; }
-  }
-  end() { if (this.flush && this.s) { this.flush(this.s); this.s = ''; } }
+  put(p: string) { this.s += p; }
 }
 
-/** stableStringify's text, written piece by piece (one implementation for the string and the streamed hash). */
+/** stableStringify's text, written piece by piece. */
 function writeStable(value: unknown, out: Sink, known?: ReadonlyMap<object, string>): void {
   if (value !== null && typeof value === 'object' && known?.has(value)) { out.put(known.get(value)!); return; }
   if (value === null || typeof value !== 'object') {
@@ -107,16 +100,8 @@ const K = new Uint32Array([
   0xc67178f2,
 ]);
 
-// Hosts may use an equivalent native digest. Browser/Worker defaults stay
-// dependency-free; the provider changes implementation, never hash semantics.
-let nativeSha256: ((text: string) => string) | undefined;
-/** An incremental digest with the same semantics (UTF-8 of the whole text), for streamed hashes. */
-export type Sha256Stream = { update(piece: string): void; digest(): string; /** an independent stream with this state (optional) */ copy?(): Sha256Stream };
-let nativeSha256Stream: (() => Sha256Stream) | undefined;
-
 /** SHA-256 of a UTF-8 string, hex encoded. */
 export function sha256(text: string): string {
-  if (nativeSha256) return nativeSha256(text);
   const bytes = new TextEncoder().encode(text);
   const len = bytes.length;
   const padded = new Uint8Array(((len + 9 + 63) >> 6) << 6);
@@ -150,16 +135,6 @@ export function sha256(text: string): string {
   return Array.from(h, (x) => x.toString(16).padStart(8, '0')).join('');
 }
 
-/** SHA-256 of stableStringify(value, known). With a streaming provider (the server's native digest) the text is hashed
- *  as it is written (lane L1: no multi-megabyte world text built, joined and flattened per hash); same digest. */
-export function hashStable(value: unknown, known?: ReadonlyMap<object, string>): string {
-  if (!nativeSha256Stream) return sha256(stableStringify(value, known));
-  const h = nativeSha256Stream();
-  const out = new Sink((piece) => h.update(piece));
-  writeStable(value, out, known);
-  out.end();
-  return h.digest();
-}
-
-export const hashOf = (value: unknown) => hashStable(value);
+/** SHA-256 of stableStringify(value). */
+export const hashOf = (value: unknown) => sha256(stableStringify(value));
 

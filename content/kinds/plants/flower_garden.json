@@ -9,20 +9,30 @@
       3000
     ]
   },
+  "points": {
+    "gravel_front": { "role": "stand", "at_mm": [0, 0, 1200] },
+    "by_left_beds": { "role": "stand", "at_mm": [0, 0, 400], "yaw_mdeg": -90000 },
+    "by_right_beds": { "role": "stand", "at_mm": [0, 0, -500], "yaw_mdeg": 90000 },
+    "gravel_back": { "role": "stand", "at_mm": [0, 0, -1200] }
+  },
   "forms": {
     "wander": {
       "who": "anyone",
       "starts": "act",
       "needs": [],
       "steps": [
-        {
-          "step": "walk_to",
-          "point": "path"
-        },
-        {
-          "step": "wait",
-          "us": 30000000
-        }
+        { "step": "walk_to", "point": "gravel_front" },
+        { "step": "walk_to", "point": "by_left_beds" },
+        { "step": "wait", "us": 4000000 },
+        { "step": "walk_to", "point": "by_right_beds" },
+        { "step": "wait", "us": 4000000 },
+        { "step": "walk_to", "point": "gravel_back" },
+        { "step": "wait", "us": 2000000 },
+        { "step": "walk_to", "point": "by_right_beds" },
+        { "step": "wait", "us": 4000000 },
+        { "step": "walk_to", "point": "by_left_beds" },
+        { "step": "wait", "us": 4000000 },
+        { "step": "walk_to", "point": "gravel_front" }
       ],
       "effects": []
     }

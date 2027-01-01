@@ -109,10 +109,12 @@ Off, a `POST` to an upload route is answered by the launcher `503 site.uploads-p
 retriable code. Reads of assets, art and thumbnails, acts, viewing and existing worlds are never refused. Sign-ups are
 not paused here: pause them in the sign-in provider's dashboard ([auth](auth.md)).
 
-`--uploads off` stops only the uploads the launcher answers (`/v1/god/assets`, `/v1/art/media`, `/v1/edge/body/uploads`,
-world thumbnails). A creator's upload to a new-engine world (`POST /w/<slug>/v2/creator-upload`) goes from the front door
-straight to the world's gateway, which has its own limit for each world
-([install](../../v2/docs/runbook/install.md#what-it-makes)).
+The launcher answers `/v1/god/assets`, `/v1/art/media`, `/v1/edge/body/uploads` and world thumbnails itself. A creator's
+upload to a new-engine world (`POST /w/<slug>/v2/creator-upload`) goes from the front door straight to the world's gateway,
+which also has its own limit for each world ([install](../../v2/docs/runbook/install.md#what-it-makes)). The gateway asks
+the launcher's `/__sim/healthz` at each such upload (`GATEWAYD_SITE` in its unit) and refuses it with the same code and
+`Retry-After`; when it gets no answer it refuses `503 site.uploads-unread`, to be sent again in a minute. A gateway started
+without `GATEWAYD_SITE` is not stopped by the switch: its log says at start `uploads: never paused by the site`.
 
 ## Backups
 

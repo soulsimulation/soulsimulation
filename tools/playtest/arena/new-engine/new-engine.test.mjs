@@ -294,3 +294,51 @@ test('placeIn: the room lookup asks within the client\'s find limit and finds th
   const refusing = { async cli(...w) { return w[1] === 'room' ? { ok: false, code: 'find.limit', detail: 'limit is 1 to 50' } : { found: [{ id: 'b-1', name: 'Tea House', kind: 'eden:house' }] }; } };
   await assert.rejects(placeIn(refusing, 'tea house'), /find\.limit/);
 });
+
+/** A scripted seat with a stand-in client: what it sent, once it has answered every message. */
+async function scripted(script, texts, found = {}) {
+  const { newEngineModules } = await import('./director.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'scripted-')), sent = [], messages = texts.map((text, i) => ({ id: `m-${i + 1}`, text }));
+  const offers = { 'b-1': [{ name: 'walk', act: 'walk:b-1' }, { name: 'sit', act: 'sit:b-1' }] };
+  const v2 = { soul: 's-1', join: async () => ({ body: 'e-1' }), stop: async () => {}, async cli(...w) {
+    if (w[0] === 'pending') return { open: messages };
+    if (w[0] === 'inspect') return { offers: offers[w[1]] ?? [] };
+    if (w[0] === 'find') return { found: found[w.slice(1).join(' ')] ?? [] };
+    sent.push(w.join(' ')); return w[1]?.startsWith('no-such') ? { ok: false, code: 'act.nothing' } : { ok: true };
+  } };
+  const seat = await newEngineModules({ pair: async () => v2 }).seat.createSeat({ runDir: dir, seat: { id: 'ada', adapter: 'scripted-owner', script } });
+  try {
+    await seat.onboard(); seat.wakeLoop();
+    const last = `ack ${messages.at(-1).id} `, over = () => sent.some((x) => x.startsWith(last) && x.includes('--close'));
+    for (const until = Date.now() + 5000; !over() && Date.now() < until;) await new Promise((r) => setTimeout(r, 5));
+    return { sent, log: readFileSync(join(seat.dir, 'turns.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
+  } finally { await seat.stop(); rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('a scripted seat: a rule with `supersede` closes what earlier rules left open, as failed, and only that', async () => {
+  const { sent } = await scripted({ rules: [
+    { match: 'stop', supersede: 'Cancelled by my owner', do: [['say', 'Stopping']] },
+    { match: 'broken', close: 'open', do: [['act', 'no-such']] },
+    { match: 'walk', close: 'open', ack: 'Going', do: [['act', 'tour']] },
+    { match: 'hello', do: [['say', 'Hello']] },
+  ] }, ['hello', 'walk there', 'broken', 'stop, please', 'stop again']);
+  assert.deepEqual(sent, ['ack m-1 On it.', 'say Hello', 'ack m-1 Done --close done', 'ack m-2 Going', 'act tour --wait',
+    'ack m-3 On it.', 'act no-such --wait', 'ack m-3 Could not --close failed',
+    'ack m-2 Cancelled by my owner --close failed', 'ack m-4 On it.', 'say Stopping', 'ack m-4 Done --close done',
+    'ack m-5 On it.', 'say Stopping', 'ack m-5 Done --close done']);
+});
+
+test('a scripted seat: `resolve` finds the thing its words mean, and `{resolved}` is that thing\'s act', async () => {
+  const found = { 'cottage bench': [{ id: 'b-1', name: 'bench', kind: 'eden:bench' }], 'the orchard': [{ id: 'o-1', name: 'Orchard', kind: 'eden:place' }] };
+  const rule = (match, ...rest) => ({ match, ack: 'Yes', do: rest });
+  const { sent, log } = await scripted({ rules: [
+    rule('bench', ['resolve', 'cottage bench'], ['act', '{resolved}', '{"seconds":5}', '--wait', '60']),
+    rule('orchard', ['resolve', 'walk over to the orchard'], ['act', '{resolved}']),
+    rule('nowhere', ['resolve', 'moon base'], ['say', 'never said']),
+    rule('try', ['resolve', 'moon base', { onRefused: 'continue' }], ['act', '{resolved}'], ['say', 'never said']),
+  ] }, ['bench', 'orchard', 'nowhere', 'try'], found);
+  assert.deepEqual(sent, ['ack m-1 Yes', 'act sit:b-1 {"seconds":5} --wait', 'ack m-1 Done --close done',
+    'ack m-2 Yes', 'act o-1 --wait', 'ack m-2 Done --close done',
+    'ack m-3 Yes', 'ack m-3 Could not --close failed', 'ack m-4 Yes', 'ack m-4 Could not --close failed']);
+  assert.match(log.at(-1).error, /^unresolved \{resolved\}/, 'why is in the transcript');
+});

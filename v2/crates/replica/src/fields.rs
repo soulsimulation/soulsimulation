@@ -35,6 +35,11 @@ pub const ENTRY_FIELDS: std::ops::Range<u64> = 28..80;
 /// The first number of the block new engine fields take.
 pub const ENGINE_THING_FIELDS: u64 = 100;
 
+/// The one number two engine fields above the entries' share: a ride's seats' courses on the ride, the date of the sky on
+/// the world's own node. Worlds hold both, so both stay, and whatever walks the whole tree for either looks which node
+/// it is on. No other number may be shared.
+pub const SHARED: u64 = 88;
+
 const fn r(n: u64, name: &'static str, on: On) -> Reserved {
     Reserved { n, name, on }
 }
@@ -108,6 +113,12 @@ const RESERVED: &[Reserved] = &[
         On::Thing,
     ),
     r(crate::schedule::F_STEER, "schedule::F_STEER", On::Thing),
+    // Its number is the sky's date on the world's node ([`SHARED`]).
+    r(
+        crate::schedule::F_SEAT_COURSES,
+        "schedule::F_SEAT_COURSES",
+        On::Thing,
+    ),
     r(crate::schedule::F_ENDED, "schedule::F_ENDED", On::Thing),
     r(crate::edit::DOOR_GEOMETRY, "edit::DOOR_GEOMETRY", On::Thing),
     // Kept for fields in review (21 Nov): a place's aliases (#3904), district plans, build claims and land-use zones
@@ -277,7 +288,9 @@ mod tests {
         for (i, a) in RESERVED.iter().enumerate() {
             for b in &RESERVED[..i] {
                 assert!(
-                    a.n != b.n || (a.on != b.on && a.on != On::Thing && b.on != On::Thing),
+                    a.n != b.n
+                        || (a.on != b.on && a.on != On::Thing && b.on != On::Thing)
+                        || (a.n == SHARED && [a.on, b.on].contains(&On::World)),
                     "{} and {} both take {}",
                     a.name,
                     b.name,
@@ -285,6 +298,52 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Every field constant of this crate's sources above the import's (`F_*`, listed here or not): a number has one
+    /// name, so no code that reads it finds another field's value on another kind of node. 88 was given twice because a
+    /// ride's seats' courses stood in no list. What the other crates number for themselves is theirs to list
+    /// ([`RESERVED`]): a change of theirs does not run this.
+    #[test]
+    fn no_two_fields_of_this_crate_take_one_number() {
+        fn read(dir: &std::path::Path, found: &mut std::collections::BTreeMap<u64, Vec<String>>) {
+            for f in std::fs::read_dir(dir).unwrap() {
+                let path = f.unwrap().path();
+                if path.is_dir() {
+                    read(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    for line in std::fs::read_to_string(&path).unwrap().lines() {
+                        let Some((name, n)) = line
+                            .split_once("const ")
+                            .and_then(|(_, rest)| rest.strip_suffix(';')?.split_once(": u64 = "))
+                        else {
+                            continue;
+                        };
+                        if let Ok(n) = n.parse::<u64>()
+                            && name.starts_with("F_")
+                            && n >= ENTRY_FIELDS.start
+                        {
+                            let names = found.entry(n).or_default();
+                            if !names.iter().any(|x| x == name) {
+                                names.push(name.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = std::collections::BTreeMap::new();
+        read(&src, &mut found);
+        assert!(found.len() > 60, "the sources are read: {}", found.len());
+        found.retain(|_, names| names.len() > 1);
+        let shared = ["F_SEAT_COURSES", "F_SKY_DATE"];
+        let twice = found.remove(&SHARED).map(|mut names| {
+            names.sort();
+            names
+        });
+        assert_eq!(twice.as_deref(), Some(&shared.map(str::to_owned)[..]));
+        assert!(found.is_empty(), "one number, two fields: {found:?}");
     }
 
     #[test]

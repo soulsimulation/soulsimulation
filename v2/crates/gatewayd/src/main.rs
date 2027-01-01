@@ -16,6 +16,8 @@
 //! `--uploads-hold` holds every upload for review; `--uploads-most-files <n>` and `--uploads-most-bytes <n>` set the
 //! world's quota, 200 files and 200 MB by default, counted from the folder at start, #6583, #6471;
 //! `--uploads-most-past-bytes <n>`, 200 MB by default, bounds what only the recorded past needs, counted apart from it).
+//! `GATEWAYD_SITE` in the environment is the launcher's `/__sim/healthz`, asked at each upload whether uploads are
+//! paused for the whole site (#2540, `site.rs`).
 //! With `--wake <alarm daemon's socket> --world-name <world>` (O2,
 //! #2731), an intent for the world while it sleeps is held and the alarm daemon asked to wake it.
 //! With `--machines <list> --machine <name>` (#7348), it listens on that machine's listed private address too, at
@@ -217,7 +219,12 @@ async fn main() {
             args.iter().any(|a| a == "--uploads-hold"),
         ) {
             Ok(u) => {
-                let u = u.with_limits(limits).with_past_most(past_most);
+                let mut u = u.with_limits(limits).with_past_most(past_most);
+                // #2540: the operator's switch for the whole site, asked of the launcher at each upload.
+                match std::env::var_os("GATEWAYD_SITE").filter(|s| !s.is_empty()) {
+                    Some(site) => u = u.paused_by(site.to_string_lossy().into_owned()),
+                    None => (gw.log)("uploads: never paused by the site (GATEWAYD_SITE unset)"),
+                }
                 let used = u.used();
                 (gw.log)(&format!(
                     "uploads: {} files, {} bytes held, of {} and {}",

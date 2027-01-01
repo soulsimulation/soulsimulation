@@ -10,9 +10,11 @@ export function momentTick(hash: string): number | null {
   return /^\d+$/.test(t) && Number.isSafeInteger(at) ? Math.floor(at / TICK_US) : null;
 }
 
-/** The page's address with the moment at take tick `tick` as its fragment (any other fragment is replaced). */
+/** The page's address with the moment at take tick `tick` as its fragment (any other fragment is replaced). A live stream's mark
+ *  (`?onair`, tools/film/stream) stays behind: whoever opens the link is a visitor. */
 export function momentLink(href: string, tick: number): string {
   const u = new URL(href);
+  if (u.searchParams.has('onair')) u.searchParams.delete('onair');
   u.hash = new URLSearchParams({ t: String(Math.round(tick * TICK_US)) }).toString();
   return u.href;
 }

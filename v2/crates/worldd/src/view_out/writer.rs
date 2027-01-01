@@ -195,7 +195,7 @@ impl Writer {
         let mut changes = Vec::new();
         let mut motions = Vec::new();
         if everyone {
-            for (f, v) in &top.fields {
+            for (f, v) in top.fields.iter() {
                 changes.push(Change::Set {
                     node: state.root,
                     field: *f,
@@ -244,7 +244,7 @@ impl Writer {
                 kind: n.kind.clone(),
                 pose,
                 audience: n.audience,
-                fields: n.fields.clone(),
+                fields: BTreeMap::clone(&n.fields),
             });
         }
         changes.extend(motions);

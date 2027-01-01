@@ -77,8 +77,8 @@ import {WorldBodyStandIns} from '../people/WorldBodyStandIns.ts';
 // before their first frame; a phone's new world draws its first frames with WorldLightPeople and fetches it after arrival.
 /** F12: whether this page's arrival card has gone (speech anchors wait for it). */
 let arrivalCardDone=false;void whenMarked('card-done').then(()=>{arrivalCardDone=true;});
-let peopleKit:typeof import('../people/people-kit.ts')|null=null,peopleKitLoad:Promise<typeof import('../people/people-kit.ts')>|null=null;
-const loadPeopleKit=()=>peopleKitLoad??=import('../people/people-kit.ts').then(m=>peopleKit=m,e=>{peopleKitLoad=null;throw e;});
+let peopleKit:typeof import('../people/people-kit.ts')|null=null;
+const loadPeopleKit=sharedPart('People',()=>import('../people/people-kit.ts').then(m=>peopleKit=m));
 if(!newWorld)void loadPeopleKit().catch(()=>{});
 import {depictedWorldLocations,type WorldLocation} from '../places/WorldLocations.ts';
 import {namedCount,namedLocations,namedSignature,withNamed,type NamedNode} from '../places/named-locations.ts';
@@ -95,6 +95,7 @@ import { publishEntityWorld, retireEntityWorld } from './entity-world-global.ts'
 import { decodeSceneCapturePublication } from '@souls/protocol/scene-capture';
 import { WorldSceneHistory } from '../replay/WorldSceneHistory.ts';
 import { apiPath } from '../start/world-path.ts';
+import { COMING, say, sharedPart } from '../start/drawn-part.ts'; import { HOLD_MS } from '../start/slow-line.ts';
 import { BASE } from '../start/base-path.ts';
 import { newWorld } from '../start/world-kind.ts';
 import { oldViews, streamBound } from '../v2-engine/source/scene-offer.ts';
@@ -148,7 +149,7 @@ import {WorldRenderedVisibility} from '../camera/WorldRenderedVisibility.ts';
 import {WorldFollowMotion} from '../camera/WorldFollowMotion.ts';
 import {FollowGap} from '../camera/follow-gap.ts';
 import { godFeature } from '../god-ui/features.ts';
-import { retryImport } from '../start/retry-import.ts';
+import { retryImport } from '../start/retry-import.ts';import { followCode } from '../camera/follow-load.ts';
 import { loadAlone } from '../start/quietly.ts';
 import { useGod } from '../god-ui/god-store.ts';
 import { godPanelNow } from '../god-ui/god-early.ts';
@@ -372,7 +373,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if(abort.signal.aborted)return null;
       const worker=!phoneOff.has('worker')&&await workerSimplifier(()=>new Worker(new URL('../drawing/mesh-lod.worker.ts',import.meta.url),{type:'module'}),15000,abort.signal);
       if(abort.signal.aborted)return null;
-      return worker||import('meshoptimizer/simplifier').then(async m=>{await m.MeshoptSimplifier.ready;return !abort.signal.aborted&&m.MeshoptSimplifier.supported?m.MeshoptSimplifier as unknown as Simplifier:null;});
+      return worker||retryImport('Far shapes',()=>import('meshoptimizer/simplifier')).then(async m=>{await m.MeshoptSimplifier.ready;return !abort.signal.aborted&&m.MeshoptSimplifier.supported?m.MeshoptSimplifier as unknown as Simplifier:null;});
     }):null;  // levels built in a worker (?phoneOff=worker: in-thread)
     (window as unknown as {__soulsQuality?:unknown}).__soulsQuality={tier:quality.tier,reason:quality.reason,maxPixelRatio:quality.maxPixelRatio,detail:()=>distanceDetail?{...distanceDetail.stats}:null,lod:()=>meshLod?{...meshLod.stats}:null,standIns:()=>farStandIns?{...farStandIns.stats}:null};
     const shotMode=new URLSearchParams(location.search).has('shot'),mayFreeze=stillMayFreeze(location.search);
@@ -458,7 +459,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     if(new URLSearchParams(location.search).get('camera-log')==='1')void import('../camera/log.ts').then(m=>{if(abort.signal.aborted)return;const soul=(id:string|null)=>id?context.current.sim.conn.replica.souls.get(id)?.entityId??null:null;cameraLog=m.startCameraLog({camera,canvas:renderer.domElement,look:()=>controls.target,tick:()=>shown.current.tick,mode:()=>context.current.cameraMode,held:()=>context.current.cameraMode==='follow'&&followView.held,shot:()=>{const k=renderer.domElement.dataset.cameraShot??'',i=k.indexOf(':');return context.current.cameraMode==='follow'?{shot:'follow',reason:followView.rule.name}:{shot:i<0?k:k.slice(i+1),reason:i<0?'':k.slice(0,i)};},primary:()=>context.current.cameraMode==='broadcast'?broadcast.subject:soul(context.current.selected),bodies:()=>[...context.current.sim.conn.replica.souls.values()].map(x=>x.entityId),position:id=>shown.current.entities[id]?.p??null,object:id=>people?.bodyObject(id)??floaters.object(id)??standIns.getObjectByName(id)??null,floater:id=>{const e=shown.current.entities[id],body=recordedBody(records[id]?.body,e?.state??{});if(body?.family!=='floater')return null;const d=drawnHeads.place(floaters.object(id),floaterBody(body).radius,performance.now());return d?{top:[d.x,d.y,d.z],centre:[d.x,(d.y+(d.under??d.y))/2,d.z]}:null;},/* #7054: the drawn floater, not its ground point */riding:(id,p)=>shown.current.entities[id]?.activity==='ride'||ridingCarrier(p,rideCarriers)?1:0,roots:()=>visualObstructionRoots()});abort.signal.addEventListener('abort',()=>cameraLog?.dispose());});
     // C08 #5348, C13 #5353: by default (not ?camera=old) Follow goes to the planner (camera/follow-page.ts, its own chunk) while the viewer's hand is off
     let newFollow:import('../camera/follow-page.ts').NewFollow|null=null,plannerFilms:typeof import('../camera/follow-page.ts').plannerFilms|null=null,handTakes:typeof import('../camera/follow-page.ts').handTakes|null=null,handOf:typeof import('../camera/follow-page.ts').handOf|null=null,newFollowOwns=false,followInputAt=-Infinity;
-    if(newCamera())void retryImport('Follow camera',()=>import('../camera/follow-page.ts')).then(m=>{if(!abort.signal.aborted){newFollow=new m.NewFollow();plannerFilms=m.plannerFilms;handTakes=m.handTakes;handOf=m.handOf;}}).catch(()=>{});
+    const followOn=newCamera()?followCode(m=>{if(!abort.signal.aborted){newFollow=new m.NewFollow();plannerFilms=m.plannerFilms;handTakes=m.handTakes;handOf=m.handOf;}}):null;
     // #5389: with ?steer=1 a drag or a zoom in a Follow the planner films steers it (the change of bearing and of distance
     // about the look point); without it the old Follow carries the viewer's view, as before
     const steering=steerFollow(),steered=(before:THREE.Vector3,after:THREE.Vector3)=>{
@@ -788,18 +789,17 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     const templateOptions={onTemplate:(template:typeof templates[number])=>{const i=templates.findIndex(t=>t.name===template.name);if(i>=0)templates[i]=template;else templates.push(template);people?.setTemplates(templates);},onAsset:(name:string,phase:'start'|'loaded'|'failed')=>{if(phase==='start')downloads.start('person:'+name);else{downloads.finish('person:'+name,phase==='failed');const entry=templateLoads.get(name)!;if(phase==='loaded')entry.resolve();else{entry.failed=true;entry.reject(Error('Required person model '+name+' could not be loaded.'));}}}};
     // lane W1: a new world loads (and parses, ~0.1 s of main thread) its character templates once it has arrived, or as
     // soon as an initial body needs one; old worlds load them at once, as before
-    let templatesStarted=false;const startTemplates=()=>{if(templatesStarted)return;templatesStarted=true;void loadPeopleKit().then(kit=>kit.loadTemplates(abort.signal,resources,templateOptions)).catch(()=>{});};
+    let templatesStarted=false;const startTemplates=()=>{if(templatesStarted)return;templatesStarted=true;void loadPeopleKit().then(kit=>kit.loadTemplates(abort.signal,resources,templateOptions),()=>{templatesStarted=false;}).catch(()=>{});};
     if((!newWorld&&!peopleLater)||shotMode)startTemplates();
     // page arrival: a new world whose arrival waits for its people (desktop) loads their models once its near world is
     // built (the stream's baseline is in by then), so they are in when its first live chunks come, not fetched after them
     else if(!peopleLater)void whenMarked('entity-built').then(()=>{if(!peopleLater&&!abort.signal.aborted)startTemplates();});
-    const requireTemplate=async(name:string)=>{startTemplates();if(templates.some(t=>t.name===name))return;if(templateLoads.get(name)?.failed){beginTemplate(name);void loadPeopleKit().then(kit=>kit.loadTemplates(abort.signal,resources,{...templateOptions,names:[name]})).catch(()=>{});}await templateLoads.get(name)!.promise;};
+    const requireTemplate=async(name:string)=>{const kit=await Promise.race([loadPeopleKit(),whenArrivalCardGone({timeoutMs:HOLD_MS,signal:abort.signal}).then(()=>null)]).catch(()=>null);if(!kit)return;startTemplates();if(templates.some(t=>t.name===name))return;if(templateLoads.get(name)?.failed){beginTemplate(name);void kit.loadTemplates(abort.signal,resources,{...templateOptions,names:[name]}).catch(()=>{});}await templateLoads.get(name)!.promise;};
 
     // Current unbound live viewers retain their observed layout. Historical
     // bound segments load their verified base; old unbound history uses neutral ground.
     let dayTicks: number | null = null, dayOrigin: number | null = null;
     let base: ReturnType<typeof parseSceneInfo>['scene'] = null, sceneSettled = false, people: TakePeople | WorldLightPeople | null = null;
-    let peopleKitRetryAt=0;
     let publication:unknown=null;
     // made with the first verified capture (old worlds); without one, the original fixtures draw (what its update does then)
     const visualObstructionRoots=()=>worldCameraRenderRoots(geometry.group,people?.obstructionRoots()??[],[entityLayer.active?entityLayer.group:null]);  // new worlds: god-built terrain/things are what double-click and the camera hit (else the y=0 plane, inside hills)
@@ -1021,12 +1021,13 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
 
       // page arrival: where the arrival waits for its people (desktop), their models download by the world's first live
       // chunks at the latest, beside its scenery, not once that is in and the first frame sampled (startTemplates runs once)
-      if(!peopleLater&&liveList.length)startTemplates();
+      if((!peopleLater||peopleKit&&!bodyModels.held)&&liveList.length)startTemplates();
       if(initialMotionHistory&&!past.current&&initialMotionHistory.loading)void initialMotionHistory.start(liveList,serverNow(s)??liveList.at(-1)?.toTick??0,liveDelayOf(s),motionOwner(),motionOwner);
       const candidate = initialMotionHistory?.loading&&!past.current ? null : chunkAt(chunks, tick);
       // the people renderer: at once on desktops and old worlds (no frame until it is here), after the arrival on a phone's
-      // new world (WorldLightPeople until then); a failed fetch is retried every 5 s
-      if(!peopleKit&&(!peopleLater||arrivalOver())&&now>=peopleKitRetryAt){peopleKitRetryAt=now+5000;void loadPeopleKit().catch(()=>{});}
+      // new world (WorldLightPeople until then). Where it did not come, or is still not here after HOLD_MS, the same on any page: the cover goes and simple figures stand there; it is
+      // asked for again after a minute. Not in a ?shot picture, which would show them for the people
+      if(!peopleKit){if(!peopleLater&&!shotMode&&(loadPeopleKit.rests()||now>HOLD_MS)){peopleLater=true;if(!loadPeopleKit.rests())say(COMING,()=>!peopleKit);}if(!peopleLater||arrivalOver())void loadPeopleKit().catch(()=>{});}
       const pick = candidate && ensureScene(candidate.chunk,!!past.current,now) && (peopleKit!==null||peopleLater) ? candidate : null;
       frameGap = !!pick && !pick.exact;
       if(!pick||past.current||!pick.exact||!entityLayer.active||people instanceof WorldLightPeople){
@@ -1086,7 +1087,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           bodyModels.sync(records,sampled.entities);
           const sampledFloaters=new Map(Object.entries(sampled.entities).flatMap(([id,e])=>{const body=recordedBody(records[id]?.body,e.state);if(body?.family!=='floater')return [];const url=admittedBodyUrl(body.modelUrl,apiPath('').replace(/\/$/,''));return [[id,{...body,...(url?{modelUrl:url}:{})} as NonNullable<Entity['body']>]] as [string,NonNullable<Entity['body']>][];}));
           floaters.sync(sampledFloaters);
-          if(initialGate&&!initialSnapshot&&mayListOpening(!!past.current,!!v2History())){const gate=initialGate;initialSnapshot=true;const initialRecords=structuredClone(records),initialEntities=structuredClone(sampled.entities),floaterIds=[...sampledFloaters.keys()];initialBodyIds=Object.keys(initialEntities).filter(id=>initialRecords[id]?.kind==='human');if(peopleByView){peopleLater=!anyPersonInView(camera,initialBodyIds.map(id=>initialEntities[id]!.p));arrivalMark(peopleLater?'people-later':'people-wait');if(!peopleLater){bodyModels.held=false;startTemplates();}}const names=new Set<string>();for(const [id,e]of Object.entries(initialEntities)){if(initialRecords[id]?.kind!=='human')continue;const body=recordedBody(initialRecords[id]?.body,e.state);if(body?.family==='floater'||body?.modelUrl)continue;names.add(templateNameFor(id,PEOPLE));}if(!peopleLater){for(const name of names)gate.require('Person '+name,()=>requireTemplate(name));gate.require('Initial Soul bodies',()=>bodyModels.readyInitial(initialRecords,initialEntities));}if(floaterIds.length)gate.require('Initial ceramic bodies',async()=>{floaters.retryInitial(floaterIds);await floaters.readyInitial(floaterIds);});gate.seal();}
+          if(initialGate&&!initialSnapshot&&mayListOpening(!!past.current,!!v2History())){const gate=initialGate;initialSnapshot=true;const initialRecords=structuredClone(records),initialEntities=structuredClone(sampled.entities),floaterIds=[...sampledFloaters.keys()];initialBodyIds=Object.keys(initialEntities).filter(id=>initialRecords[id]?.kind==='human');if(peopleByView){peopleLater=loadPeopleKit.rests()||!anyPersonInView(camera,initialBodyIds.map(id=>initialEntities[id]!.p));arrivalMark(peopleLater?'people-later':'people-wait');if(!peopleLater){bodyModels.held=false;startTemplates();}}const names=new Set<string>();for(const [id,e]of Object.entries(initialEntities)){if(initialRecords[id]?.kind!=='human')continue;const body=recordedBody(initialRecords[id]?.body,e.state);if(body?.family==='floater'||body?.modelUrl)continue;names.add(templateNameFor(id,PEOPLE));}if(!peopleLater){for(const name of names)gate.require('Person '+name,()=>requireTemplate(name));gate.require('Initial Soul bodies',()=>bodyModels.readyInitial(initialRecords,initialEntities));}if(floaterIds.length)gate.require('Initial ceramic bodies',async()=>{floaters.retryInitial(floaterIds);await floaters.readyInitial(floaterIds);});gate.seal();}
 
           geometry?.setRecordedFixtures(sampled.entities,records);
           geometry?.setViewTime(depictedTick*take.dt);
@@ -1255,6 +1256,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
         if (q) focus = spot.set(q[0], q[1], q[2]);
       }
       ring.visible = !!focus;
+      followOn?.(following?soulId??null:null);
       if (!following) {followed = null;followView.reset();followMotion.reset();followTick=null;followEpoch=null;}
       // C08: the planner has the camera in a Follow of a Soul, live or past (#5365: in the past it films the Soul alone), until the viewer's hand touches it. A drag or a zoom
       // takes the camera at once and the old Follow carries the viewer's view, as today; the planner has it again when

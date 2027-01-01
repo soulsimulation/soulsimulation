@@ -207,11 +207,11 @@ export function dressShoes(shoes: THREE.BufferGeometry, feet: Look['feet'], rig:
  *  the body between it and the ring above (HEM_CLEAR) and below the hips flares out by HEM_FLARE per metre, so it follows the
  *  hips and belly instead of a box around them. Top ring on Hips; lower rings blend Hips with each side's UpperLeg (below
  *  the knee toward LowerLeg) by direction, so it swings with the stride and turns smoothly from one leg to the other. */
-const SKIRT_END = {tunic: (_k: number, h: number) => h - 0.17, mini: (k: number, h: number) => h - 0.27 + 0 * k, knee: (k: number) => k - 0.04, midi: (k: number) => k - 0.2, maxi: (_k: number, _h: number, f: number) => f + 0.09} as const;
+const SKIRT_END = {tunic: (_k: number, h: number) => h - 0.17, mini: (_k: number, h: number) => h - 0.27, knee: (k: number) => k - 0.04, midi: (k: number) => k - 0.2, maxi: (_k: number, _h: number, f: number) => f + 0.09} as const;
 const HEM_SHIN = 0.1, HEM_SNUG = 0.008, HEM_CLEAR = 0.02, HEM_BACK = 0.006, HEM_LAP = 0.01, HEM_FOLD = 0.06, HEM_FLARE = 0.1, HEM_BEND = 0.03, HEM_SIDES = 2;
 export function skirt(body: number[], rig: Rig, kind: keyof typeof SKIRT_END, hipsY: number, slot: number, out = 0): THREE.BufferGeometry {
   const N = 16, idx = (n: string) => rig.names.indexOf(n), knee = rig.joints[idx('LowerLegL')].y, foot = 0.023, waist = hipsY + 0.1;
-  const legY = rig.joints[idx('UpperLegL')].y, end = SKIRT_END[kind](knee, hipsY, foot), rings = Math.max(2, Math.round((waist - end) / 0.16) + 1), cz = rig.joints[idx('Hips')].z;
+  const end = SKIRT_END[kind](knee, hipsY, foot), rings = Math.max(2, Math.round((waist - end) / 0.16) + 1), cz = rig.joints[idx('Hips')].z;
   // ring heights: even steps, except that a hem past the knee puts one ring at the knee's height (the same count), where the
   // hem turns from the thighs to the shins: no ring then spans the knee, so its bend cannot push it through
   const across = end < knee - 0.05 && rings > 2, s1 = across ? Math.min(rings - 2, Math.max(1, Math.round((rings - 1) * (waist - knee) / (waist - end)))) : rings - 1;

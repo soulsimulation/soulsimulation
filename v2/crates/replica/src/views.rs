@@ -747,7 +747,7 @@ fn carried(seq: &Value, f: &crate::effects::Flight, aud: Audience) -> Option<Val
             let mut m = vec![
                 (1, Value::Text(n.kind.clone())),
                 (4, audience(n.audience)),
-                (5, Value::Map(n.fields.clone())),
+                (5, Value::Map(BTreeMap::clone(&n.fields))),
             ];
             m.extend(n.parent.map(|p| (2, p.to_value())));
             m.extend(n.slot.map(|x| (3, Value::Uint(x))));

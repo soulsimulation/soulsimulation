@@ -1,6 +1,7 @@
 // The bodies the world moves by itself, by the name of their look. A look's code is loaded only when a world has one.
 import type { Object3D, Texture } from 'three';
 import type { Ahead, Ground, State } from './bugbot/walk.ts';
+import { picturePart } from '../start/drawn-part.ts';
 
 export type { Ahead, Ground, State };
 /** One body on the page. Put `object` into the scene once and call `step` once a frame; it finds its own place from the state. */
@@ -29,7 +30,7 @@ export type Options = {
 export type Look = { make(seed: number, options?: Options): Creature };
 
 export const LOOKS: Readonly<Record<string, () => Promise<Look>>> = {
-  'look:bugbot': () => import('./bugbot/make.ts'),
+  'look:bugbot': () => picturePart('Bugbots', () => import('./bugbot/make.ts')),
 };
 /** The look of that name, or null if the page has none. */
 export const loadLook = (name: string): Promise<Look | null> => Object.hasOwn(LOOKS, name) ? LOOKS[name]() : Promise.resolve(null);

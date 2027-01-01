@@ -52,12 +52,13 @@
 //!   own, and the world's answer back to that socket alone, under the client's number; it is not kept for a resume.
 //!   A client told `stream.cannot-resume` compares and descends this way, then carries on with the stream.
 //! - gateway → client and back, the owner's messages ([`mailbox`], R13, #2753): WebSocket text frames of JSON, not
-//!   CBOR (and read by the gateway without parsing JSON), apart from the world's stream and never in its log: `{"mail": {"id", "text", "at"}}` out, once per
+//!   CBOR (and read by the gateway without parsing JSON), apart from the world's stream and never in its log: `{"mail": {"id", "text", "at", "waits"}}` out, once per
 //!   socket, and `{"close": {"id", "state", "outcome"}}` back when the act that served it ends.
 //! - page → gateway → page, the owner's box (W10, #2802), on a view socket: text frames, apart from the stream too.
 //!   `put <grant>\n<words>` puts a message for one of the view token's grants (`mailbox::on_view_text`), answered
-//!   `{"sent": {"id"}}` or `{"sent": {"refused"}}`; then, to every view socket whose token holds that grant and to no
-//!   other, `{"mail": {"id", "state": "picked"}}` when it is given to the agent's socket, `{"mail": {"id", "state":
+//!   `{"sent": {"id"}}` or `{"sent": {"refused"}}`; `take <grant>\n<id>` takes one back. Then, to every view socket whose token holds that grant and to no
+//!   other, `{"mail": {"id", "state": "picked"}}` when it is given to the agent's socket (with `"waits": true`, or `"ends"`, the
+//!   seconds until it ends by itself, given to a client that did not say it knows waiting), `{"mail": {"id", "state":
 //!   "read"}}` when the agent's client says the agent read it (`{"read": {"id"}}`), `{"doing": {"seq", "verb",
 //!   "phase", "outcome"}}` for each intent the agent sends while it is open (the phase is the answer's own: `sent`,
 //!   `accepted`, `receipt`, `refused`, `resolved`), and the agent's own `{"close": …}` once the directory took it.
@@ -88,6 +89,7 @@ pub mod mailbox;
 pub mod operator;
 pub mod receipts;
 pub mod resume;
+pub mod site;
 pub mod socket;
 pub mod times;
 pub mod token;
@@ -316,8 +318,12 @@ struct Held {
     sessions: BTreeMap<u64, Live>,
     /// Who the grant's answers count for in the receipts file, as of its latest sign-in.
     who: Option<Arc<Who>>,
+    /// The grant itself, as of its latest sign-in.
+    grant: Option<Grant>,
     /// The ids of the owner's messages given to the grant's sockets (each socket's own are in [`Live::mailed`]).
     mailed: BTreeSet<String>,
+    /// Those with an end, found for a client that knows waiting, whose end the directory was asked to take away, once.
+    lifted: BTreeSet<String>,
     /// #5924: the grant's last [`CLOSED_KEPT`] messages whose close the directory took, and when (the steady clock,
     /// µs): one reply sent after the close is told to the owner's page within [`CLOSED_REPLY_US`].
     closed: std::collections::VecDeque<(String, u64)>,
@@ -385,6 +391,18 @@ struct Live {
     /// Whether it is a page's own socket, signed in with the session exchange's token ([`token::Tokens::of_page`]):
     /// it edits and is answered as any other, and is never taken for the owner's agent (#8335).
     page: bool,
+    /// Whether its client said that it knows a message may wait for hours ([`Side::Agent`]).
+    waits: bool,
+}
+
+/// Whose socket signs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// A page's own ([`token::Tokens::of_page`]), which says nothing of the grant's agent.
+    Page,
+    /// The agent's client. `waits`: it said as it connected that it knows a message may wait for hours
+    /// ([`mailbox::HEADER`]). One that did not say so lets a message go by itself 15 minutes after it was given.
+    Agent { waits: bool },
 }
 
 /// Which intent a frame of a grant's stream answers, and whether the answer ends it (a progress answer does not, C20).
@@ -531,13 +549,19 @@ impl Gateway {
         seen: usize,
         who: Arc<Who>,
     ) -> Attached {
-        self.attach_if(grant, cursor, seen, who, false, false)
-            .unwrap_or_else(|| unreachable!("a sign-in that may take the grant is always attached"))
+        self.attach_if(
+            grant,
+            cursor,
+            seen,
+            who,
+            false,
+            Side::Agent { waits: false },
+        )
+        .unwrap_or_else(|| unreachable!("a sign-in that may take the grant is always attached"))
     }
 
     /// As [`Gateway::attach`], but with `free` only while no live socket holds `grant`: `None` when one does, and it
-    /// is left as it is. Checked and signed in under one lock, so two at once never both take it. `page`: it is a page's
-    /// own socket ([`token::Tokens::of_page`]), which says nothing of the grant's agent.
+    /// is left as it is. Checked and signed in under one lock, so two at once never both take it.
     pub fn attach_if(
         &self,
         grant: Grant,
@@ -545,8 +569,9 @@ impl Gateway {
         seen: usize,
         who: Arc<Who>,
         free: bool,
-        page: bool,
+        side: Side,
     ) -> Option<Attached> {
+        let page = side == Side::Page;
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         let held = hub
             .grants
@@ -563,9 +588,11 @@ impl Gateway {
         let session = hub.next_session;
         let held = hub.held(grant.key());
         held.last = times::stamp();
+        held.grant = Some(grant);
         if !shared(grant) {
             held.sessions.clear();
             held.mailed.clear();
+            held.lifted.clear();
         }
         held.sessions.insert(
             session,
@@ -576,6 +603,7 @@ impl Gateway {
                 behind: behind.clone(),
                 listening: false,
                 page,
+                waits: side == Side::Agent { waits: true },
             },
         );
         held.who = Some(who);
@@ -678,6 +706,19 @@ impl Gateway {
     pub fn agents_signed_in(&self) -> bool {
         let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         hub.grants.values().any(Held::agent)
+    }
+
+    /// The grants whose agents hold an open socket here, a line each: whose messages are asked for. Empty, which asks for
+    /// all, when they are more than one request holds ([`mailbox::HERE_MOST`]).
+    pub fn agents_here(&self) -> String {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let here = hub.grants.values().filter(|h| h.agent());
+        let lines: Vec<String> = here.filter_map(|h| Some(h.grant?.to_text())).collect();
+        let lines = lines.join("\n");
+        if lines.len() > mailbox::HERE_MOST {
+            return String::new();
+        }
+        lines
     }
 
     fn agents_changed(&self, hub: &mut Hub) {
@@ -809,12 +850,17 @@ impl Gateway {
 
     /// The mailbox's open messages, `(grant key, id, text frame)`: each given once to each of its grant's agent's
     /// signed-in sockets, never to a page's own (#8335: it was, and the box was told the message was picked with no
-    /// agent there). A message no longer open is forgotten, so ids given stay as few as the open messages.
-    pub fn post_mail(&self, open: Vec<(Vec<u8>, String, String)>) {
+    /// agent there). A message no longer open is forgotten, so ids given stay as few as the open messages; one closed
+    /// while they were read is not given. Returns what the directory is to be told: a message that waits with no end and
+    /// was given to a client that does not know waiting gets its end (`false`); one that has an end, and a client that
+    /// knows waiting is here, waits again (`true`), and is given once that was asked.
+    pub fn post_mail(&self, open: Vec<(Vec<u8>, String, String)>) -> Vec<(Grant, String, bool)> {
+        let mut to_tell = Vec::new();
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         let ids: BTreeSet<&str> = open.iter().map(|(_, id, _)| id.as_str()).collect();
         for held in hub.grants.values_mut() {
             held.mailed.retain(|id| ids.contains(id.as_str()));
+            held.lifted.retain(|id| ids.contains(id.as_str()));
             for live in held.sessions.values_mut() {
                 live.mailed.retain(|id| ids.contains(id.as_str()));
             }
@@ -826,6 +872,22 @@ impl Gateway {
             let Some(held) = hub.grants.get_mut(key) else {
                 continue;
             };
+            if held.closed.iter().any(|(closed, _)| closed == id) {
+                continue;
+            }
+            let soul = held.grant.filter(|g| !shared(*g));
+            let waits = frame.contains(mailbox::WAITS);
+            let mut here = held.sessions.values().filter(|l| !l.page);
+            let knows = here.any(|l| l.waits && !l.mail.is_closed());
+            if let Some(grant) = soul
+                && knows
+                && !waits
+                && frame.starts_with("{\"mail\"")
+                && held.lifted.insert(id.clone())
+            {
+                to_tell.push((grant, id.clone(), true));
+                continue;
+            }
             let mut given = false;
             for live in held.sessions.values_mut().filter(|l| !l.page) {
                 if !live.mailed.contains(id) && live.mail.try_send(frame.clone()).is_ok() {
@@ -836,9 +898,36 @@ impl Gateway {
             if given {
                 held.mailed.insert(id.clone());
                 if mailbox::id_like(id) {
-                    let picked = format!(r#"{{"mail":{{"id":"{id}","state":"picked"}}}}"#);
+                    let until = match (waits, knows) {
+                        (false, _) => String::new(),
+                        (true, true) => format!(",{}", mailbox::WAITS),
+                        (true, false) => format!(r#","ends":{}"#, mailbox::ENDS_S),
+                    };
+                    let picked = format!(r#"{{"mail":{{"id":"{id}","state":"picked"{until}}}}}"#);
                     self.tell_watchers(key, picked);
                 }
+            }
+            let mut here = held.sessions.values().filter(|l| !l.page);
+            if let Some(grant) = soul
+                && waits
+                && !knows
+                && here.any(|l| l.mailed.contains(id))
+            {
+                to_tell.push((grant, id.clone(), false));
+            }
+        }
+        to_tell
+    }
+
+    /// The owner took message `id` back: the sockets of `grant` that were given it are told.
+    pub fn taken_back(&self, grant: Grant, id: &str) {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let held = hub.grants.get(&grant.key());
+        for live in held.iter().flat_map(|h| h.sessions.values()) {
+            if live.mailed.contains(id) {
+                let _ = live
+                    .mail
+                    .try_send(format!(r#"{{"taken":{{"id":"{id}"}}}}"#));
             }
         }
     }
@@ -991,7 +1080,8 @@ impl Gateway {
     pub fn read_mail(&self, grant: Grant, id: &str) {
         let key = grant.key();
         let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-        if mailbox::id_like(id) && hub.grants.get(&key).is_some_and(|h| h.mailed.contains(id)) {
+        let held = hub.grants.get(&key);
+        if mailbox::id_like(id) && held.is_some_and(|h| h.mailed.contains(id)) {
             self.tell_watchers(
                 &key,
                 format!(r#"{{"mail":{{"id":"{id}","state":"read"}}}}"#),
@@ -1645,7 +1735,7 @@ mod tests {
 
     /// A page's own socket, signed in with the session exchange's token.
     fn page_in(gw: &Gateway, g: Grant) -> Attached {
-        gw.attach_if(g, None, 1, Arc::new(Who::default()), false, true)
+        gw.attach_if(g, None, 1, Arc::new(Who::default()), false, Side::Page)
             .unwrap()
     }
 

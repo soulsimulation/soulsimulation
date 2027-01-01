@@ -71,6 +71,8 @@ impl Acts {
                     own: false,
                     sets,
                     near,
+                    placeless: false,
+                    began: None,
                 };
                 let mine = |(who, t): &(Id, Tie)| *who == body && t.node == node;
                 let t = if self.ties.get(&body).is_none_or(|t| t.node == node) {
@@ -196,7 +198,7 @@ impl Acts {
                 return true;
             };
             out.links.push((a.node, link));
-            out.why.insert(link, why);
+            out.why.insert(link, (a.body, why));
             let sets = a.leave_sets(&self.kinds, tree);
             if !sets.is_empty() {
                 out.leaves.push(Leave {
@@ -217,7 +219,7 @@ impl Acts {
     }
 
     /// #7943: the ties of members of a near role who stood off their seat before a restart ([`Tie::near`]): each body
-    /// in no seat that holds a link to a thing whose entry names that link a role seated near the thing (a posture). Its seat is not
+    /// in no seat that holds a link to a thing whose entry says how far that link reaches ([`held_within`]). Its seat is not
     /// known (none holds it), so it is kept while the body stays near, as before the restart, and ends beyond that.
     fn near_from_state(&mut self, tree: &Tree, b: &Bodies) {
         let seated: BTreeSet<Id> = b
@@ -251,28 +253,25 @@ impl Acts {
                     .unwrap_or(&[])
                     .iter()
                     .filter(|(role, _)| replica::audience::link_type(kind, role) == ty.as_str())
-                    // Only a role whose place sits or lays its member (a seat near the thing): one that stays where
-                    // it is (a band's player) never had a seat to leave, so no tie.
-                    .filter(|(_, r)| {
-                        r.get("places")
-                            .and_then(|p| p.get("posture"))
-                            .and_then(Json::str)
-                            .is_some_and(|p| p != "stand")
-                    })
-                    .find_map(|(role, _)| {
-                        Some((
-                            role.clone(),
-                            skills::form_runner::role_within(&entry, role)?,
-                        ))
-                    })
+                    // Only a role taken by a form of the thing's: a crew's members are the crew's to let go.
+                    .filter(|(role, _)| taken_by_form(&entry, role))
+                    .find_map(|(role, _)| Some((role.clone(), held_within(&entry, role)?)))
                 else {
                     continue;
                 };
+                // One whose place sits or lays it got up from a seat; any other near role never had one.
+                let places = entry.get("roles").and_then(|r| r.get(&role)?.get("places"));
+                let posture = places.and_then(|p| p.get("posture")).and_then(Json::str);
+                let here = places.and_then(|p| p.get("in")).and_then(Json::str) == Some("here");
+                let placeless = here && posture.is_none_or(|p| p == "stand");
+                if placeless && link_within(&entry, &role).is_some() {
+                    continue; // watched as held about the thing ([`AboutLink`])
+                }
                 let sets = leave_sets(&entry, &[role.as_str()]);
                 self.ties.entry(body).or_insert(Tie {
                     node,
                     on: node,
-                    slot: 0,
+                    slot: NO_SLOT,
                     links: vec![ty.as_str().to_owned()],
                     soul,
                     seated: true,
@@ -280,6 +279,8 @@ impl Acts {
                     own: false,
                     sets,
                     near: Some(near),
+                    placeless,
+                    began: None,
                 });
             }
         }
@@ -330,42 +331,50 @@ impl Acts {
                 });
             }
         };
-        let mut gone_far: Vec<(Id, Id)> = Vec::new();
+        let mut gone: Vec<(Id, Id, &'static str)> = Vec::new();
         self.ties.retain(|body, t| {
             let stood_away = away.contains(body);
+            if t.placeless && t.began.is_none() && forms.at_node(*body) != Some(t.node) {
+                t.began = b.pose(*body);
+            }
             let Some(links) = t.settle(*body, b, forms.at_node(*body), stood_away, |t| {
-                near(tree, b.pose(*body), *body, t)
+                near(tree, b, *body, t)
             }) else {
                 return true;
             };
             away.remove(body);
             if links {
-                // #7943: a near member not stood up as away left by going beyond its reach: told why
-                if t.near.is_some() && !stood_away {
-                    gone_far.push((*body, t.node));
+                // #7943, #8136: whoever went too far, or was away, is told so; who gave its place up knows it
+                if stood_away {
+                    gone.push((*body, t.node, AWAY));
+                } else if tie_reaches(tree, b.pose(*body), *body, t) == Some(false) {
+                    gone.push((*body, t.node, OUT_OF_REACH));
                 }
                 end(*body, t);
             }
             false
         });
         self.displaced.retain_mut(|(body, t)| {
-            let Some(links) = t.settle(*body, b, forms.at_node(*body), false, |_| false) else {
+            let Some(links) = t.settle(*body, b, forms.at_node(*body), false, |t| {
+                t.slot == NO_SLOT && near(tree, b, *body, t)
+            }) else {
                 return true;
             };
             if links {
+                if tie_reaches(tree, b.pose(*body), *body, t) == Some(false) {
+                    gone.push((*body, t.node, OUT_OF_REACH));
+                }
                 end(*body, t);
             }
             false
         });
-        for (body, node) in gone_far {
+        for (body, node, why) in gone {
             let soul = soul_of_body(tree, body);
-            out.why.extend(
-                ends_at(tree, body, soul)
-                    .filter(|l| l.other == node)
-                    .map(|l| l.link)
-                    .filter(|l| out.links.contains(&(node, *l)))
-                    .map(|l| (l, OUT_OF_REACH)),
-            );
+            for l in ends_at(tree, body, soul).filter(|l| l.other == node) {
+                if out.links.contains(&(node, l.link)) {
+                    out.why.entry(l.link).or_insert((body, why));
+                }
+            }
         }
         // #8297: a thing whose own leave does more than take links down is left as that leave leaves it, each leaver
         // after the ones before it.
@@ -494,7 +503,7 @@ impl Acts {
         t.near.is_some()
             && t.seated
             && !b.slots.holders_in(t.on, t.slot).contains(&body)
-            && near(tree, b.pose(body), body, t)
+            && near(tree, b, body, t)
     }
 
     /// Whether `body`'s Soul has a form act running or waiting to run (`Forms::running`). A run in a repeated move (a

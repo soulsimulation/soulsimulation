@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const NAMED: usize = 3;
 /// The most places asked about, nearest first.
 const ASKED: usize = 256;
-/// How near the place it is steered to a boat's way ends for it to be told as one it reaches, µm: a boat keeps
+/// How near the place it is steered to a boat's bow comes for it to be told as one it reaches, µm: a boat keeps
 /// [`SHORT_OF_SHORE`] off, and its way is looked at every metre.
 const REACHED: i64 = SHORT_OF_SHORE + 1_000_000;
 /// How far its way there takes it at least for a place to be named, µm: nearer, it lies at that place already, and a steer
@@ -88,13 +88,19 @@ impl Acts {
         now: Micros,
     ) -> Option<Told> {
         crate::courses::boat_speed(entry)?;
-        let leads = Leads::of(tree, vehicle, now)?;
-        let there = self.places_it_reaches(tree, body, (vehicle, entry), &leads, now);
-        let none = format!(
-            "no landing and no shore but where it lies is open to it over the water from here; next: name a thing on this \
-             water, or carrier:land on {} to go back",
-            show(vehicle)
-        );
+        let leads = Leads::of(tree, &self.kinds, vehicle, now)?;
+        let there = match leads.too_large() {
+            Some(_) => Vec::new(),
+            None => self.places_it_reaches(tree, body, (vehicle, entry), &leads, now),
+        };
+        let none = match leads.too_large() {
+            Some(why) => why.detail,
+            None => format!(
+                "no landing and no shore but where it lies is open to it over the water from here; next: name a thing on \
+                 this water, or carrier:land on {} to go back",
+                show(vehicle)
+            ),
+        };
         Some(told(vehicle, (form, key), &there, &none))
     }
 
@@ -171,6 +177,7 @@ impl Acts {
             }
         };
         let mut ends = vec![[leads.here.x, leads.here.z]];
+        let reached = REACHED + leads.ahead();
         self.places_about(tree, body, (vehicle, entry), (about, |_: &_| true), now)
             .take(ASKED)
             .filter(|p| {
@@ -178,7 +185,7 @@ impl Acts {
                     return false;
                 };
                 let off = |p: [i64; 2]| (end.x - p[0]).abs().max((end.z - p[1]).abs());
-                let new = off(p.to) <= REACHED && ends.iter().all(|&p| off(p) >= MOVES);
+                let new = off(p.to) <= reached && ends.iter().all(|&p| off(p) >= MOVES);
                 if new {
                     ends.push([end.x, end.z]);
                 }
@@ -290,7 +297,7 @@ mod tests {
             };
             boats += 1;
             let from = std::time::Instant::now();
-            let leads = Leads::lying(tree, id, here);
+            let leads = Leads::lying(tree, &acts.kinds, id, here);
             let read = from.elapsed();
             let there = acts.places_it_reaches(tree, body, (id, &entry), &leads, 0);
             let all = from.elapsed();

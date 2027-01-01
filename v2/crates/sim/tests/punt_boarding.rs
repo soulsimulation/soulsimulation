@@ -4,7 +4,7 @@
 
 use replica::ids::{Id, Scope};
 use replica::pose::Vec3;
-use sim::courses::punts::{BOARDING, moorings, once};
+use sim::courses::punts::{BOARDING, moorings, once, once_through};
 use sim::ground::Water;
 use sim::links::boarding::CROSSING;
 use sim::slots::Slots;
@@ -69,6 +69,17 @@ fn a_punt_is_boardable_only_at_its_stop() {
     let s = i64::try_from(*s).unwrap();
     assert_eq!((then(s), then(s - 1)), (true, false), "{r}");
     assert_eq!(away(slots.boardable(punt, 300 * m)), Ok(()), "home");
+    // #11169: held where it was steered, whoever would rise is told what takes it home now; on its way there, only when.
+    let held = once_through(home, &[(out, 120 * m), (home, 0)], 400 * m, m).unwrap();
+    slots.moving(punt, &held, home).unwrap();
+    for (at, told) in [(405, true), (420, true), (535, false)] {
+        let r = slots.leavable(punt, at * m).unwrap_err();
+        assert_eq!(r.name, "boarding-frame-away");
+        assert!(r.detail.contains("back at its stop in"), "{}", r.detail);
+        let next = r.detail.contains("next: send carrier:land");
+        assert_eq!(next, told, "{}", r.detail);
+    }
+    assert!(slots.leavable(punt, 600 * m).is_ok());
     // A thing on no course is not asked.
     assert_eq!(away(slots.boardable(chair, 0)), Ok(()));
 }

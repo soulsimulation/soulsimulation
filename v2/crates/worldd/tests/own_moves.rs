@@ -585,13 +585,11 @@ fn begins(w: &Seeded, hands: &mut [Hand], plain: &str, row: &json::Value) {
     }
 }
 
-/// Both leave the activity `plain`, or it ended with its movements.
+/// One leaves the activity `plain`, which is over for the other as well on the beat (#12053), or it ended with its movements.
 fn over(w: &Seeded, hands: &mut [Hand], plain: &str, beat: bool) {
     if beat {
-        let (a, ..) = live(w, plain).expect("it goes on until they leave");
-        for h in hands.iter_mut() {
-            asks(h, "activity:leave", a, None);
-        }
+        let (a, ..) = live(w, plain).expect("it goes on until one leaves");
+        asks(&mut hands[0], "activity:leave", a, None);
     }
     found("nobody is in it", || {
         live(w, plain)
@@ -910,6 +908,10 @@ async fn two_in_a_round_move_by_the_worlds_beat_and_again_after_a_restart() {
     );
     let after = &one[before..before + 3];
     assert!(after.windows(2).all(|b| b[1] == b[0] + 6), "{after:?}");
+    // A round goes on for the one who stays, which a latecomer may join: both leave it.
+    let (a, ..) = live(&w, "mine:drill").expect("it goes on");
+    asks(&mut two[1], "activity:leave", a, None);
+    assert_eq!(live(&w, "mine:drill").map(|l| l.1), Some(1));
     over(&w, &mut two, "mine:drill", true);
     let last = starts(bodies[0]);
     std::thread::sleep(Duration::from_secs(4));

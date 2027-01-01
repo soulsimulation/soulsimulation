@@ -31,6 +31,7 @@
 //! beside the public's copy, so that a thing taken out is known; a world with no closed kind keeps none.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Flight, Header, LinkState,
@@ -132,8 +133,10 @@ impl Shown {
                 .values_mut()
                 .flat_map(|f| f.nodes.values_mut());
             for n in public.nodes.values_mut().chain(flying) {
-                if let Some(fields) = kept.get(plain(n.kind.as_str())) {
-                    n.fields.retain(|f, _| !fields.contains(f));
+                if let Some(fields) = kept.get(plain(n.kind.as_str()))
+                    && n.fields.keys().any(|f| fields.contains(f))
+                {
+                    Arc::make_mut(&mut n.fields).retain(|f, _| !fields.contains(f));
                 }
             }
         }
@@ -818,7 +821,7 @@ fn made(e: &Effect, f: &Flight, root: Pose) -> R<Vec<Effect>> {
             kind: n.kind.clone(),
             pose,
             audience: n.audience,
-            fields: n.fields.clone(),
+            fields: BTreeMap::clone(&n.fields),
         });
         // With its parent's entry when that is of its audience; else one of its own, at its parent.
         let of = at

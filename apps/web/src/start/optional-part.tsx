@@ -4,24 +4,28 @@
 // and everything else on the page go on; only an error outside every part reaches the root (boot-boundary.tsx).
 import { Component, lazy, useState, type ComponentType, type ReactNode } from 'react';
 import { report, scriptName } from './client-errors.ts';
+import { pageAnew } from './quietly.ts';
 import { errorText, importFailure, retryImport } from './retry-import.ts';
 
-/** What a failed part shows in its place: `retry` loads and draws it again. */
-export type FailedView = ComponentType<{ name: string; retry: () => void }>;
+/** What a failed part shows in its place: `retry` loads and draws it again. `again`: that was pressed once and it failed again, as on the day of a
+ *  release, when its old name may be gone: then the page loaded anew brings it. */
+export type FailedProps = { name: string; retry: () => void; again?: boolean };
+export type FailedView = ComponentType<FailedProps>;
+const press = ({ retry, again }: FailedProps) => again ? pageAnew : retry, says = ({ name, again }: FailedProps) => `${name} did not load · ${again ? 'Reload the page' : 'Try again'}`;
 
 /** The default: one small button where the part would be. */
-export function QuietRetry({ name, retry }: { name: string; retry: () => void }) {
-  return <button type="button" className="part-retry" data-part-failed={name} onClick={retry}>{name} did not load · Try again</button>;
+export function QuietRetry(p: FailedProps) {
+  return <button type="button" className="part-retry" data-part-failed={p.name} onClick={press(p)}>{says(p)}</button>;
 }
 /** The same button kept in view at the foot of the screen, for a part with no place of its own in the page's flow (a
  *  dialog, the sign-in bridge). */
-export function FloatRetry({ name, retry }: { name: string; retry: () => void }) {
-  return <button type="button" className="part-retry part-retry-float" data-part-failed={name} onClick={retry}>{name} did not load · Try again</button>;
+export function FloatRetry(p: FailedProps) {
+  return <button type="button" className="part-retry part-retry-float" data-part-failed={p.name} onClick={press(p)}>{says(p)}</button>;
 }
 /** Nothing in the part's place (it has its own stand-in, such as a picture). */
 export const Nothing: FailedView = () => null;
 
-type BoundaryProps = { name: string; failed?: FailedView; onRetry: () => void; children: ReactNode };
+type BoundaryProps = { name: string; again?: boolean; failed?: FailedView; onRetry: () => void; children: ReactNode };
 /** One part's error boundary: a failed load or render shows `failed` (default QuietRetry) instead of reaching the root. */
 export class PartBoundary extends Component<BoundaryProps, { failed: boolean }> {
   override state = { failed: false };
@@ -33,7 +37,7 @@ export class PartBoundary extends Component<BoundaryProps, { failed: boolean }> 
   override render() {
     if (!this.state.failed) return this.props.children;
     const Failed = this.props.failed ?? QuietRetry;
-    return <Failed name={this.props.name} retry={this.props.onRetry} />;
+    return <Failed name={this.props.name} retry={this.props.onRetry} again={this.props.again} />;
   }
 }
 
@@ -48,7 +52,7 @@ export function lazyPart<P extends object>(name: string, load: () => Promise<Com
     const [tries, setTries] = useState(0);
     const retry = () => { Inner = make(); setTries((n) => n + 1); };
     const Current = Inner;
-    return <PartBoundary key={tries} name={name} failed={failed} onRetry={retry}><Current {...props} /></PartBoundary>;
+    return <PartBoundary key={tries} name={name} again={tries > 0} failed={failed} onRetry={retry}><Current {...props} /></PartBoundary>;
   }
   Part.displayName = `Part(${name})`;
   return Part;

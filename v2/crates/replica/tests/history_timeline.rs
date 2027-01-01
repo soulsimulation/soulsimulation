@@ -13,6 +13,7 @@ use replica::stream::public::{Projection, digest, observation_delta, project};
 use replica::views::Redactions;
 use replica::world_model::Audience;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Instant;
 fn header() -> Header {
     Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap()
@@ -135,7 +136,8 @@ fn parity(h: &Header, b: &Bundle, from: i64, times: &[i64]) {
             }
             nodes.extend(t.transitions[i].nodes.clone());
             for (id, (field, rows)) in &t.transitions[i].rows {
-                let was = nodes.get_mut(id).unwrap().fields.get_mut(field).unwrap();
+                let fields = &mut nodes.get_mut(id).unwrap().fields;
+                let was = Arc::make_mut(fields).get_mut(field).unwrap();
                 *was = replaced_rows(Some(was), rows).unwrap();
             }
             i += 1;

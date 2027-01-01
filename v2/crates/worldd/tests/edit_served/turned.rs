@@ -158,7 +158,7 @@ fn things(w: &Seeded, s: &State) -> BTreeMap<Id, NodeState> {
         sky::F_WEATHER_NEXT,
         sky::F_STRIKE,
     ] {
-        root.fields.remove(&of_time);
+        std::sync::Arc::make_mut(&mut root.fields).remove(&of_time);
     }
     nodes
 }
@@ -312,7 +312,7 @@ fn i10197_a_world_made_before_is_turned_at_the_start_it_was_asked_for() {
     drop((s, world));
     let mut dug = was.clone();
     let ground = dug.nodes.get_mut(&w.ground).unwrap();
-    if let Some(Value::Array(rows)) = ground.fields.get_mut(&FIELD) {
+    if let Some(Value::Array(rows)) = std::sync::Arc::make_mut(&mut ground.fields).get_mut(&FIELD) {
         rows[5] = row(5, 9);
     }
     same(&w, "turned and dug", &dug, &state(&w));

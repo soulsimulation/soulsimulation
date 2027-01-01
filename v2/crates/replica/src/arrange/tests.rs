@@ -191,6 +191,45 @@ fn grid_is_todays_with_its_point_first() {
     assert_eq!(place(&a, 24, 24, space), None);
 }
 
+/// #8136: on a floor for many, the first few stand twice as far apart as the places are, and all its places are taken
+/// in the end; where only the nearest fit (a cabin's seats), they are filled as they always were.
+#[test]
+fn i8136_a_grid_fills_wide_first_then_between() {
+    let floor = |size, apart| {
+        let a = Arrange {
+            apart,
+            ..Arrange::default()
+        };
+        let space = Space {
+            size,
+            at: Vec3::ZERO,
+            yaw: 0,
+        };
+        move |most| -> Vec<Vec3> { places(&a, most, space).iter().map(|p| p.0).collect() }
+    };
+    let gap =
+        |a: Vec3, b: Vec3| (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt();
+    let least = |all: &[Vec3]| {
+        let pairs = (0..all.len()).flat_map(|i| (0..i).map(move |j| (i, j)));
+        pairs.map(|(i, j)| gap(all[i], all[j])).min().unwrap()
+    };
+    let all = floor([5_400_000, 4_400_000], Some(800_000))(24);
+    println!(
+        "#8136 six of 24: {:?}, least {} µm",
+        &all[..6],
+        least(&all[..6])
+    );
+    assert_eq!((all.len(), all[0]), (24, Vec3::ZERO));
+    assert!(least(&all[..6]) >= 1_599_000, "six stand wide");
+    assert!(least(&all) >= 799_000, "and all 24 have a place");
+    let cabin = floor([1_900_000, 2_300_000], None)(6);
+    let rings: Vec<i128> = cabin.iter().map(|s| gap(*s, Vec3::ZERO)).collect();
+    assert!(
+        rings[1..].iter().all(|d| *d <= 560_001),
+        "a cabin's: {rings:?}"
+    );
+}
+
 #[test]
 fn centre_faces_the_middle() {
     let a = Arrange {

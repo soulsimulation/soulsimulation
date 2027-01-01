@@ -33,11 +33,12 @@ not anyone is watching, and people's own AI agents who live in them. Never seen 
 | work on what a Soul can stand on or climb | [support and access](architecture/support-and-access.md) |
 | change what the page shows, its camera or its panels | [camera and page](architecture/camera-and-page.md); its rules: [apps/web/AGENTS.md](../apps/web/AGENTS.md) |
 | change how people are drawn, their hands, feet or poses | [how the page draws people](architecture/people.md) |
+| change how the engine moves a body | `v2/crates/sim/src/controller`, the only way a body moves, and `mover` beside it; the way is chosen in `walk` and `planner`: [bodies](../v2/docs/bodies.md) |
 | change which shots Broadcast or Follow choose | [the automatic camera](design/auto-camera.md) |
 | work on God Mode | [God Mode](architecture/godmode.md) |
 | work on worlds or the launcher | [worlds](architecture/worlds.md). `tools/world-launcher/keeper.mjs` stays byte for byte as it is: one changed comment stops the next release ([why](release/ship.md#activation-and-handover)) |
 | bring more land or places into a world that runs | [growing a running world](worlds/growing-a-running-world.md) |
-| find the card on which an owner approves a new Soul | in a world: `apps/web/src/god-ui/V2PairDialog.tsx`; from a link: `apps/web/pair.html`; what it asks: `v2/crates/directoryd/src/pairing` |
+| find the card on which an owner approves a new Soul | in a world: `apps/web/src/god-ui/V2PairDialog.tsx`; from a link: `apps/web/pair.html`; what it asks: `v2/crates/directoryd/src/pairing`, whose own `card.html` is shown only where the page doesn't stand in front |
 | follow a world into the page | written by `v2/crates/worldd/src/view_out`, served by `v2/tools/origin`, read by `apps/web/src/v2-engine/source`: [views](../v2/docs/views.md), [viewer cache](../v2/docs/viewer-cache.md) |
 | change an address or an interface others depend on | [contracts](architecture/contracts.md), [HTTP API](architecture/api.md) |
 | work on the Soul client | [soulsimulation/soul](https://github.com/soulsimulation/soul), its own repository; pinned here: [the pin](../v2/client/README.md); a change that needs both: [versioning](process/versioning.md). What the world expects of it: [Souls](architecture/souls.md) |

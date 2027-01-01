@@ -129,6 +129,8 @@ export type View = {
   strokeProp?: THREE.Group;
   pedals?: SampledHuman['pedals'];
   rounds?: Rounds;
+  /** #12300: holds on where it sits, as a rider does (round-thing.ts `seatHolds`), and drives nothing by it. */
+  rider?: true;
   under?: Unders;
   /** Per leg: where its foot is trodden on (treadOf). */
   treads?: Tread[];
@@ -361,6 +363,8 @@ export type SampledHuman = {
   stroke?: { seconds?: number };
   /** #11076: the round thing each hand is on (world m), if it is on one. */
   rounds?: Rounds;
+  /** #12300: holds on where it sits, as a rider does (round-thing.ts `seatHolds`), and drives nothing by it. */
+  rider?: true;
   /** The underside of the flat piece each hand is on in a carry (world m), for a hand that holds it up from below. */
   under?: Unders;
   /** #10414: the tops of the pedals under its feet (world m), and how far the feet have come to them, 0–1. */

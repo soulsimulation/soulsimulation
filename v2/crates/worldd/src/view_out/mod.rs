@@ -968,7 +968,7 @@ fn shown(
     let mut state = tree.to_state_with(&grounds.borrow_mut().given(rules, tree)?);
     if let Some(k) = keeps.filter(|k| !k.keeps_none()) {
         for n in state.nodes.values_mut() {
-            k.unkept(n.kind.as_str(), &mut n.fields);
+            k.unkept(n.kind.as_str(), Arc::make_mut(&mut n.fields));
         }
     }
     let hidden = closed.map(|(c, _)| c.hidden(tree)).unwrap_or_default();
@@ -1037,9 +1037,9 @@ fn by_a_creator(e: &Effect) -> bool {
 }
 
 /// A node's `fields` without what is `hidden` (#9226, [`replica::unnamed`]); untouched when they name none.
-fn unname(fields: &mut BTreeMap<u64, Value>, hidden: &impl Fn(Id) -> bool) {
+fn unname(fields: &mut Arc<BTreeMap<u64, Value>>, hidden: &impl Fn(Id) -> bool) {
     if fields.values().any(|v| replica::unnamed::names(v, hidden)) {
-        *fields = replica::unnamed::fields(fields, hidden);
+        *fields = replica::unnamed::fields(fields, hidden).into();
     }
 }
 

@@ -4,7 +4,12 @@
   "owner": "place",
   "ground": {"cover": "ground", "palettes": ["grass", "garden"]},
   "points": {
-    "middle": { "role": "stand", "at_mm": [0, 0, 0] }
+    "middle": { "role": "stand", "at_mm": [0, 0, 0] },
+    "front": { "role": "stand", "at_mm": [-2000, 0, 7000] },
+    "left": { "role": "stand", "at_mm": [-7000, 0, 1000] },
+    "back": { "role": "stand", "at_mm": [5500, 0, -6500] },
+    "right": { "role": "stand", "at_mm": [7500, 0, 2000] },
+    "front_right": { "role": "stand", "at_mm": [3500, 0, 6000] }
   },
   "geometry": {"bounds_mm":[20000,100,20000]},
   "forms": {
@@ -13,8 +18,14 @@
       "starts": "act",
       "needs": [],
       "steps": [
-        { "step": "walk_to", "point": "middle" },
-        { "step": "wait", "us": 30000000 }
+        { "step": "walk_to", "point": "front" },
+        { "step": "walk_to", "point": "left" },
+        { "step": "wait", "us": 3000000 },
+        { "step": "walk_to", "point": "back" },
+        { "step": "wait", "us": 3000000 },
+        { "step": "walk_to", "point": "right" },
+        { "step": "wait", "us": 3000000 },
+        { "step": "walk_to", "point": "front_right" }
       ],
       "effects": []
     },

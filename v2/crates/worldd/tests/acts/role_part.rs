@@ -1745,6 +1745,6 @@ mod place_asked_again;
 #[path = "played_card.rs"]
 mod played_card;
 #[path = "table_leave.rs"]
-mod table_leave;
+pub(crate) mod table_leave;
 #[path = "tied_by_an_act.rs"]
 mod tied_by_an_act;

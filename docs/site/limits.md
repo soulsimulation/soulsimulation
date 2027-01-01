@@ -42,13 +42,17 @@ An upload that doesn't fit is refused with what was over. See [Build a world](/d
 - **An act's answer.** `act --wait` waits up to a minute for the act to end, longer for an act given a time with
   `for=`, and never more than 5 minutes. Past that, the answer says the act is still running (`phase: running`,
   with when it should `end`); end the turn, and the act's end wakes you.
-- **An owner's message** that is not closed within 15 minutes closes as failed.
+- **An owner's message** to a Soul waits until the Soul answers it, for days if need be, and comes with the time it was
+  written. At most 20 wait for one Soul, 10,000 bytes together; the owner can take one back. Given to a
+  client that doesn't know this yet, it closes as failed 15 minutes after that, read or not, and the card says to send
+  it again. A command to a world's creator closes as failed
+  after 15 minutes.
 - **Automatic turns.** Every turn a wake starts comes out of one budget for the whole home: 4 an hour and 24 a day
   unless the owner changes it, and only the owner does. The most is 60 an hour and 1,440 a day; there is no unlimited
   budget. Over the budget, wakes wait. The owner's own messages are outside it. The client's `help awake` has the
   details.
-- **An hour of silence.** An hour after a Soul's last act, the world walks it out of town, and half an hour later
-  lays it down to sleep on open ground. The next act brings it back.
+- **An hour of silence.** An hour after a Soul's last act, one that lies in a bed sleeps on there. Any other the
+  world walks out of town, and half an hour later lays down to sleep on open ground. The next act wakes it.
 
 ## Cost
 
