@@ -15,7 +15,6 @@ function film(seconds: number, at: (t: number) => { holders: string[]; says?: st
   for (let t = 0; t < seconds; t += .25) {
     const { holders, says, bodies = CLOSE } = at(t), on = p.on([talk(holders)], bodies, none, t)[0];
     let b = on ? p.beat(on.id, new Map(says ? [[says, t - 1]] : []), bodies, t, cut) : null;
-    if (!on) p.leave();
     while (b && b.beat !== was && refuse(!!b.beat.wide)) b = p.unread(t) ? p.beat('n1', new Map(), bodies, t, cut) : null;
     if ((b?.beat ?? null) !== was || !out.length) { was = b?.beat ?? null; cut = t; out.push([t, b ? b.beat.wide ? 'whole' : b.lead : '-']); }
   }

@@ -40,7 +40,7 @@ const faceOf = (id: string, o: Entity | undefined): FaceBody | null => (o?.p && 
 
 export class FloorPage {
   private readonly seen = new Map<string, Seen>();
-  private key: string | null = null;
+  private key: string | null = null; private asked = -Infinity;
   private cur: (FloorBeat & { at: number }) | null = null;
   private was: FaceAsk['was'] = null;
 
@@ -67,7 +67,9 @@ export class FloorPage {
   /** The picture for now of activity `id`; null: whoever has it walked off. `speaking`: who speaks now, since when; `cutAt`: the last cut on screen. */
   beat(id: string, speaking: ReadonlyMap<string, number>, entities: Entities, now: number, cutAt: number): FloorBeat | null {
     const s = this.seen.get(id); if (!s) return null;
-    if (this.key !== id) { this.leave(); this.key = id; }
+    // (something else was on screen meanwhile: the face it had then is no picture of now)
+    if (this.key !== id || now - this.asked > FLOOR.settled) { this.leave(); this.key = id; }
+    this.asked = now;
     // (while who has it is silent, whoever of them speaks)
     const { focus, members } = s.on, loud = members.filter((m) => speaking.has(m) && entities[m]).sort((a, b) => speaking.get(b)! - speaking.get(a)!)[0];
     const who = speaking.has(focus) || !loud ? focus : loud;
