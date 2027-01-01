@@ -425,7 +425,17 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   assert.equal(act.status, 409); assert.equal((await act.json()).code, 'world.new-engine');
   const scene = await get('/w/fresh/v1/scene', { accept: 'application/json' });
   assert.equal(scene.status, 404); assert.equal((await scene.json()).code, 'world.new-engine', 'an old view is not here: the page draws from the stream');
-  assert.equal((await get('/w/quiet/')).headers.get('x-robots-tag')?.includes('noindex'), true, 'an unlisted world is served, not indexed');
+  const robots = async (path) => { const r = await get(path); return [r.status, r.headers.get('x-robots-tag')?.includes('noindex') ?? false]; };
+  const SERVED_HERE = ['/', '/v1/config', '/eden.mjs', '/v2/bodies/bodies.json'];
+  for (const p of SERVED_HERE) {
+    assert.deepEqual(await robots(`/w/quiet${p}`), [200, true], `an unlisted world is served, not indexed: ${p}`);
+    assert.deepEqual(await robots(`/w/eden${p}`), [200, false], `a listed one may be indexed: ${p}`);
+  }
+  // a world with an old registry row, whose answers the fence writes itself (cutover.mjs `handle`), is no exception
+  const unlist = (unlisted) => fetch(`${base}/__sim/op/set-unlisted`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slug: 'eden', unlisted }) });
+  assert.equal((await unlist(true)).status, 200);
+  for (const p of SERVED_HERE) assert.deepEqual(await robots(`/w/eden${p}`), [200, true], `unlisted, with an old row: ${p}`);
+  assert.equal((await unlist(false)).status, 200);
   for (const slug of ['draft', 'gone', 'nowhere']) assert.equal((await get(`/w/${slug}/`)).status, 404, `${slug}: not routed to the new engine`);
 
   // the route turned back off: the world leaves the page and the list at once
