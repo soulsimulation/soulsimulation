@@ -240,7 +240,7 @@ declare const __BUILD__:string;
 /** Minutes after midnight of the light every place shot is taken in: late morning. */
 export const PLACE_SHOT_MINUTES=10*60+30;
 /** How many materials' programs one step asks for. */
-const WARM_MATERIALS=32;
+const WARM_MATERIALS=24;
 const BUILD=typeof __BUILD__==='string'?__BUILD__:'dev',SHOT_W=320,SHOT_H=224,KEPT='sim.placeShot.';
 /** The last framing per place (turns of 45° from the tour side, share of the place hidden): read by the shot export script. */
 /** The last paced shot steps and their main-thread ms (diagnostics, read by the Explore repro). */

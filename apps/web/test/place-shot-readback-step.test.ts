@@ -51,5 +51,5 @@ test('what the first picture prepared is kept when its card is scrolled past: th
   const before = d.log.filter((l) => l.startsWith('compile:')).length; assert.ok(before >= 1, 'begun');
   left = Infinity; await d.draw('b');
   const all = d.log.filter((l) => l.startsWith('compile:')); assert.equal(new Set(all.map((l) => l.split(':')[2])).size, all.length, 'one set of programs a step');
-  assert.equal(all.length, 2 + Math.ceil(100 / 32), 'each set asked for once, over both cards');
+  assert.equal(all.length, 2 + Math.ceil(100 / 24), 'each set asked for once, over both cards');
 });
