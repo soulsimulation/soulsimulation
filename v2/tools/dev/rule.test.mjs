@@ -164,7 +164,7 @@ function lay(at, name, says = '//! Snow.\n', what = name) {
   writeFileSync(join(at, `${name.replaceAll('-', '_')}.wasm`), `a rule of this test: ${what}`);
 }
 /** Puts the checkout back on the official main after the test, whatever it did there. */
-const back = (t) => t.after(() => { git('reset', '-q', '--hard', OFFICIAL); for (const d of execFileSync('ls', [ADDONS], { encoding: 'utf8' }).split('\n').filter((d) => d && !['test-rain', 'evening-rain', 'rain-hurry'].includes(d))) rmSync(join(ADDONS, d), { recursive: true, force: true }); rmSync(join(CHECKOUT, '.git/souls-addons.json'), { force: true }); });
+const back = (t) => t.after(() => { git('reset', '-q', '--hard', OFFICIAL); git('clean', '-qffdx', 'v2/addons'); rmSync(join(CHECKOUT, '.git/souls-addons.json'), { force: true }); });
 /** Kim's fork: a clone of its own, in which `make` changes v2/addons, committed on the branch `snow`; and a branch `other`. Its path. */
 function fork(make) {
   const at = realpathSync(mkdtempSync(join(tmpdir(), 'fork-'))); folders.push(at);
