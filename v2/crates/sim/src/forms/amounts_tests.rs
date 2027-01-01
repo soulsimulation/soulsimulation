@@ -1445,7 +1445,10 @@ fn a_transfer_between_two_fields_of_one_thing_moves_once_in_one_part() {
     // refused by name, nothing written (#11753): the last sets are those of the move before.
     assert_eq!(run(&mut b, "from_well", &[]), Ok("done".into()));
     assert_eq!(amounts(&b), (400, 0));
-    assert_eq!(run(&mut b, "from_well", &[]), Ok(super::amounts::NOTHING_TO_MOVE.into()));
+    assert_eq!(
+        run(&mut b, "from_well", &[]),
+        Ok(super::amounts::NOTHING_TO_MOVE.into())
+    );
     assert_eq!(amounts(&b), (400, 0));
     assert_eq!(
         last_sets(&b),
