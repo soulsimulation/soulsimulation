@@ -7,7 +7,9 @@
 //!   stays. A batch that leaves a link without its row, or a row whose link is not there, is refused ([`ROW`]): the
 //!   ground could not be read by it.
 //! - **A door that hangs in it** goes with it or the wish is refused ([`DOOR`]): a door that is taken away takes its
-//!   opening along as it always did, and a moved one is moved in the same batch.
+//!   opening along as it always did, and a moved one is moved in the same batch. An opening made wider or narrower
+//!   takes a door that the same batch makes as much larger or smaller ([`crate::tree::F_SCALE`]): a house made larger
+//!   whole.
 
 use crate::encode::Value;
 use crate::ids::Id;
@@ -27,6 +29,32 @@ pub const F_DOORWAYS: u64 = 22;
 pub const F_HANGS: u64 = 7;
 
 type Why = (&'static str, String);
+
+/// A door in an opening, as a batch leaves it.
+pub struct Hung {
+    /// Its id, as a refusal names it.
+    pub door: String,
+    /// Whether it is the opening's owner itself: a gate.
+    pub itself: bool,
+    /// Whether the batch moves it.
+    pub moves: bool,
+    /// Its size before and after the batch ([`size`]).
+    pub sizes: [u64; 2],
+}
+
+/// A thing's size in parts per million, as its field says it ([`crate::tree::F_SCALE`]).
+pub fn size(field: Option<&Value>) -> u64 {
+    let said = field.and_then(crate::tree::number);
+    let over = said.and_then(|n| u64::try_from(n).ok()).filter(|n| *n > 0);
+    over.unwrap_or(1_000_000)
+}
+
+/// Whether a door whose size goes from `sizes[0]` to `sizes[1]` still fills an opening whose width goes from `from` to
+/// `to`, mm: each is written in whole numbers, so up to two millimetres of it are their rounding.
+fn fills(from: i64, to: i64, sizes: [u64; 2]) -> bool {
+    let [was, now] = sizes.map(i128::from);
+    (i128::from(from) * now - i128::from(to) * was).abs() <= 2 * was
+}
 
 /// A set of the whole field would drop the rows of the links the same edit made before it.
 pub const SET_FIRST: &str =
@@ -109,13 +137,13 @@ fn spot(row: &[Value]) -> Option<[i64; 4]> {
 
 /// Whether what a batch leaves in an owner's field of openings goes together: `was` and `now`, the field before and after;
 /// `links`, the openings' links it owns after the batch; `gone`, those the batch takes away; `door`, what hangs in one,
-/// whether that is the owner itself, and whether the batch moves it.
+/// as the batch leaves it.
 pub fn go_together(
     was: Option<&Value>,
     now: Option<&Value>,
     links: &[Id],
     gone: &BTreeSet<Id>,
-    door: &dyn Fn(Id) -> Option<(String, bool, bool)>,
+    door: &dyn Fn(Id) -> Option<Hung>,
 ) -> Result<(), Why> {
     for link in links {
         let id = link.to_value();
@@ -141,15 +169,18 @@ pub fn go_together(
         if from == Some(to) {
             continue;
         }
-        if let Some((at, itself, moves)) = door(*link) {
+        if let Some(hung) = door(*link) {
+            let (at, itself) = (&hung.door, hung.itself);
             let wider = from.is_some_and(|from| from[3] != to[3]);
-            if wider && !itself {
-                let words =
-                    format!("a door hangs in this opening ({at}) and fills it: its width stays");
+            if wider && !itself && !from.is_some_and(|from| fills(from[3], to[3], hung.sizes)) {
+                let words = format!(
+                    "a door hangs in this opening ({at}) and fills it: its width stays, or the door is made as much larger with it"
+                );
                 return Err((DOOR, words));
             }
-            if itself || !moves {
-                return Err(hangs(&at, itself, "move"));
+            let stays = from.is_some_and(|from| from[..3] == to[..3]);
+            if itself || !(hung.moves || wider && stays) {
+                return Err(hangs(at, itself, "move"));
             }
         }
     }
@@ -253,14 +284,35 @@ mod tests {
     fn a_door_goes_with_its_opening() {
         let was = field(&[row(1, 0, 900)]);
         let (one, none) = ([id(1)], BTreeSet::new());
-        let ask = |now: Value, itself: bool, moves: bool| {
-            let door = |_: Id| Some(("a door".to_owned(), itself, moves));
+        let sized = |now: Value, itself: bool, moves: bool, sizes: [u64; 2]| {
+            let door = |_: Id| {
+                Some(Hung {
+                    door: "a door".to_owned(),
+                    itself,
+                    moves,
+                    sizes,
+                })
+            };
             name(go_together(Some(&was), Some(&now), &one, &none, &door))
         };
+        let one_size = [1_000_000; 2];
+        let ask = |now: Value, itself: bool, moves: bool| sized(now, itself, moves, one_size);
         assert_eq!(ask(field(&[row(1, 0, 900)]), false, false), None);
         assert_eq!(ask(field(&[row(1, 3, 900)]), false, false), Some(DOOR));
         assert_eq!(ask(field(&[row(1, 3, 900)]), false, true), None);
         assert_eq!(ask(field(&[row(1, 0, 1200)]), false, true), Some(DOOR));
         assert_eq!(ask(field(&[row(1, 3, 900)]), true, true), Some(DOOR));
+        // Made wider with a door as much larger, where it is or moved with it; not with one that grows otherwise.
+        let larger = [1_000_000, 1_300_000];
+        let wide = || field(&[row(1, 0, 1170)]);
+        assert_eq!(sized(wide(), false, false, larger), None);
+        assert_eq!(sized(field(&[row(1, 3, 1171)]), false, true, larger), None);
+        let away = sized(field(&[row(1, 3, 1170)]), false, false, larger);
+        assert_eq!(away, Some(DOOR));
+        let other = sized(wide(), false, true, [1_000_000, 1_500_000]);
+        assert_eq!(other, Some(DOOR));
+        assert_eq!(sized(wide(), false, true, one_size), Some(DOOR));
+        assert_eq!(size(None), 1_000_000);
+        assert_eq!(size(Some(&Value::Uint(1_300_000))), 1_300_000);
     }
 }
