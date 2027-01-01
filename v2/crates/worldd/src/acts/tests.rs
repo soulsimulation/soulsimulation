@@ -3840,6 +3840,8 @@ fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
             own: false,
             sets: Vec::new(),
             near: None,
+            placeless: false,
+            began: None,
         },
     );
     let out = acts.untie(&tree, Some(&bodies), 0);
@@ -5130,6 +5132,8 @@ fn untied(w: &mut TableHeld, who: &[usize]) -> Untied {
                 own: false,
                 sets: Vec::new(),
                 near: None,
+                placeless: false,
+                began: None,
             },
         );
     }

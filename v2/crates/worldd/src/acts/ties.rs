@@ -329,7 +329,12 @@ impl Tie {
 pub(super) fn near(tree: &Tree, b: &Bodies, body: Id, t: &Tie) -> bool {
     let now = b.pose(body);
     let own = t.on == t.node && t.slot != NO_SLOT;
-    if own && b.slots.seated().iter().any(|(who, on, _)| *who == body && *on != t.on) {
+    if own
+        && b.slots
+            .seated()
+            .iter()
+            .any(|(who, on, _)| *who == body && *on != t.on)
+    {
         return false;
     }
     let beside = |r: i64| {

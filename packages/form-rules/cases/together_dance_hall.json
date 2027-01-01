@@ -37,14 +37,14 @@
         }
       },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "slot_taken", "need": 1, "detail": { "node": "d1", "slot": "on_the_floor" } }
+      "expect": { "verdict": "no", "reason": "slot_taken", "need": 0, "detail": { "node": "d1", "slot": "on_the_floor" } }
     },
     {
-      "name": "join_the_dance_already_a_dancer_who_walked_off",
+      "name": "join_the_dance_a_dancer_a_few_steps_off_has_a_place_again",
       "act": { "this": "d1", "form": "join_the_dance", "args": { "spot": { "node": "d1", "slot": "on_the_floor" } } },
       "state": { "actor": "b1", "nodes": { "d1": { "kind": "eden:dance_hall", "links": { "dancer": ["b1"] } }, "b1": { "hands": {} } } },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "already_linked", "need": 0, "detail": { "link": "dancer", "count": 1 } }
+      "expect": { "verdict": "yes" }
     },
     {
       "name": "stop_the_music_every_need_met",
