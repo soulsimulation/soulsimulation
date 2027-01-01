@@ -1245,6 +1245,8 @@ struct Clock {
     edited: Vec<EditBack>,
     /// The creator's edit history (G4, #3694): each committed edit's before-values, for undo and redo.
     history: sim::edit::undo::History,
+    /// Its copy beside the world, for the next start.
+    kept_edits: Option<crate::kept_edits::Keeper>,
     /// The closed kinds of the world's entries (#8919: read once, at the start, from the rules the world starts with):
     /// what the creator is told of an edit kept for undo (#8862); the sync thread and the walks have the same.
     closed: Arc<crate::closed::Closed>,
@@ -2072,7 +2074,8 @@ fn actor_key(bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// The creators whose edits an earlier run of the world took (#10099), by the answers kept of each: one that is a
 /// receipt, or as many as are kept, when an older one is no longer there to say.
-fn edited(sequences: &Sequences) -> BTreeSet<Id> {
+/// Only answers to acts after `since`, each creator's last one that is known of, are looked at.
+fn edited(sequences: &Sequences, since: &BTreeMap<Id, u64>) -> BTreeSet<Id> {
     let field = |v: &Value, n: u64| match v {
         Value::Map(m) => m.get(&n).cloned(),
         _ => None,
@@ -2091,8 +2094,12 @@ fn edited(sequences: &Sequences) -> BTreeSet<Id> {
             continue;
         }
         let id = field(&actor, 2).and_then(|v| replica::effects::read_id(&v).ok());
+        let after = id.and_then(|id| since.get(&id));
         let mut n = 0;
-        let took = answers.any(|(_, frame)| {
+        let took = answers.any(|(sequence, frame)| {
+            if after.is_some_and(|last| sequence <= last) {
+                return false;
+            }
             n += 1;
             n == sim::commit::acts::KEPT || receipt(frame)
         });

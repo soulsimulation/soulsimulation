@@ -49,6 +49,20 @@ impl Creator<'_> {
     }
 }
 
+/// Waits until the world has filed its history with `creator`'s act `sequence` in it (`worldd::kept_edits`).
+pub(super) fn undo_filed(w: &Seeded, creator: Id, sequence: u64) {
+    let end = Instant::now() + Duration::from_secs(30);
+    let filed = || {
+        let bytes = std::fs::read(w.dir.join("edits.kept")).ok()?;
+        let filed = sim::edit::undo::Filed::read(&bytes)?;
+        filed.taken.get(&creator).copied()
+    };
+    while filed().is_none_or(|last| last < sequence) {
+        assert!(Instant::now() < end, "the history was not filed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// The creator's lamp, whose `hue` is `default` until it is set: each default is a revision of its own.
 fn lamp(default: u64) -> String {
     format!(
@@ -232,6 +246,7 @@ fn i9876_the_first_state_stock_and_hours_of_a_thing_are_undone_to_the_start_and_
     assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
 
     // The saved world opens again and reads the same.
+    undo_filed(&w, id, c.sequence);
     drop(hand);
     drop(s);
     let s = serve_with(&w, &socket, None);
@@ -244,7 +259,7 @@ fn i9876_the_first_state_stock_and_hours_of_a_thing_are_undone_to_the_start_and_
         assert_eq!(field(&w, *node, *n), Some(Value::Uint(*none)), "{name}");
     }
 
-    // #10099: what was edited before the start stands and is not undone; what is edited since is.
+    // The start goes on with the history: what was undone before it is redone, and undone again.
     let mut c = Creator {
         w: &w,
         s: connect_socket(&socket),
@@ -252,21 +267,79 @@ fn i9876_the_first_state_stock_and_hours_of_a_thing_are_undone_to_the_start_and_
         sequence: 1_000,
         planned: 0,
     };
-    let before_start = |c: &mut Creator, asked: Asked| {
+    let refused_as = |c: &mut Creator, asked: Asked, name: &str| {
         let got = c.ask(&asked);
         println!("{got:?}");
-        assert_eq!((got.kind, got.reason.as_str()), (2, "undo.before-start"));
-        assert!(got.detail.contains("change it by hand"), "{got:?}");
+        assert_eq!((got.kind, got.reason.as_str()), (2, name));
+        got
     };
-    before_start(&mut c, Asked::Undo);
-    before_start(&mut c, Asked::Redo);
+    assert_eq!(c.ask(&Asked::Redo).kind, 1);
+    assert_eq!(c.ask(&Asked::Undo).kind, 1);
     c.set(lamp_id, HUE, Value::Uint(5));
     assert_eq!(c.ask(&Asked::Undo).kind, 1);
     assert_eq!(field(&w, lamp_id, HUE), Some(Value::Uint(3)));
-    before_start(&mut c, Asked::Undo);
     assert_eq!(c.ask(&Asked::Redo).kind, 1);
     assert_eq!(field(&w, lamp_id, HUE), Some(Value::Uint(5)));
-    drop(s);
+    undo_filed(&w, id, c.sequence);
+
+    // A thing is taken away, and the world starts again: the undo brings it back as it was, by the same id.
+    let kept = w.dir.join("edits.kept");
+    let older = std::fs::read(&kept).expect("the history's file");
+    let node = Ref::Node(lamp_id);
+    c.edit("a removal", vec![Op::Remove { node }]);
+    undo_filed(&w, id, c.sequence);
+    let sequence = c.sequence;
+    drop((c, s));
+    assert!(!stands_yet(&w, lamp_id));
+    let again = |sequence: u64| {
+        let s = serve_with(&w, &socket, None);
+        s.line("listening ", 120);
+        let c = Creator {
+            w: &w,
+            s: connect_socket(&socket),
+            actor,
+            sequence,
+            planned: 0,
+        };
+        (s, c)
+    };
+    let (s, mut c) = again(sequence);
+    let got = c.ask(&Asked::Undo);
+    assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
+    assert!(stands_yet(&w, lamp_id));
+    assert_eq!(field(&w, lamp_id, HUE), Some(Value::Uint(5)));
+    undo_filed(&w, id, c.sequence);
+    let sequence = c.sequence;
+    drop((c, s));
+
+    // #10099: where the file is gone, torn, or older than the newest edit (a build that doesn't know it ran since), the
+    // start has no history and says so; what is edited from then on is undone.
+    for (n, (what, file)) in [
+        ("gone", None),
+        ("torn", Some(&older[..40])),
+        ("older", Some(&older[..])),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        match file {
+            Some(bytes) => std::fs::write(&kept, bytes).unwrap(),
+            None => std::fs::remove_file(&kept).unwrap(),
+        }
+        let (s, mut c) = again(sequence + 10 * (n as u64 + 1));
+        for asked in [Asked::Undo, Asked::Redo] {
+            let got = refused_as(&mut c, asked, "undo.before-start");
+            assert!(got.detail.contains("change it by hand"), "{what}: {got:?}");
+        }
+        drop((c, s));
+    }
+    std::fs::remove_file(&kept).unwrap();
+    let (s, mut c) = again(sequence + 100);
+    c.set(lamp_id, HUE, Value::Uint(6));
+    assert_eq!(c.ask(&Asked::Undo).kind, 1);
+    assert_eq!(field(&w, lamp_id, HUE), Some(Value::Uint(5)));
+    refused_as(&mut c, Asked::Undo, "undo.before-start");
+    drop((c, s));
 }
 
 /// #10099: a world in which nothing was edited says so after a start too, whoever acted in it and whatever was refused.

@@ -51,9 +51,10 @@
 //!   event index, as an edit's `souls:placed` and the rest are ([`crate::edit::events_of`]).
 //! - **Told to its creator (#8862).** With each batch it keeps when it was made and what it did to which thing
 //!   ([`replica::edit::kept`]), so the creator can be told what is still undoable, what an undo took back and what a redo
-//!   brought back, though the public index keeps silent on a closed container ([`History::told`]). It is in memory only,
-//!   as the rest of the history: a start has none. A creator who edited before the start and asks for an undo or a redo
-//!   when none was made since is told so by a name of its own, [`BEFORE_START`] (#10099).
+//!   brought back, though the public index keeps silent on a closed container ([`History::told`]).
+//! - **A start goes on with it ([`keep`]).** The world writes a copy beside itself, and its next start reads it. Where
+//!   there is none that fits, a start has no history: a creator who edited before it and asks for an undo or a redo when
+//!   none was made since is told so by a name of its own, [`BEFORE_START`] (#10099).
 //! - **The one that is meant (#10541).** An undo or a redo may name its edit by its number in that list. That one is
 //!   turned, wherever it is among those kept, and no other: what newer edits wrote stays as they left it, fact by fact, as
 //!   what a Soul changed does; a thing that this one placed and a newer one changed stays with it. When it is not there
@@ -75,6 +76,9 @@
 //!   first, the furthest from being redone before its next; then the oldest batches, whichever side's they are, which can
 //!   no longer be undone. What the asker's own side has undone stays, also over the bound, until its next edit clears it.
 
+mod keep;
+#[cfg(test)]
+mod keep_tests;
 mod left;
 #[cfg(test)]
 mod left_tests;
@@ -82,6 +86,7 @@ mod left_tests;
 mod tests;
 mod unset;
 
+pub use self::keep::{FILED_MOST, Filed, Snapshot};
 pub use self::left::{Fact, Stays, Why};
 use self::left::{Left, Row, Since, Went};
 use crate::commit::write;
@@ -114,8 +119,8 @@ pub const KEPT_MOST: usize = 64 << 20;
 pub const BEFORE_START: &str = "undo.before-start";
 /// An undo or a redo that names its edit, when that one is not there to turn (#10541).
 pub const NOT_KEPT: &str = "undo.not-kept";
-const BEFORE_START_SAYS: &str = "the world has started again since: undo and redo reach only edits made after its last \
-     start. What was edited before stands: change it by hand, naming the thing to move, set or remove";
+const BEFORE_START_SAYS: &str = "the world has started again since, and keeps no older edit for undo and redo. What \
+     was edited before stands: change it by hand, naming the thing to move, set or remove";
 
 /// Said when only another side has any (the module's notes).
 const OTHERS_SAYS: &str = "none of your own edits is left to turn; the ones kept were made by somebody else who may edit \

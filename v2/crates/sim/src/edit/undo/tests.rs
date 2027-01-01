@@ -3,6 +3,7 @@
 //! a step and the bound (A5). Each batch is checked on a frozen copy, committed through the history and appended to
 //! K4's log on a disk in memory.
 
+use super::keep_tests::same_again;
 use super::*;
 use crate::edit::plan;
 use crate::log::{Log, Mem};
@@ -147,6 +148,7 @@ impl W {
             )
             .expect("committed");
         self.append(&c.part);
+        same_again(&self.history, self.root);
         c
     }
 
@@ -157,6 +159,7 @@ impl W {
             .history
             .undo(&mut self.live, &self.world, actor, self.at, rule)?;
         self.append(&r.part);
+        same_again(&self.history, self.root);
         Ok(r)
     }
 
@@ -167,6 +170,7 @@ impl W {
             .history
             .redo(&mut self.live, &self.world, actor, self.at, &mut ok())?;
         self.append(&r.part);
+        same_again(&self.history, self.root);
         Ok(r)
     }
 
@@ -228,6 +232,7 @@ impl W {
             .history
             .turn(turn, live, &self.world, actor, self.at, found, &mut ok())?;
         self.append(&r.part);
+        same_again(&self.history, self.root);
         Ok(r)
     }
 

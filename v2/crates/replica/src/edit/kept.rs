@@ -98,7 +98,7 @@ impl Thing {
         Value::Map(m)
     }
 
-    fn read(v: &Value) -> Option<Thing> {
+    pub fn read(v: &Value) -> Option<Thing> {
         let Value::Map(m) = v else { return None };
         let text = |k: u64| match m.get(&k) {
             Some(Value::Text(n)) => Some(n.clone()),

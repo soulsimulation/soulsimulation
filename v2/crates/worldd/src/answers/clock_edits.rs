@@ -268,6 +268,7 @@ impl Clock {
                     self.effects.extend(c.part.effects.iter().cloned());
                     let weather = sets_weather(&c.part);
                     self.keep_part(c.part);
+                    self.keep_edits(actor, sequence);
                     // E209: an undo or redo changes what fills an assembly as an edit does.
                     if let Some(e) = self.engine.as_mut() {
                         e.edited(self.replica.tree());
@@ -285,6 +286,18 @@ impl Clock {
             }
         }
         self.let_go(kept, spent);
+    }
+
+    /// Hands the history, with `actor`'s act `sequence` in it, to the thread that files it for the next start.
+    fn keep_edits(&mut self, actor: Actor, sequence: u64) {
+        if let (Some(k), Actor::Creator(id)) = (&mut self.kept_edits, actor) {
+            k.keep(
+                id,
+                sequence,
+                self.replica.version(),
+                self.history.snapshot(),
+            );
+        }
     }
 
     /// A checked edit or undo back to the checker's thread, its bodies to be placed again: its turn goes on.
@@ -627,6 +640,7 @@ impl Clock {
                         sim::edit::undo::When { at: now, actor },
                         &closes,
                     );
+                    self.keep_edits(actor, sequence);
                     let said = crate::went_with::and(said, went, false);
                     self.end(id, |k| {
                         let entries = k.receipts.entries(id).to_vec();

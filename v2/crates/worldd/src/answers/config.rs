@@ -122,6 +122,8 @@ pub struct Config {
     pub place_classes: Option<crate::place_classes::Served>,
     /// The crossings kept open with no room for a whole body (#9127, [`crate::kept_ways`]): made again after an edit.
     pub kept_ways: Option<crate::kept_ways::List>,
+    /// The file that keeps the creator's undo over a start ([`crate::kept_edits`]); none, and a start has no undo.
+    pub kept_edits: Option<PathBuf>,
     /// What a creator's acts are tried in (#11555, [`crate::tryout`]); none, and the world refuses to try any.
     pub tries: Option<crate::tryout::Base>,
     pub library_words: Arc<BTreeMap<Id, Vec<u8>>>,
@@ -541,6 +543,7 @@ impl Config {
             no_reach: Arc::default(),
             place_classes: None,
             kept_ways: None,
+            kept_edits: None,
             tries: None,
             library_words: Arc::default(),
             follow: None,

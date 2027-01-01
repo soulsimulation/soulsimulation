@@ -14,7 +14,7 @@ use replica::pose::{Frame, Pose};
 /// Pairs of things that stood through each other, each with how the two stood: of each, the pose of it and of what it is
 /// in, up to what holds them both. A pair that moves with what holds it stands as it stood.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Stood(BTreeMap<[Id; 2], Vec<[Vec<Pose>; 2]>>);
+pub struct Stood(pub(crate) BTreeMap<[Id; 2], Vec<[Vec<Pose>; 2]>>);
 
 impl Stood {
     /// Whether `a` and `b` stand on `tree` as they did when they stood through each other.
