@@ -2447,6 +2447,8 @@ fn i10165_a_walk_sent_while_stepping_off_a_seat_ends_on_the_lawn() {
     let mut place = place_at(bench, n("ground"), (21_500, 0));
     place.place.stand = [0, 800_000];
     b.add_place(place).expect("its place");
+    let own = crate::places::footprint(&b.town.tree, bench, n("ground"));
+    b.slots.footprint(bench, own);
     let seated = Pose {
         frame: Frame {
             node: bench,
@@ -2468,14 +2470,17 @@ fn i10165_a_walk_sent_while_stepping_off_a_seat_ends_on_the_lawn() {
             ..walk_to(walker, lawn)
         },
     )];
+    until_ended(&mut b, &live.tree, 4);
+    assert_eq!(b.slots.held_by(walker), Some(bench), "seated");
     for _ in 0..200 {
         let said = b.start_committed_in(&live.tree, std::mem::take(&mut asked));
         assert!(said.iter().all(|(_, r)| r.is_ok()), "{said:?}");
-        if b.slots.held_by(walker).is_none() {
+        if b.runner.controller.carried(walker) {
             break;
         }
         until_ended(&mut b, &live.tree, 1);
     }
+    println!("as the walk is asked: {:?}", b.pose(walker));
     assert!(
         b.runner.controller.carried(walker),
         "it steps off, still over the bench"
@@ -2499,14 +2504,21 @@ fn i10165_a_walk_sent_while_stepping_off_a_seat_ends_on_the_lawn() {
 fn i10165_a_walk_that_ended_short_of_a_lawn_goes_on_to_it() {
     let (mut b, live, closed) = bench_at(&lawn_and_bench(), [(25_000, 5_000), (28_000, -28_000)]);
     b.closed = Arc::new(closed);
-    let (walker, lawn) = (live.nodes["walker"], live.nodes["place"]);
+    let n = |name: &str| live.nodes[name];
+    let (walker, lawn) = (n("walker"), n("place"));
     let walk = Id::new(Scope([0x88; 16]), 53).unwrap();
-    let said = b.start_committed_in(&live.tree, vec![(walk, walk_to(walker, lawn))]);
+    // Sent to a point a metre on, as one whose way was not found was sent to where it stood.
+    let near = Asked {
+        ask: Ask::Walk {
+            node: n("ground"),
+            point: Some(Vec3::new(24_000_000, 0, 5_000_000)),
+            gait: None,
+        },
+        ..walk_to(walker, lawn)
+    };
+    let said = b.start_committed_in(&live.tree, vec![(walk, near)]);
     assert!(said.iter().all(|(_, r)| r.is_ok()), "{said:?}");
-    // Sent instead to a point a metre on, as one whose way was not found was sent to where it stood.
-    let near = Target::new(live.nodes["ground"], Vec3::new(24_000_000, 0, 5_000_000));
-    let route = Box::new(Route::sent(b.pace((walk, walker), None), b.runner.tick));
-    b.runner.send(walker, route, near, walk).expect("sent");
+    b.walked_to.insert(walk, (lawn, None));
     let end = until_ended(&mut b, &live.tree, 2_000);
     println!("ended {end:?}, at {:?}", b.pose(walker));
     assert_eq!(end, Some((walk, Ok(()))));
