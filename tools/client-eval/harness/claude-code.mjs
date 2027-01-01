@@ -206,7 +206,7 @@ export function client(script, env, words, { onChild, timeoutMs = 120_000 } = {}
 }
 
 /**
- * The kit's harness shape (README.md): recipe B with a Claude Code chat as each turn's body. `ctx.chat` gives
+ * The harness shape of soul's kit (its `tools/client-eval/harness/README.md`): recipe B with a Claude Code chat as each turn's body. `ctx.chat` gives
  * { cwd, env, model, bin, say } (`say`: first-day's); each turn's row goes to `ctx.rows` and `ctx.onRow`.
  */
 export async function makeHarness({ seat, turns, command, log = () => {}, chat, rows = [], onRow = () => {}, onStop = () => {}, t0 = Date.now(), asked = () => false }) {

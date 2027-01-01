@@ -109,7 +109,7 @@ export function mountFlames(obj: THREE.Object3D, id: string, catchUp = false, wi
     const standIns = pivot.children.filter((c) => (c as THREE.Mesh).isMesh);
     for (const m of standIns) m.onBeforeRender = noteCamera;
     clusters.forEach((c, i) => {
-      const kind = kindOf(c), fire = createFire(seedOf(`${id}#${i}`), c.r * 1.05, kind, c.h * 1.05, wisp && kind === 'torch');
+      const kind = kindOf(c), fire = createFire(seedOf(`${id}#${i}`), c.r * 1.05, { kind, height: c.h * 1.05, wisp: wisp && kind === 'torch' });
       fire.group.position.set(c.p[0], c.p[1], c.p[2]);
       fire.group.children[0].onBeforeRender = noteCamera;
       pivot.add(fire.group);

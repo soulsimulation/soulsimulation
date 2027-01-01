@@ -334,9 +334,27 @@ function installSampler({ entity, movedM }) {
   requestAnimationFrame(tick);
 }
 
+const TEMPLATE = 'worlds/templates/eden-district.json';
+
+/** The thin command in a seat's folder, as a child; → { code, lines (JSON), out }. `onChild` gets its handle. */
+function command(seat, words, { onChild, timeoutMs = 120_000 } = {}) {
+  return new Promise((ok) => {
+    const child = spawn(process.execPath, [seat.cliPath, ...words], { cwd: seat.folder, env: seat.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    onChild?.(child);
+    let out = '', err = '';
+    const t = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('close', (code, signal) => {
+      clearTimeout(t);
+      const lines = out.split('\n').filter((l) => l.startsWith('{')).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+      ok({ code, signal, lines, out, err });
+    });
+  });
+}
+
 /** Runs the yardstick. → the `speed/1` result */
 export async function run({ dir, runs = 10, stepMs = 5000, log = console.error }) {
-  const { TEMPLATE, command } = await import('../../client-eval/harness/kit.mjs');
   const { startOldPage } = await import('../../playtest/arena/new-engine/old-page.mjs');
   const { pairSeat, seatEnv, CLI } = await import('../../playtest/arena/new-engine/seat.mjs');
   const { mailboxSoul } = await import('../../playtest/arena/new-engine/director.mjs');
