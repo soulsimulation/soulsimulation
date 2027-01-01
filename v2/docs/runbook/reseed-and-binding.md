@@ -99,7 +99,7 @@ stays in the directory with its owner and its pairing.
 A build whose header differs from the one Eden's log was written under cannot read that log (`worldd serve:
 header-mismatch`), so a release's rehearsal refuses it. Pre-release, Eden starts fresh instead, under the same world
 name, so its name, routes, gateway and pairing stay as they are. It is a release step
-([the release's reseed](../../../docs/release.md#reseed)): `release.yml -f
+([the release's reseed](../../../docs/release/engine.md#reseed)): `release.yml -f
 reseed=fresh` runs it on the host after the stage and before the move, its
 pre-check first (a dry run runs only that), and `rollback-v2.yml -f reseed=<label> -f dry_run=false` undoes it; by
 hand, `bash v2/tools/ops/cutover/reseed-eden.sh <sha> check`, then `run` (root on the host, before the move;

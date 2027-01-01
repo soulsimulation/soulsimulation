@@ -30,7 +30,8 @@ authorization. Keep speculative alternatives and non-goals in the design doc.
 ## The issue
 
 Work starts from a GitHub issue: a bug, a feature or a playtest finding. Triage labels it with an area and a proof
-tier, tries a reproduction on a fake-mind world, and marks it ready for an agent or for the maintainer's decision.
+tier, tries a reproduction on a fake-mind world, and marks it ready for an agent or for the maintainer's decision
+([how to triage](triage.md)).
 
 - **Ready.** `agent:ready` means that the outcome and acceptance are clear, the required evidence is known, dependencies
   permit work and the necessary resources and authority exist. Imported or old issues need a current-main check before
@@ -51,6 +52,14 @@ tier, tries a reproduction on a fake-mind world, and marks it ready for an agent
   measurement slots. Check again when a shared contract changes and at integration; do not continuously synchronize
   independent branches or repeatedly rebase just because main moved. Escalate semantic conflicts to the coordinator and the
   relevant owner.
+
+### The plan, and the parts of the project
+
+- **The plan.** [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385) and its linked trackers
+  specify outcomes, candidate order and holds. A task on a list does not launch a worker.
+- **Parts:** engine, world model, Soul Actions, Soul gateway and Soul API, Soul client, creator client, public
+  stream, scene renderer, camera, app shell, identity and directory, infrastructure. Every task names its part, its
+  tranche and any release or live proof it needs.
 
 ### Bounded execution
 
@@ -150,8 +159,8 @@ advisory:
 
 `node tools/proof/acceptance.mjs check` gives advice on a body locally, and with `--strict` reports a full journal entry as
 pass or fail. No check on GitHub reads a body for device details: run the
-[publication check](publication-privacy.md) on it before you post. The `journal` skill walks an agent through one
-milestone; the `epic` skill runs a bounded tranche with review stops only when requested.
+[publication check](publication-privacy.md) on it before you post. When an issue has no acceptance yet, or you write a full entry with
+a `proof.json`: [one milestone](milestone.md). When a goal needs several PRs: [a tranche](tranche.md).
 
 **Who did what.** Record who executed a change, who reviewed it and who authorized its release separately. A GitHub account
 name, commit trailer or green check alone does not establish human review. The PR should concisely identify the agent
@@ -176,7 +185,9 @@ What a reviewer checks:
 2. **Proof matches the tier.** The PR's tier comes from [PROOF-POLICY.yml](PROOF-POLICY.yml). A T2 change without a
    clip, or a T3 change without its playtest, is not ready. Does the evidence support each acceptance claim?
 3. **Invariants.** Engine determinism, no second movement path, BUILDSAFE refusal of unsafe edits, seat heights from
-   geometry, the model budget, fake minds in tests ([AGENTS.md](../../AGENTS.md)).
+   geometry ([build safety and seats](../architecture/engine-contract.md#god-mode-build-safety-and-seats)), joining and leaving
+   ([joined work](../architecture/group-builds.md#rules-that-bind-joined-work)), the model budget, fake minds in tests
+   ([AGENTS.md](../../AGENTS.md)).
 4. **Baselines and pins.** A walk or bundle baseline change, or a conformance supplement, is its own commit with a
    stated reason. Read the numbers: a worse line needs an explanation, not just a re-pin.
 5. **Docs and changelog.** Changed behaviour updates its doc; a user-visible change has a fragment in `changes/`.
@@ -208,7 +219,7 @@ iterates on review feedback or pushes a fix to the PR branch. Only the owner, me
 After required review, authority and checks, label the PR `merge:ready`, or, only where the train would not hold it, enqueue
 it directly with `gh pr merge <n> --squash`. The `main` ruleset requires `ci-ok`, `gitleaks`, `path-guard`, `scrub-guard`, `proof-ok` and
 `fragment`, and every review thread resolved. Every push to a ready PR runs its CI with no label, and the merge queue does not
-run its tests again: it only checks that the combined code compiles ([CI window](../testing.md#ci-window)).
+run its tests again: it only checks that the combined code compiles ([CI window](../testing/ci.md#ci-window)).
 
 GitHub's merge queue is on. Each run of the train (`.github/workflows/merge-train.yml`; the full flow is in its header) puts
 every ready PR into the queue at its head, with no rebase and no re-test, behind `main` or not.

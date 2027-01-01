@@ -35,7 +35,7 @@ not anyone is watching, and people's own AI agents who live in them. Never seen 
 | change how people are drawn, their hands, feet or poses | [how the page draws people](architecture/people.md) |
 | change which shots Broadcast or Follow choose | [the automatic camera](design/auto-camera.md) |
 | work on God Mode | [God Mode](architecture/godmode.md) |
-| work on worlds or the launcher | [worlds](architecture/worlds.md). `tools/world-launcher/keeper.mjs` stays byte for byte as it is: one changed comment stops the next release ([why](release.md)) |
+| work on worlds or the launcher | [worlds](architecture/worlds.md). `tools/world-launcher/keeper.mjs` stays byte for byte as it is: one changed comment stops the next release ([why](release/ship.md#activation-and-handover)) |
 | bring more land or places into a world that runs | [growing a running world](worlds/growing-a-running-world.md) |
 | find the card on which an owner approves a new Soul | in a world: `apps/web/src/god-ui/V2PairDialog.tsx`; from a link: `apps/web/pair.html`; what it asks: `v2/crates/directoryd/src/pairing` |
 | follow a world into the page | written by `v2/crates/worldd/src/view_out`, served by `v2/tools/origin`, read by `apps/web/src/v2-engine/source`: [views](../v2/docs/views.md), [viewer cache](../v2/docs/viewer-cache.md) |
@@ -49,12 +49,13 @@ not anyone is watching, and people's own AI agents who live in them. Never seen 
 
 | My question | Page |
 |---|---|
-| Which tests does this change need? What does CI run, and why is it red? | [testing](testing.md) (*long*) |
+| Which tests does this change need? What does CI run, and why is it red? | [testing](testing.md); a red check: [what CI runs](testing/ci.md) |
 | How do I drive the page in a browser, or take a picture of it? | [browser checks](testing/e2e.md) |
 | Can an agent really do this through the client? | [playtests](testing/playtests.md) (*long*); several Souls in one scene: [swarm director](testing/swarm-director.md); the fixed battery: [Soul eval](testing/soul-eval.md); on the real site with test Souls: [a live sitting](testing/live-sitting.md) |
 | How fast, how heavy, how smooth is it? | [measuring](testing/measuring.md) |
 | What does the file beside a clip say? | [recording metadata](testing/recording-metadata.md) |
-| How does an issue become a merged change? Who signs it, which proof does it need? | [agent workflow](process/agent-workflow.md), [proof tiers](process/PROOF-POLICY.yml) |
+| How does an issue become a merged change? Who signs it, which proof does it need? | [agent workflow](process/agent-workflow.md), [proof tiers](process/PROOF-POLICY.yml); an issue without acceptance, or a `proof.json`: [one milestone](process/milestone.md); several PRs for one goal: [a tranche](process/tranche.md) |
+| What do I do with new issues? | [triage](process/triage.md) |
 | May I post this text, picture or clip? | [publication privacy](process/publication-privacy.md) |
 | Who decides, who coordinates? | [development coordinator](process/development-coordinator.md), [the plan, #6385](https://github.com/soulsimulation/soulsimulation/issues/6385) |
 
@@ -64,7 +65,7 @@ For whoever runs a release or is called when something is down. Nobody else need
 
 | My question | Page |
 |---|---|
-| How do I release, look at a release, switch it back? | [release](release.md) (*long*) |
+| How do I release, look at a release, switch it back? | [release](release.md) |
 | A world is down, slow, looping, held or asleep. What do I run? | [the engine's runbook](../v2/docs/runbook/README.md): a table from what you see to the one command |
 | The site, the launcher, the home page or sign-in is in trouble | [operations](operations.md), then [the launcher's runbook](operations/runbook.md) |
 | A model or picture does not load from the CDN | [CDN](operations/cdn.md) (*long*) |

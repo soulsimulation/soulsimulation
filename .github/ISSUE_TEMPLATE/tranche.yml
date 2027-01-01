@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         This issue is the tranche's plan and index; the PRs are its journal. Each milestone is one issue and one PR with
-        its own acceptance and proof. How agents run it: `.claude/skills/epic/SKILL.md`.
+        its own acceptance and proof. How agents run it: `docs/process/tranche.md`.
   - type: textarea
     id: problem
     attributes:

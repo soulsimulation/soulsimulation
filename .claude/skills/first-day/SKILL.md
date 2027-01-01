@@ -1,6 +1,6 @@
 ---
 name: first-day
-description: Walk a brand-new person's first day on Souls, end to end, on the real site with a naive agent and a real browser - discover Souls, open Eden, New Soul, paste the prompt into a fresh agent that knows nothing of this repo, approve on the page, see the Soul at once, give it instructions and watch it obey. Use before announcing any release, after every deploy, and whenever someone says onboarding, pairing, "new Soul", "first run" or "first day" is broken. A release is not done until this passes.
+description: Use before announcing any release, after every deploy, and whenever someone says onboarding, pairing, "new Soul", "first run" or "first day" is broken. Walks a brand-new person's first day on the real site with a naive agent and a real browser - discover Souls, open Eden, New Soul, paste the prompt into a fresh agent that knows nothing of this repo, approve on the page, see the Soul at once, give it instructions and watch it obey. A release is not done until this passes.
 ---
 
 # First day

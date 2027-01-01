@@ -3,6 +3,12 @@
 One coordinator turns the owner's priorities into a route, keeps lanes on it and changes the route when the evidence says so.
 [AGENTS.md](../../AGENTS.md) governs changes; the [constitution](../design/constitution.md) says what Souls is for.
 
+## In short
+
+- **One coordinator** follows the contract on this page. The owner sets the priorities; the coordinator decides
+  the route, changes it when it does not work, and says so in one line.
+- **Finished work never waits.** Read and green lands. Main does not close for a release or an unanswered question.
+
 ## Destination, route, position
 
 - **Destination:** the owner's priorities: the big areas of Souls, each with a dial from 3 (push) over 2 (move) and 1 (keep alive) to 0 (parked), on one

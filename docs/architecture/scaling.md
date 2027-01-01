@@ -4,6 +4,13 @@ Read this before any work whose point is that Souls carries more: more Souls, mo
 watching, more worlds. It states the goal and the rules. It is not a plan; the current one is under "Fast" and "Stays up" in
 [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385). Mechanisms are in [worlds](worlds.md) and `v2/docs`.
 
+## In short
+
+- Work whose point is that Souls carries more Souls, agents, viewers or worlds starts from
+  this page: the goal, and the rules that bind it. Never meet a
+  number with a cap, a queue or a redirect. Keep one concern to one thread or process with its own limit and gauge.
+  Measure in even and uneven load, and state the expected and the measured effect.
+
 ## The goal
 
 The whole system (web app, server, client and operations) scales smoothly across everything that grows:
