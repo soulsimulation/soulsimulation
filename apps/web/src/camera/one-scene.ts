@@ -1,13 +1,13 @@
 // Broadcast by itself follows one scene at a time, and this alone says which and for how long. It picks the most eventful of the scenes
 // that go on (scene-channels.ts) and stays with its people; the planner's sequences cut between them meanwhile
-// (broadcast-sequences.ts). Nobody doing anything anywhere: no scene, and the director's own programme (WorldDirector.ts) is on.
+// (broadcast-sequences.ts). With nobody awake there is no scene, and the director's own programme (WorldDirector.ts) is on.
 // Plain data, no page, no clock of its own; WorldBroadcast.ts asks through scene-stay.ts.
 import { stillOn, type Scene } from './scene-channels.ts';
 
 export const SCENE = {
   /** A scene is followed this long (s): at least, at most, and what each further one who takes part, talk, and each line of the last
    *  `lately` s (up to `lines`) adds. With nothing else going on it is followed on. */
-  least: 45, most: 120, person: 15, talk: 15, line: 4, lines: 5, lately: 30,
+  least: 45, most: 120, /** With nothing going on: a longer, calm look at somebody awake. */ still: 75, person: 15, talk: 15, line: 4, lines: 5, lately: 30,
   /** Somebody takes part who said something this long ago at most (s: a mind thinks between two lines), or did something; who walks too, but
    *  that alone begins no scene while anybody does more. */
   said: 20, did: 10,
@@ -25,10 +25,10 @@ export const SCENE = {
 } as const;
 
 /** What the page knows of one Soul now. `did`, `said`: when last it did something, began a line (s, -Infinity: never). */
-export type Part = { awake: boolean; did: number; said: number; walks: boolean; p: readonly number[] };
+export type Part = { /** And out of the water. */ awake: boolean; did: number; said: number; walks: boolean; p: readonly number[] };
 export type People = (id: string) => Part | null;
-/** How eventful a scene is: 4 they do something together and talk, 3 do something together, 2 talk, 1 one is busy or speaks, .5 somebody walks,
- *  0 nothing. `of`: who takes part. `heat`: among equals, the more the better, under 1. */
+/** How eventful a scene is: 4 they do something together and talk, 3 do something together, 2 talk, 1 one is busy or speaks,  .5 somebody walks,
+ *  .3 some who are awake are together, .2 one is awake, 0 nobody. `of`: who takes part. `heat`: among equals, the more the better, under 1. */
 export type Event = { rank: number; of: string[]; talks: boolean; heat: number };
 
 const together = (s: Pick<Scene, 'key'>) => /^(activity|game|pair|ride|floor):/.test(s.key);
@@ -37,12 +37,12 @@ export function eventOf(s: Pick<Scene, 'key' | 'members'>, people: People, now: 
   const said = who.filter(p => now - p.said < SCENE.said), did = who.filter(p => now - p.did < SCENE.did), walk = who.filter(p => p.walks);
   const joint = together(s) ? who.length > 1 : did.length > 1, talks = said.length > 0 && who.length > 1;
   const of = (together(s) ? who : who.filter(p => said.includes(p) || did.includes(p))).map(p => p.id);
-  const rank = joint ? talks ? 4 : 3 : talks ? 2 : of.length ? 1 : walk.length ? .5 : 0;
-  return { rank, of: of.length ? of : walk.map(p => p.id), talks, heat: Math.min(.95, .15 * Math.max(0, who.length - 1) + .08 * lines) };
+  const rank = joint ? talks ? 4 : 3 : talks ? 2 : of.length ? 1 : walk.length ? .5 : who.length > 1 ? .3 : who.length ? .2 : 0;
+  return { rank, of: of.length ? of : (walk.length ? walk : who).map(p => p.id), talks, heat: Math.min(.95, .15 * Math.max(0, who.length - 1) + .08 * lines) };
 }
 /** How long a scene is followed: the more who take part, talk and do, the longer (s). */
 export const lengthOf = (e: Event, lines: number): number =>
-  Math.min(SCENE.most, SCENE.least + SCENE.person * Math.max(0, e.of.length - 1) + (e.talks ? SCENE.talk : 0) + SCENE.line * Math.min(SCENE.lines, lines));
+  e.rank < 1 ? SCENE.still : Math.min(SCENE.most, SCENE.least + SCENE.person * Math.max(0, e.of.length - 1) + (e.talks ? SCENE.talk : 0) + SCENE.line * Math.min(SCENE.lines, lines));
 
 /** A scene that was followed, for the record of a page (`__soulsScenes`): why it was left, and how many there were to choose from. */
 export type Followed = { id: string; from: number; to: number | null; rank: number; people: string[]; key: string; why: string; others: number };
@@ -83,7 +83,7 @@ export class OneScene {
       }
       const age = now - this.since, near = !!cur && cur.s.members.length > 1;
       // (they go on together, on foot say: the same scene)
-      const over = !cur || !stillOn(cur.s, now) || this.several && !near || cur.e.rank < (near || this.rank < 1 ? .5 : 1);
+      const over = !cur || !stillOn(cur.s, now) || this.several && !near || cur.e.rank < (this.rank < 1 ? .2 : near ? .5 : 1);
       this.quietAt = over ? this.quietAt ?? now : null;
       const large = others.find(x => x.e.rank >= 3 && x.e.of.length >= SCENE.big && x.e.of.length >= SCENE.times * (cur?.e.of.length ?? 0) && now - x.s.born < SCENE.fresh);
       const why = this.quietAt !== null && now - this.quietAt >= SCENE.after ? cur && near ? 'over' : 'gone' : large ? 'big' : age >= this.length ? 'time' : this.rank < 1 && busy.length ? 'somebody busy' : null;

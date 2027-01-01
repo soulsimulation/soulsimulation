@@ -222,7 +222,7 @@ export class SceneStay {
     // (from what the viewer stayed on it goes to somebody else, if there is anybody)
     const left = this.book.get(this.chosen); if (left) one.saw(left.members, now); if (was === null && this.b.subject) one.saw([this.b.subject], now);
     const people = (id: string): Part | null => { const b = bodies.get(id); if (!b) return null; const l = this.of.activityScore(b.activity).label;
-      return { awake: !input.asleep?.has(id) && l !== 'sleeping', did: this.did.get(id) ?? -Infinity, said: this.said1.get(id) ?? -Infinity, walks: l === 'walking', p: b.p }; };
+      return { awake: !input.asleep?.has(id) && !/sleeping|swimming/.test(l) && !b.inWater, did: this.did.get(id) ?? -Infinity, said: this.said1.get(id) ?? -Infinity, walks: l === 'walking', p: b.p }; };
     const of = () => this.book.get(one.on)?.members ?? [];
     one.pick(live, people, now, since => of().some(id => (input.saying?.get(id) ?? Infinity) <= since) || !!subtitlesOnAir()?.speaking.some(l => l.from <= tick - (now - since) / dt), was === null && !left ? this.b.subject : null);
     (globalThis as unknown as { __soulsScenes?: readonly Followed[] }).__soulsScenes = one.log;

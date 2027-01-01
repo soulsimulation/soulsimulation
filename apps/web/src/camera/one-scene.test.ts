@@ -18,7 +18,7 @@ const A = { id: '1', key: 'soul:a', members: ['a', 'b', 'c'] }, B = { id: '2', k
 /** Everybody does and says something all the time. */
 const lively: Say = (_, t) => ({ did: t, said: Math.floor(t / 7) * 7 });
 
-test('what is eventful: together and talking, together, talking, one busy, one who walks, nobody', () => {
+test('what is eventful: together and talking, together, talking, one busy, one who walks, some awake, nobody', () => {
   const now = 100, who = (p: Record<string, Partial<Part>>) => (id: string): Part | null => p[id] ? { awake: true, did: -Infinity, said: -Infinity, walks: false, p: [0, 0, 0], ...p[id] } : null;
   const rank = (key: string, p: Record<string, Partial<Part>>) => eventOf({ key, members: Object.keys(p) }, who(p), now).rank;
   assert.equal(rank('activity:x', { a: {}, b: { said: 95 } }), 4);
@@ -26,7 +26,7 @@ test('what is eventful: together and talking, together, talking, one busy, one w
   assert.equal(rank('conversation:x', { a: { said: 99 }, b: {} }), 2);
   assert.equal(rank('soul:a', { a: { did: 99 } }), 1);
   assert.equal(rank('soul:a', { a: { walks: true } }), .5);
-  assert.equal(rank('soul:a', { a: {}, b: {} }), 0);
+  assert.equal(rank('soul:a', { a: {}, b: {} }), .3); assert.equal(rank('soul:a', { a: {} }), .2);
   assert.equal(rank('activity:x', { a: { awake: false }, b: { awake: false } }), 0);
 });
 test('45 to 120 s, the longer the more take part and talk', () => {
@@ -51,8 +51,10 @@ test('a pause between two lines is no end; an end is left after 5 s, and not in 
   const over = run(60, () => [A, B], quiet); assert.equal(over.log[0]!.why, 'over'); assert.ok(Math.abs(over.log[0]!.s - (14 + SCENE.said + SCENE.after)) < 1.1, JSON.stringify(over.log));
   const line = run(60, () => [A, B], quiet, t => t < 46); assert.ok(Math.abs(line.log[0]!.s - 46) < 1, JSON.stringify(line.log));
 });
-test('nobody does anything: no scene, the director has the camera; who walks is one only then', () => {
-  assert.equal(run(30, () => [A, B], () => ({})).at.at(-1), null);
+test('nobody does anything: a calm look at somebody awake, who walks first; with all asleep the director has the camera; one who begins something is gone to', () => {
+  assert.equal(run(30, () => [A, B], () => ({ awake: false })).at.at(-1), null);
+  assert.deepEqual(run(170, () => [C, B], () => ({})).log.map(l => [l.id, Math.round(l.s)]), [['2', SCENE.still], ['3', SCENE.still], ['2', 20]]);
+  assert.deepEqual(run(40, () => [C, B], (id, t) => id === 'f' && t > 20 ? { did: t } : {}).log.map(l => l.id), ['2', '3']);
   assert.equal(run(30, () => [C], () => ({ walks: true })).at.at(-1), '3');
   assert.equal(run(30, () => [C, B], (id, t) => id === 'f' ? { walks: true } : lively(id, t)).at.at(-1), '2');
 });
