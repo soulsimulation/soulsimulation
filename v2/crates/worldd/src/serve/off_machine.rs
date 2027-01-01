@@ -376,6 +376,12 @@ fn archive_parts(
     a.catching_up()?;
     a.shelf.store.known()?;
     let mut catching = true;
+    // The latest minutes come from a checkpoint meanwhile (`latest.rs`).
+    if let (Some(latest), Some(found)) = (&feed.latest, a.newest_found())
+        && let Some(said) = latest.starts(&feed.log.path, &feed.handover, found)
+    {
+        a.follow(said);
+    }
     // A log cut past part 0 feeds parts from the cut's note (#6761): the public history is first brought there from
     // the archive's closed objects, each store call tried until answered, as the parts after it are.
     if !a.is_based() && feed.cut > 0 {
@@ -595,6 +601,8 @@ pub(super) struct Feed {
     /// A placed world's first part in its log: the cut's note, 0 for a log never cut (#6761).
     pub(super) cut: u64,
     pub(super) place: Place,
+    /// What makes the latest minutes while the rest is made again (#12168).
+    pub(super) latest: Option<Latest>,
 }
 
 impl Feed {
@@ -1038,6 +1046,7 @@ pub(super) fn off_machine(
         base,
         cut,
         place: Place::default(),
+        latest: None,
     };
     let archive = if let Some(base) = fork_base {
         // The opened archive's base is this one: `fork_archive_base` read the stored head's base, as the open does.
@@ -1104,6 +1113,13 @@ pub(super) fn off_machine(
         // ends the process by name, as before R17; what may pass is tried again ([`begins_anew`]), and once the archive
         // has been open no refusal of it ends the world (#9833).
         let (header, claimed) = (built.header.clone(), Arc::clone(&claimed));
+        let latest = Latest {
+            checkpoints: dir.join("checkpoints"),
+            end,
+            header: header.clone(),
+            closed: closed_kinds.clone(),
+            kept: kept.clone(),
+        };
         let mut opens = asking(again.clone(), move || {
             again.put("header", header.stored(), When::Absent)?;
             let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?
@@ -1123,6 +1139,8 @@ pub(super) fn off_machine(
             }
         };
         let (tx, rx) = channel();
+        let mut feed = feed(rx, false, 0, parts_from);
+        feed.latest = Some(latest);
         let parts = Arc::new(crate::compactor::Parts::new(parts_from));
         let reach = Arc::clone(&parts);
         let publish = move |n| reach.durable.store(n, std::sync::atomic::Ordering::Relaxed);
@@ -1132,7 +1150,7 @@ pub(super) fn off_machine(
             || measures::ARCHIVE.stopped("panicked"),
             archiving(
                 open,
-                feed(rx, false, 0, parts_from),
+                feed,
                 Arc::clone(&text),
                 publish,
                 &STREAM_RETRY_MS,

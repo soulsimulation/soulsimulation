@@ -1065,6 +1065,7 @@ fn an_archiver_keeps_going_through_a_store_that_does_not_answer_and_every_bundle
         base: 0,
         cut: 0,
         place: Place::default(),
+        latest: None,
     };
     let (ship, _shipped) = channel();
     let mut off = Off {
@@ -1392,6 +1393,7 @@ impl Staged {
             base: 0,
             cut: 0,
             place: Place::default(),
+            latest: None,
         };
         let off = Off {
             ship: channel().0,
