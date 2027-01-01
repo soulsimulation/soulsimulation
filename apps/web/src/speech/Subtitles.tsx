@@ -80,7 +80,7 @@ export const noRoomIn=(frame:HTMLElement|null,build:number,state:WorldViewerStat
 
 /** The letters of a stream, px: a share of the whole picture, so that they are as large on a phone that shows it small, and in any window it is made in.
  *  A line there is at most so many letters' heights wide, and there are never more than two rows (Subtitles.css, `.air`). */
-const airSize=()=>Math.round(Math.max(20,Math.min(innerWidth*.03,innerHeight*.0533))),AIR_EM=34;
+const airSize=()=>Math.round(Math.max(20,Math.min(innerWidth*.0235,innerHeight*.0418))),AIR_EM=34;
 /** How a line is cut on a screen `wide` pixels wide: a part takes one row of text on a wide screen, two on a narrower one, its speaker's
  *  name included. Measured in the very letters it is drawn with (Subtitles.css). */
 function cutter(wide:number,air:number|null,onAirRows:number):(line:Spoken)=>readonly string[]{
