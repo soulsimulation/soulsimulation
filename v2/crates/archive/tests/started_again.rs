@@ -126,12 +126,16 @@ impl World {
         }
         let node = w.tree.node(w.tree.root()).expect("a root");
         let parts = made.borrow().clone();
+        // What made the world comes before the first step, and counts as of its time.
+        let made_it = vec![steps[0]; parts.len() - steps.len()];
+        let at = made_it.iter().chain(&steps);
+        let at = at.map(|t| *t as i64 * 20 * SECOND).collect();
         World {
             header: w.header.clone(),
             root: node.id(),
             kind: node.kind().clone(),
             parts,
-            at: steps.iter().map(|t| *t as i64 * 20 * SECOND).collect(),
+            at,
         }
     }
 
