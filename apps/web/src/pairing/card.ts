@@ -2,7 +2,7 @@ import { local } from '../start/browser-storage.ts';
 import { notifyAccountChanged } from '../account/account-refresh.ts';
 // X2 (0.134): the pairing card's script; the page is apps/web/pair.html.
 import { browserSession, localTestSignIn, sessionRequest, type BrowserSession } from './signin.ts';
-import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, FAULT_LINE, isChatApp, isFault, loginWords, oneRefused, pairWords, refusedLine, returnOf, SOUL_IS, stillWaiting, suggestSoulName } from './words.ts';
+import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, FAULT_LINE, isChatApp, isFault, loginWords, newSoulWords, oneRefused, pairWords, refusedLine, returnOf, seeHref, SIGNED_OUT, SOUL_IS, stillWaiting, suggestSoulName } from './words.ts';
 import { NOT_OFFERED } from './not-offered.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -18,8 +18,20 @@ let worldLabel = back?.world ?? '';
 let words = pairWords('soul');
 /** The card on screen says that this login acts as an operator of the site: only then does Approve send that it did. */
 let operator = false;
-/** Puts `words` on the card: its heading, its warning and the row that says what is asked. */
-const say = () => { $('heading').textContent = words.heading; $('warn').textContent = words.warn; $('soul-label').textContent = words.term; };
+/** The world a Soul's request names, its key and its public name, and the Soul's name: where the way to it leads. */
+let asked: { world: string; worldName: string; name: string | null } | null = null;
+/** Puts `words` on the card: its heading, its warning (`calm`: an explanation, not in the warning's colour) and the row
+ *  that says what is asked. */
+const say = (calm = false) => {
+  $('heading').textContent = words.heading; $('warn').textContent = words.warn; $('warn').className = calm ? '' : 'warn'; $('soul-label').textContent = words.term;
+};
+/** The way to the Soul just approved, or to its world. */
+function way(grant?: unknown) {
+  const href = seeHref(asked?.world, grant);
+  if (!asked || !href) return;
+  const a = $<HTMLAnchorElement>('see');
+  a.href = href; a.textContent = grant ? `See ${asked.name ?? 'your Soul'} in ${asked.worldName}` : `Open ${asked.worldName}`; a.hidden = false;
+}
 let unsubscribe: (() => void) | undefined;
 /** The Name row (its term and its value), shown only for a request that asked for a name. */
 const nameShown = (shown: boolean) => { $('name-row-label').hidden = !shown; $('name').hidden = !shown; };
@@ -34,7 +46,7 @@ function invalidate() {
   for (const id of ['code', 'device', 'label', 'name', 'soul', 'age', 'connected']) $(id).textContent = '';
   nameShown(false); connectedShown(true); $('asked-code').hidden = false;
   for (const id of ['warn', 'label-row-label', 'label', 'soul-label', 'soul']) $(id).hidden = false;
-  words = pairWords('soul'); say(); operator = false;
+  words = { ...pairWords('soul'), ...SIGNED_OUT }; say(true); operator = false; asked = null; $('see').hidden = true;
   document.title = 'Approve a device'; $('approve').textContent = 'Approve this device';
   $('device-label').hidden = false; $('device').hidden = false;
 }
@@ -58,6 +70,7 @@ async function worldName(world: unknown): Promise<string | null> {
   } catch { return world; }
 }
 async function show() {
+  const attempt = generation; // an account that changes while a world's name is asked for: this answer is not its own
   const { status, body } = await post(request ? accountPath : '/v1/pair/show', { code });
   // #5914: a code answered in the last day says how it was answered, with no Approve button
   if (status === 410 && body.answered) {
@@ -65,7 +78,10 @@ async function show() {
     if (isChatApp(body.answered.scope, body.answered.label)) {
       words = pairWords(body.answered.scope, null, body.answered.label); say(); document.title = 'Approve a chat app';
     }
-    $('said').textContent = answeredLine(body.answered); return;
+    $('said').textContent = answeredLine(body.answered);
+    const a = body.answered, name = a.scope !== 'creator' && a.state === 'approved' ? await worldName(a.world) : null;
+    if (name && attempt === generation) { asked = { world: a.world, worldName: name, name: a.name ?? null }; way(); }
+    return;
   }
   if (status !== 200) { $('said').textContent = isFault(body.refused) ? 'This could not be checked just now. Reload this page in a few seconds.' : body.refused === 'not-offered' ? NOT_OFFERED : `Nothing to approve: ${body.refused}`; return; }
   if (request) {
@@ -92,8 +108,12 @@ async function show() {
     $('approve').textContent = chat ? 'Approve this chat app' : 'Approve this device';
     // trial of 0.137: the name the agent asked for (`souls.mjs pair --name`), for a new Soul
     $('name').textContent = typeof body.name === 'string' ? body.name : ''; nameShown(typeof body.name === 'string');
-    const god = body.scope === 'creator';
-    words = pairWords(body.scope, god ? await worldName(body.world) : null, body.label); say();
+    const god = body.scope === 'creator', world = await worldName(body.world);
+    if (attempt !== generation) return;
+    const fresh = !god && !chat && !body.soul && !body.former;
+    words = fresh ? newSoulWords(typeof body.name === 'string' ? body.name : null, world) : pairWords(body.scope, god ? world : null, body.label); say(fresh);
+    if (fresh) $('approve').textContent = 'Approve';
+    asked = !god && world ? { world: body.world, worldName: world, name: typeof body.name === 'string' ? body.name : null } : null;
     $('soul').textContent = words.what ?? body.soul ?? (body.former ? `${body.former}, brought over from today's client` : 'a new Soul');
     $('age').textContent = askedAgo(body.age);
     // #6304 G2: approving moves it from the device that holds it now
@@ -213,6 +233,7 @@ $('approve').onclick = async () => {
   try {
     const { status, body } = await post(request ? `${accountPath}/approve` : '/v1/pair/approve', { code, confirm: true, ...(operator ? { operator: true } : {}) });
     if (status === 200) notifyAccountChanged();
+    if (status === 200 && asked) { $('card').hidden = true; $('warn').hidden = true; way(body.soul); }
     $('said').textContent = status === 200 ? words.approved
       : body.refused === 'not-offered' ? NOT_OFFERED : refusedLine(body.refused);
     if (status !== 200 && stillWaiting(body.refused)) again();

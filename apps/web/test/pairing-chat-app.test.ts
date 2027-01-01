@@ -9,7 +9,7 @@ test('#7750: the pairing card renders and approves chat apps without exposing th
   const html = readFileSync(new URL('../pair.html', import.meta.url), 'utf8');
   const chat = { code: 'BCDF-GHJK', device: 'chat: callback.example:8123', label: 'chat app', scope: 'soul', name: 'Wren', soul: null, age: 1, connected: null };
   try {
-    for (const mode of ['chat', 'answered', 'creator', 'device']) {
+    for (const mode of ['chat', 'answered', 'creator', 'device', 'new']) {
       const listeners = new Set<() => void>();
       const elements = new Map<string, any>();
       for (const match of html.matchAll(/<[^>]+\bid="([^"]+)"[^>]*>/g)) {
@@ -38,9 +38,9 @@ test('#7750: the pairing card renders and approves chat apps without exposing th
           if (path === '/v1/pair/show') return mode === 'answered'
             ? Response.json({ answered: { ...chat, state: 'approved', connected: true, at: 1_800_000_000 } }, { status: 410 })
             : Response.json(mode === 'chat' ? chat : { ...chat, label: 'Claude Code', device: 'studio laptop', name: null,
-              ...(mode === 'creator' ? { scope: 'creator', world: 'hamlet' } : {}) });
+              ...(mode === 'device' ? { soul: 'soul-1' } : {}), ...(mode === 'new' ? { name: 'Wren', world: 'hamlet' } : {}), ...(mode === 'creator' ? { scope: 'creator', world: 'hamlet' } : {}) });
           assert.equal(path, '/v1/pair/approve'); assert.equal(body.code, chat.code); assert.equal(body.confirm, true);
-          return approvals.shift()?.() ?? Response.json({ ok: true });
+          return approvals.shift()?.() ?? Response.json({ approved: true, soul: `soul-${'ab'.repeat(16)}-0` });
         },
       });
       await import(`../src/pairing/card.ts?chat-app-fixture=${mode}`);
@@ -68,13 +68,20 @@ test('#7750: the pairing card renders and approves chat apps without exposing th
           assert.equal(el('said').textContent, 'Approved. The chat app can now act as your Soul.');
           assert.deepEqual(calls.map(c => c.path), ['/v1/pair/show', '/v1/pair/approve']);
         } else {
-          assert.equal(el('approve').textContent, 'Approve this device');
+          assert.equal(el('approve').textContent, mode === 'new' ? 'Approve' : 'Approve this device');
           assert.equal(el('device').hidden, false); assert.equal(el('device').textContent, 'studio laptop');
-          assert.equal(el('heading').textContent, mode === 'creator' ? 'An agent is asking for godmode in Hamlet' : 'A device is asking to act as your Soul');
+          assert.equal(el('heading').textContent, mode === 'creator' ? 'An agent is asking for godmode in Hamlet' : mode === 'new' ? 'Wren, your new Soul in Hamlet' : 'A device is asking to act as your Soul');
+          assert.equal(el('see').hidden, true, 'no way to the Soul before it is approved');
+          if (mode === 'new') {
+            await el('approve').onclick();
+            assert.match(el('said').textContent, /^Approved\. Wren arrives in Hamlet/);
+            assert.equal(el('card').hidden, true);
+            assert.deepEqual([el('see').hidden, el('see').textContent, el('see').href], [false, 'See Wren in Hamlet', `/w/hamlet/#soul/s_${'ab'.repeat(16)}-0`]);
+          }
           if (mode === 'device') {
             // A fault of the directory's, no answer, or no room for a Soul (#9902) leaves the button to be pressed again; a refusal does not
             for (const [said, off] of [[/^Not approved yet\. .*Try again in a few seconds\.$/, false], [/^Failed to fetch$/, false],
-              [/you have 20 Souls.*then approve this again/, false], [/no longer waiting/, true]] as const) {
+              [/as many Souls as one account can have.*then approve this again/, false], [/no longer waiting/, true]] as const) {
               await el('approve').onclick();
               assert.match(el('said').textContent, said);
               assert.equal(el('approve').disabled, off, el('said').textContent);

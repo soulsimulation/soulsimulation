@@ -77,10 +77,9 @@ export function refusedLine(refused: unknown): string {
   return `Not approved: ${String(refused ?? 'refused')}. Ask the agent for a new code.`;
 }
 
-/** The most Souls one account may have (`SOUL_CAP`, directoryd's pairing/mod.rs; a test holds the two together). */
-export const SOULS_MOST = 20;
-/** #9902: the account is full. The request stays waiting (`stillWaiting`), so no new code is needed. */
-const TOO_MANY = `Not approved yet: you have ${SOULS_MOST} Souls, the most one account can have. Retire one to make room, then approve this again. `
+/** #9902: the account is full. The request stays waiting (`stillWaiting`), so no new code is needed. It names no number: each
+ *  site's directory has its own (`soul_cap`), and the refusal doesn't carry it. */
+const TOO_MANY = `Not approved yet: you already have as many Souls as one account can have here. Retire one to make room, then approve this again. `
   + "A Soul is retired from its card on its world's page or, if its world is archived, under My Souls on the home page.";
 /** Whether a refused approval left the request waiting, so the same click may be made again. */
 export const stillWaiting = (refused: unknown) => refused === 'too-many' || refused === 'not-an-operator' || isFault(refused);
@@ -125,6 +124,34 @@ export function pairWords(scope: unknown, world?: string | null, label?: unknown
     what: null,
     approved: 'Approved. The device now holds your Soul.',
   };
+}
+
+/** What the page says before its person is signed in: nothing is known yet of what is asked, nor in which world. */
+export const SIGNED_OUT = {
+  heading: 'An agent is waiting for your approval',
+  warn: 'Sign in to see what it asks for. No account yet? You can make one there, and you come back to this page.',
+};
+
+/** What a request for a new Soul asks, to somebody who may never have heard of Souls: the Soul's name and its world, what
+ *  Approve allows, and how to take it back. `world` is its public name; null when the request named none. */
+export function newSoulWords(name: string | null, world: string | null): PairWords {
+  const soul = name?.trim() || 'your Soul', there = world?.trim() || 'its world';
+  return {
+    heading: name?.trim() ? `${soul}, your new Soul in ${there}` : `A new Soul for you in ${there}`,
+    warn: `A Soul is your own character, which your agent moves. Approve lets this agent act and speak as ${soul} in ${there}, and do nothing else with your account. `
+      + `You can disconnect it at any time on ${name?.trim() ? `${soul}'s` : "the Soul's"} card. Approve only if you asked for this yourself and your agent shows the same code.`,
+    term: 'Soul',
+    what: null,
+    approved: `Approved. ${name?.trim() ? soul : 'Your Soul'} arrives in ${there} within seconds while your agent is running. Has it stopped? Tell it: I approved it.`,
+  };
+}
+
+/** The address of a Soul on its world's page, from the grant an approval answers (`soul-<hex>-<n>`); the world's page alone
+ *  without one; null when the world's key is not one. */
+export function seeHref(world: unknown, grant?: unknown): string | null {
+  if (typeof world !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(world)) return null;
+  const m = typeof grant === 'string' ? /^soul-([0-9a-f]+-\d+)$/.exec(grant) : null;
+  return `/w/${world}/${m ? `#soul/s_${m[1]}` : ''}`;
 }
 
 /** What an account's approval of a computer's login lets it do (`/pair?request=`). An operator's login (`login --operator`)
