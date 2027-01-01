@@ -95,7 +95,7 @@ import { publishEntityWorld, retireEntityWorld } from './entity-world-global.ts'
 import { decodeSceneCapturePublication } from '@souls/protocol/scene-capture';
 import { WorldSceneHistory } from '../replay/WorldSceneHistory.ts';
 import { apiPath } from '../start/world-path.ts';
-import { sharedPart } from '../start/drawn-part.ts';
+import { COMING, say, sharedPart } from '../start/drawn-part.ts'; import { HOLD_MS } from '../start/slow-line.ts';
 import { BASE } from '../start/base-path.ts';
 import { newWorld } from '../start/world-kind.ts';
 import { oldViews, streamBound } from '../v2-engine/source/scene-offer.ts';
@@ -794,7 +794,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // page arrival: a new world whose arrival waits for its people (desktop) loads their models once its near world is
     // built (the stream's baseline is in by then), so they are in when its first live chunks come, not fetched after them
     else if(!peopleLater)void whenMarked('entity-built').then(()=>{if(!peopleLater&&!abort.signal.aborted)startTemplates();});
-    const requireTemplate=async(name:string)=>{const kit=await loadPeopleKit().catch(()=>null);if(!kit)return;startTemplates();if(templates.some(t=>t.name===name))return;if(templateLoads.get(name)?.failed){beginTemplate(name);void kit.loadTemplates(abort.signal,resources,{...templateOptions,names:[name]}).catch(()=>{});}await templateLoads.get(name)!.promise;};
+    const requireTemplate=async(name:string)=>{const kit=await Promise.race([loadPeopleKit(),whenArrivalCardGone({timeoutMs:HOLD_MS,signal:abort.signal}).then(()=>null)]).catch(()=>null);if(!kit)return;startTemplates();if(templates.some(t=>t.name===name))return;if(templateLoads.get(name)?.failed){beginTemplate(name);void kit.loadTemplates(abort.signal,resources,{...templateOptions,names:[name]}).catch(()=>{});}await templateLoads.get(name)!.promise;};
 
     // Current unbound live viewers retain their observed layout. Historical
     // bound segments load their verified base; old unbound history uses neutral ground.
@@ -1025,9 +1025,9 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if(initialMotionHistory&&!past.current&&initialMotionHistory.loading)void initialMotionHistory.start(liveList,serverNow(s)??liveList.at(-1)?.toTick??0,liveDelayOf(s),motionOwner(),motionOwner);
       const candidate = initialMotionHistory?.loading&&!past.current ? null : chunkAt(chunks, tick);
       // the people renderer: at once on desktops and old worlds (no frame until it is here), after the arrival on a phone's
-      // new world (WorldLightPeople until then). Where it did not come, the same on any page: the cover goes and simple figures stand there; it is
+      // new world (WorldLightPeople until then). Where it did not come, or is still not here after HOLD_MS, the same on any page: the cover goes and simple figures stand there; it is
       // asked for again after a minute. Not in a ?shot picture, which would show them for the people
-      if(!peopleKit){if(loadPeopleKit.rests()&&!shotMode)peopleLater=true;if(!peopleLater||arrivalOver())void loadPeopleKit().catch(()=>{});}
+      if(!peopleKit){if(!peopleLater&&!shotMode&&(loadPeopleKit.rests()||now>HOLD_MS)){peopleLater=true;if(!loadPeopleKit.rests())say(COMING);}if(!peopleLater||arrivalOver())void loadPeopleKit().catch(()=>{});}
       const pick = candidate && ensureScene(candidate.chunk,!!past.current,now) && (peopleKit!==null||peopleLater) ? candidate : null;
       frameGap = !!pick && !pick.exact;
       if(!pick||past.current||!pick.exact||!entityLayer.active||people instanceof WorldLightPeople){

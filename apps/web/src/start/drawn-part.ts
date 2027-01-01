@@ -11,6 +11,8 @@ import { retryImport } from './retry-import.ts';
 export const AGAIN_MS = [1_000, 5_000] as const;
 /** What the viewer reads, and how long it stays once the world is in view, ms. */
 export const PLAINER = 'Some things here are drawn more simply: a small part of this page did not load. Reload the page to get it.', SAID_MS = 30_000;
+/** The same place, where nothing has failed: the world is there before the code that draws people (a slow line, or a file that hangs). */
+export const COMING = 'The people here are still loading. Until then, simple figures stand in for them.';
 
 /** Whether this page has a viewer to tell. Not one that is a picture or is recorded (`?shot`, `?feed`, `?track`, a live stream's `?onair`, or `?stream` as
  *  older copies of the stream tool ask, a browser driven by a tool, as the films are taken), and not one inside another page: the line never stands in a film. */
@@ -18,13 +20,13 @@ export function tellsViewer(o: { search: string; webdriver?: boolean; framed: bo
   const q = new URLSearchParams(o.search);
   return !o.webdriver && !o.framed && !onAir(o.search) && !['shot', 'feed', 'track', 'stream'].some((k) => q.has(k));
 }
-let said = false;
+const said = new Set<string>(); let last: HTMLElement | null = null;
 /** One line under the top bar's own notes, clear of the chip at the foot of a phone (Broadcast's Follow). It takes no touch: whatever lies under it gets it. */
-function say() {
-  if (said || typeof document === 'undefined' || !tellsViewer({ search: location.search, webdriver: navigator.webdriver, framed: window.self !== window.top })) return;
-  said = true;
+export function say(text = PLAINER) {
+  if (said.has(text) || typeof document === 'undefined' || !tellsViewer({ search: location.search, webdriver: navigator.webdriver, framed: window.self !== window.top })) return;
+  said.add(text);
   void whenMarked('card-done').then(() => {
-    const line = document.createElement('div'); line.className = 'part-missing'; line.setAttribute('role', 'status'); line.textContent = PLAINER;
+    last?.remove(); const line = last = document.createElement('div'); line.className = 'part-missing'; line.setAttribute('role', 'status'); line.textContent = text;
     (document.querySelector('.human-world') ?? document.body).append(line); setTimeout(() => line.remove(), SAID_MS);
   });
 }

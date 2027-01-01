@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { ALONE } from './app-cdn.ts';
 import { arrivalMark } from './arrival-marks.ts';
-import { AGAIN_MS, ASKED_MS, drawnPart, picturePart, PLAINER, REST_MS, SAID_MS, sharedPart, tellsViewer } from './drawn-part.ts';
+import { AGAIN_MS, ASKED_MS, COMING, drawnPart, picturePart, PLAINER, REST_MS, SAID_MS, say, sharedPart, tellsViewer } from './drawn-part.ts';
 
 const settle = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 const noted = (e: object) => (globalThis as unknown as Record<string, WeakSet<object> | undefined>)[ALONE]?.has(e);
@@ -100,8 +100,13 @@ test('a part that many ask for: one asking for all, none for a minute after it f
   now = 5_000; const late = part(1), one = sharedPart('People', late.load, []); await one().catch(() => {}); now += REST_MS; assert.equal(await one(), 'here'); now += ASKED_MS; assert.equal(await one(), 'here'); assert.equal(late.asked(), 2); assert.equal(one.rests(), false);
 });
 
-test('the code that draws people does not come: no first picture waits for it, and a ?shot picture is not taken without it', () => {
+test('the code that draws people does not come, or hangs: no first picture waits for it, and a ?shot picture is not taken without it', () => {
   const page = readFileSync(new URL('../world/LiveWorld.tsx', import.meta.url), 'utf8');
-  assert.match(page, /if\(!peopleKit\)\{if\(loadPeopleKit\.rests\(\)&&!shotMode\)peopleLater=true;if\(!peopleLater/, 'simple figures, as on a phone before its people come');
-  assert.match(page, /peopleLater=loadPeopleKit\.rests\(\)\|\|!anyPersonInView\(/); assert.match(page, /requireTemplate=async\(name:string\)=>\{const kit=await loadPeopleKit\(\)\.catch\(\(\)=>null\);if\(!kit\)return;/, 'nor for the models it reads');
+  assert.match(page, /if\(!peopleKit\)\{if\(!peopleLater&&!shotMode&&\(loadPeopleKit\.rests\(\)\|\|now>HOLD_MS\)\)\{peopleLater=true;if\(!loadPeopleKit\.rests\(\)\)say\(COMING\);\}if\(!peopleLater/, 'simple figures, as on a phone before its people come');
+  assert.match(page, /peopleLater=loadPeopleKit\.rests\(\)\|\|!anyPersonInView\(/); assert.match(page, /requireTemplate=async\(name:string\)=>\{const kit=await Promise\.race\(\[loadPeopleKit\(\),whenArrivalCardGone\(\{timeoutMs:HOLD_MS,signal:abort\.signal\}\)\.then\(\(\)=>null\)\]\)\.catch\(\(\)=>null\);if\(!kit\)return;/, 'nor for the models it reads');
+});
+
+test('the people are only late: one line says that they come, and gives way when the page knows that a part is missing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] }); const texts = () => lines.map((l) => l.textContent); say(COMING); say(COMING); await settle(); assert.deepEqual(texts(), [COMING]); assert.match(COMING, /still loading/); assert.doesNotMatch(COMING, /did not load|Reload/);
+  say('another'); await settle(); assert.deepEqual(texts(), ['another'], 'never two on top of each other'); t.mock.timers.tick(SAID_MS); assert.deepEqual(texts(), []);
 });

@@ -9,7 +9,7 @@ import { seededLookOf, seededLooksReady } from '../v2-engine/take-bodies.ts';
 import { REST_MS } from '../start/drawn-part.ts';
 import { WorldBodyModels } from './WorldBodyModels.ts';
 
-test('the looks\' code fails three times: no second notice, twenty simple figures ask for it together, and again a minute later', async (t) => {
+test('the looks\' code fails three times: no second notice, a simple figure, and it is asked for again a minute later', async (t) => {
   await seededLooksReady(); let asked = 0, now = 1_000; const said: string[] = [], clock = performance.now.bind(performance); t.mock.method(performance, 'now', () => now);
   const hook = registerHooks({ resolve(at, ctx, next) { if (at.endsWith('/compose.ts') && ctx.parentURL?.includes('/WorldBodyModels.ts')) { asked++; throw Error('not there'); } return next(at, ctx); } });
   const m = new WorldBodyModels({} as GLTFLoader, (x) => said.push(x)), ids = Array.from({ length: 20 }, (_, i) => `soul-${i}`),
@@ -23,7 +23,7 @@ test('the looks\' code fails three times: no second notice, twenty simple figure
 });
 
 test('the code that reads uploaded bodies does not come: no second notice, the first picture waits no longer, and a minute later the body is there', async (t) => {
-  let asked = 0, now = 1_000, bodies = 0, there = false; const said: string[] = [], clock = performance.now.bind(performance); t.mock.method(performance, 'now', () => now);
+  let asked = 0, now = 1_000, bodies = 0, there = false; const said: string[] = []; t.mock.method(performance, 'now', () => now);
   const hook = registerHooks({ resolve(at, ctx, next) { if (at.endsWith('/people.ts') && ctx.parentURL?.includes('/WorldBodyModels.ts') && !there) { asked++; throw Error('not there'); } return next(at, ctx); } });
   const loader = { loadAsync: async () => { bodies++; return { scene: { traverse: () => {} } }; } } as unknown as GLTFLoader, m = new WorldBodyModels(loader, (x) => said.push(x));
   const url = (c: string) => `/v1/edge/body/assets/body_${c.repeat(64)}.glb`, records = Object.fromEntries(['a', 'b', 'c'].map((c) => [c, { kind: 'human', body: { family: 'humanoid', modelUrl: url(c) } }]));
@@ -31,7 +31,7 @@ test('the code that reads uploaded bodies does not come: no second notice, the f
   try {
     await m.readyInitial(records, at); assert.equal(asked, 3, 'three bodies ask together'); assert.equal(bodies, 3); assert.deepEqual(said, [], 'the page\'s one line says it');
     for (let i = 0; i < 50; i++) m.sync(records, at); await new Promise((ok) => setTimeout(ok, 50)); assert.equal(asked, 3); assert.equal(bodies, 3, 'no body is fetched while nothing can read it'); assert.deepEqual([...m.unresolved], ['a', 'b', 'c']);
-    there = true; now += REST_MS; m.sync(records, at); const end = clock() + 9_000; while (!said.length && clock() < end) await new Promise((ok) => setTimeout(ok, 20));
+    there = true; now += REST_MS; m.sync(records, at); await Promise.all((m as unknown as { tasks: Map<string, Promise<void>> }).tasks.values());
     assert.equal(bodies, 6, 'asked for again'); assert.match(said[0], /uploaded body could not be shown/, 'the code is there and looks at the (empty) body');
   } finally { hook.deregister(); m.dispose(); }
 });
