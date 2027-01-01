@@ -4,24 +4,22 @@ import type {Template} from './people.ts';
 import {recordedBody,admittedBodyUrl} from '../replay/recorded-body.ts';
 import {worldPath} from '../start/world-path.ts';
 import {loadAlone} from '../start/quietly.ts';
-import { picturePart } from '../start/drawn-part.ts';
+import { picturePart, sharedPart } from '../start/drawn-part.ts';
 import {validateBodyRig} from './body-rig.ts';
 import {LOOK_MODEL} from '../humanoid/look.ts';
 import {firstRigs,type RigViewer} from './rig-order.ts';
 import {withRetry,type RetryOptions} from '../drawing/retry.ts';
-// P1 phones: the template builders (people.ts, humanoid/compose.ts) load with the first body that needs one, not on arrival
-const people=()=>picturePart('People',()=>import('./people.ts')),looks=()=>import('../humanoid/compose.ts'),compose=()=>picturePart('Looks of Souls',looks);
+// P1 phones: the template builders (people.ts, humanoid/compose.ts) load with the first body that needs one, not on arrival.
+// One asking for all the figures; while it did not come everybody stays a simple figure, and the page's own line has said so (start/drawn-part.ts)
+const people=sharedPart(()=>picturePart('People',()=>import('./people.ts'))),looks=()=>import('../humanoid/compose.ts'),compose=sharedPart(()=>picturePart('Looks of Souls',looks));
 /** Looks composed at once while a viewer is set. Each takes several turns of the page's one queue: with 200 at once all
  *  of them were done together, 40 s after the arrival, the followed Soul's too (#8116). */
 export const LOOKS_AT_ONCE=16;
 /** A look still not done after this long holds nobody back any more (a download that hangs), ms. */
 export const LOOK_HOLDS_MS=5000;
-/** The code that composes looks did not come, though asked for three times: everybody stays a simple figure, the page's own line has said so
- *  (start/drawn-part.ts), and it is asked for again after this long, ms. */
-export const LOOKS_AGAIN_MS=60_000;
 /** Validated owner bodies remain separate from the stable built-in template choice. */
 export class WorldBodyModels{
- readonly templates=new Map<string,Template>();private pending=new Set<string>();private composing=new Map<string,number>();private tasks=new Map<string,Promise<void>>();private failed=new Set<string>();private looksFrom=0;private disposed=false;
+ readonly templates=new Map<string,Template>();private pending=new Set<string>();private composing=new Map<string,number>();private tasks=new Map<string,Promise<void>>();private failed=new Set<string>();private disposed=false;
  readonly unresolved=new Set<string>();
  /** P1 phones: while held, bodies stay unresolved (a simple figure stands in) and nothing is fetched; the next sync after
   *  release starts their loads. LiveWorld holds a new world's people on a phone until its arrival is over. */
@@ -46,14 +44,14 @@ export class WorldBodyModels{
   for(const [id,e] of Object.entries(entities)){const record=records[id];if(record?.kind!=='human')continue;const b=recordedBody(record.body,e.state);if(b?.family!=='humanoid')continue;
    // core/humanoid@2: a look composed from the shared kit, keyed by the record's model (the look key).
    const look=(b as {params?:unknown}).params;
-   if(look&&typeof b.model==='string'&&LOOK_MODEL.test(b.model)){const key=b.model;if(this.templates.has(key))continue;this.unresolved.add(id);if(this.viewer&&id===this.viewer.followed&&holds(key))alone=true;if(this.held||this.pending.has(key)||this.failed.has(key)||performance.now()<this.looksFrom)continue;
+   if(look&&typeof b.model==='string'&&LOOK_MODEL.test(b.model)){const key=b.model;if(this.templates.has(key))continue;this.unresolved.add(id);if(this.viewer&&id===this.viewer.followed&&holds(key))alone=true;if(this.held||this.pending.has(key)||this.failed.has(key)||compose.rests())continue;
     looks.push({id,p:e.p,key,start:()=>{if(this.pending.has(key))return;this.pending.add(key);this.composing.set(key,performance.now());
-    void compose().catch(()=>{this.looksFrom=performance.now()+LOOKS_AGAIN_MS;return null;}).then(m=>m?.humanoidKit(this.loader).template(look)).then(t=>{if(t&&!this.disposed)this.templates.set(key,t);},()=>{this.failed.add(key);if(!this.disposed)this.problem('A Soul’s chosen look could not be composed; a simple figure marks its position.');}).finally(()=>{this.pending.delete(key);this.composing.delete(key);});}});
+    void compose().catch(()=>null).then(m=>m?.humanoidKit(this.loader).template(look)).then(t=>{if(t&&!this.disposed)this.templates.set(key,t);},()=>{this.failed.add(key);if(!this.disposed)this.problem('A Soul’s chosen look could not be composed; a simple figure marks its position.');}).finally(()=>{this.pending.delete(key);this.composing.delete(key);});}});
     continue;}
    if(!b.modelUrl)continue;
-   const key=admittedBodyUrl(b.modelUrl);if(!key){this.unresolved.add(id);continue;}if(this.templates.has(key))continue;this.unresolved.add(id);if(this.held||this.pending.has(key)||this.failed.has(key))continue;this.pending.add(key);
+   const key=admittedBodyUrl(b.modelUrl);if(!key){this.unresolved.add(id);continue;}if(this.templates.has(key))continue;this.unresolved.add(id);if(this.held||this.pending.has(key)||this.failed.has(key)||people.rests())continue;this.pending.add(key);
    const url=admittedBodyUrl(key,worldPath)!;
-   const task=Promise.all([withRetry(()=>this.loader.loadAsync(url),this.retry),people()]).then(async([gltf,{templateFromGltfAsync}])=>{if(this.disposed){disposeModel(gltf.scene);return;}try{validateBodyRig(gltf);const template=await templateFromGltfAsync(b.model??key,gltf);if(this.disposed)disposeModel(gltf.scene);else this.templates.set(key,template);}catch(error){disposeModel(gltf.scene);throw error;}},()=>{this.failed.add(key);if(!this.disposed)this.problem('A Soul’s uploaded body could not be shown; a simple figure marks its position.');}).catch(()=>{this.failed.add(key);if(!this.disposed)this.problem('A Soul’s uploaded rig could not be shown; a simple figure marks its position.');}).finally(()=>this.pending.delete(key));this.tasks.set(key,task);
+   const task=Promise.all([withRetry(()=>this.loader.loadAsync(url),this.retry),people().catch(()=>null)]).then(async([gltf,code])=>{if(this.disposed||!code){disposeModel(gltf.scene);return;}try{validateBodyRig(gltf);const template=await code.templateFromGltfAsync(b.model??key,gltf);if(this.disposed)disposeModel(gltf.scene);else this.templates.set(key,template);}catch(error){disposeModel(gltf.scene);throw error;}},()=>{this.failed.add(key);if(!this.disposed)this.problem('A Soul’s uploaded body could not be shown; a simple figure marks its position.');}).catch(()=>{this.failed.add(key);if(!this.disposed)this.problem('A Soul’s uploaded rig could not be shown; a simple figure marks its position.');}).finally(()=>this.pending.delete(key));this.tasks.set(key,task);
   }
   if(!this.viewer){for(const l of looks)l.start();return;}
   const followed=looks.find(l=>l.id===this.viewer!.followed);
@@ -63,7 +61,7 @@ export class WorldBodyModels{
  }
  async readyInitial(records:Readonly<Record<string,{kind:string;body?:unknown}>>,entities:Readonly<Record<string,SampledEntity>>){
   for(const [id,e]of Object.entries(entities)){if(records[id]?.kind!=='human')continue;const body=recordedBody(records[id]?.body,e.state);if(body?.family!=='humanoid'||!body.modelUrl)continue;const key=admittedBodyUrl(body.modelUrl);if(!key)throw Error('A required Soul model URL is invalid.');if(this.failed.has(key)){this.failed.delete(key);this.tasks.delete(key);}}
-  this.sync(records,entities);for(const [id,e]of Object.entries(entities)){if(records[id]?.kind!=='human')continue;const body=recordedBody(records[id]?.body,e.state);if(body?.family!=='humanoid'||!body.modelUrl)continue;const key=admittedBodyUrl(body.modelUrl)!;await this.tasks.get(key);if(!this.templates.has(key))throw Error('A required Soul body could not be prepared.');}
+  this.sync(records,entities);for(const [id,e]of Object.entries(entities)){if(records[id]?.kind!=='human')continue;const body=recordedBody(records[id]?.body,e.state);if(body?.family!=='humanoid'||!body.modelUrl)continue;const key=admittedBodyUrl(body.modelUrl)!;await this.tasks.get(key);if(this.failed.has(key))throw Error('A required Soul body could not be prepared.');}
  }
  dispose(){this.disposed=true;for(const t of this.templates.values())disposeModel(t.gltf.scene);this.templates.clear();this.tasks.clear();}
 }

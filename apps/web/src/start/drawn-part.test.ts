@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { ALONE } from './app-cdn.ts';
 import { arrivalMark } from './arrival-marks.ts';
-import { AGAIN_MS, drawnPart, picturePart, PLAINER, SAID_MS, tellsViewer } from './drawn-part.ts';
+import { AGAIN_MS, ASKED_MS, drawnPart, picturePart, PLAINER, REST_MS, SAID_MS, sharedPart, tellsViewer } from './drawn-part.ts';
 
 const settle = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 const noted = (e: object) => (globalThis as unknown as Record<string, WeakSet<object> | undefined>)[ALONE]?.has(e);
@@ -90,4 +90,18 @@ test('a building site\'s drawing does not come all day: what is kept for it has 
   const { KEPT, LateBuildSites } = await import('../things/build-sites-late.ts'), late = new LateBuildSites({} as never); late.load = async () => {};
   const waiting = (late as unknown as { waiting: [{ rev: number }][] }).waiting; for (let rev = 1; rev <= 5_000; rev++) late.apply({ kind: 'world-build', rev });
   assert.equal(waiting.length, KEPT); assert.equal(waiting.at(-1)![0].rev, 5_000);
+});
+
+test('a part that many ask for: one asking for all, none for a minute after it failed, none at all after ten minutes', async (t) => {
+  let now = 5_000; t.mock.method(performance, 'now', () => now); const p = part(Infinity), shared = sharedPart(p.load), all = async () => (await Promise.allSettled(Array.from({ length: 200 }, () => shared()))).filter((r) => r.status === 'rejected').length;
+  assert.equal(shared.rests(), false); assert.equal(await all(), 200); assert.equal(p.asked(), 1); assert.equal(shared.rests(), true);
+  now += REST_MS - 1; assert.equal(await all(), 200); assert.equal(p.asked(), 1); now += 1; assert.equal(shared.rests(), false); await all(); assert.equal(p.asked(), 2);
+  for (let s = 0; s < 3_600; s++) { now += 1_000; await shared().catch(() => {}); } assert.equal(p.asked(), 1 + ASKED_MS / REST_MS); assert.equal(shared.rests(), true, 'an hour later too');
+  now = 5_000; const late = part(1), one = sharedPart(late.load); await one().catch(() => {}); now += REST_MS; assert.equal(await one(), 'here'); now += ASKED_MS; assert.equal(await one(), 'here'); assert.equal(late.asked(), 2); assert.equal(one.rests(), false);
+});
+
+test('the code that draws people does not come: no first picture waits for it, and a ?shot picture is not taken without it', () => {
+  const page = readFileSync(new URL('../world/LiveWorld.tsx', import.meta.url), 'utf8');
+  assert.match(page, /if\(!peopleKit&&!shotMode&&loadPeopleKit\.rests\(\)\)peopleLater=true;\s+if\(!peopleKit&&/, 'simple figures, as on a phone before its people come');
+  assert.match(page, /peopleLater=loadPeopleKit\.rests\(\)\|\|!anyPersonInView\(/); assert.match(page, /requireTemplate=async\(name:string\)=>\{if\(!await loadPeopleKit\(\)\.catch\(\(\)=>null\)\)return;/, 'nor for the models it reads');
 });

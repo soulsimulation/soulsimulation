@@ -43,3 +43,15 @@ export const drawnPart = <T>(name: string, load: () => Promise<T>, again: readon
  *  (retry-import.ts); once the viewer sees the world the page stays, and the same line says so. */
 export const picturePart = <T>(name: string, load: () => Promise<T>, again: readonly number[] = AGAIN_MS): Promise<T> =>
   retryImport(name, () => onceOnline(load), again).catch((e: unknown) => { say(); throw e; });
+/** A part that did not come is not asked for again for so long, and no more at all this long after it first did not come, ms. */
+export const REST_MS = 60_000, ASKED_MS = 600_000;
+/** A part that many ask for, some of them at every picture (each simple figure wants the code that draws it): one asking serves them all. When it did not
+ *  come, whoever asks in the next minute gets that same answer and no request; ten minutes later the page has stopped asking. `rests`: that is so now. */
+export function sharedPart<T>(load: () => Promise<T>): (() => Promise<T>) & { rests(): boolean } {
+  let going: Promise<T> | null = null, first = 0, until = 0;
+  const rests = () => performance.now() < until;
+  return Object.assign(() => {
+    if (until && !rests()) { going = null; until = 0; }
+    return going ??= load().catch((e: unknown) => { const now = performance.now(); first ||= now; until = now - first < ASKED_MS ? now + REST_MS : Infinity; throw e; });
+  }, { rests });
+}
