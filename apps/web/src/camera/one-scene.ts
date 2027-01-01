@@ -65,7 +65,7 @@ export class OneScene {
   on: string | null = null; leaving = false;
   readonly log: Followed[] = [];
   private since = 0; private length = 0; private rank = 0; private several = false;
-  private quietAt: number | null = null; private wish: { at: number; why: string } | null = null;
+  private quietAt: number | null = null; private apartAt: number | null = null; private wish: { at: number; why: string } | null = null;
   private readonly shown = new Map<string, number>(); private readonly heard = new Map<string, number[]>();
   reset(): void { this.on = null; this.leaving = false; this.quietAt = this.wish = null; this.shown.clear(); this.heard.clear(); this.steady.clear(); this.barred.clear(); this.at = null; this.places = []; }
   /** Whom no picture was found of, and until when they are not gone to; where the scene is, or was last. */
@@ -115,7 +115,9 @@ export class OneScene {
     // (its people are in other scenes now and still beside each other: the one with most of them is it; after `least` only with two of them or more)
     const of = this.log.at(-1)?.people ?? [], held = now - this.since < SCENE.least, by = (x: typeof all[number]) => x.s.members.filter(id => of.includes(id)).length;
     const left = all.find(x => x.s.id === this.on);
-    if (this.on !== null && (!left || this.several && left.s.members.length < 2)) {
+    const apart = this.on !== null && (!left || this.several && left.s.members.length < 2); this.apartAt = apart ? this.apartAt ?? now : null;
+    // (while one of them is left, the picture that has just come and the line that is being said have their time first)
+    if (apart && !(left && now - this.apartAt! < SCENE.finish && talking(this.apartAt!))) {
       const at = this.at, to = all.filter(x => x.e.rank > 0 && by(x) >= (held && !left ? 1 : 2) && (!at || Math.hypot(x.s.place[0]! - at[0]!, x.s.place[2]! - at[2]!) < SCENE.beside)).sort((a, b) => by(b) - by(a))[0]; if (to) this.becomes(to.s.id);
     }
     // (some who have begun something together since this one was gone to, and talk)
