@@ -1,12 +1,12 @@
 // World-owned loader-to-clone provenance. No names/colours infer a material role.
 import * as THREE from 'three';
 import type {GLTF} from 'three/addons/loaders/GLTFLoader.js';
-import { sharedPart } from '../start/drawn-part.ts';
+import { picturePart } from '../start/drawn-part.ts';
 export type AppearancePrimitive={source:THREE.SkinnedMesh;node:string;meshIndex:number;primitiveIndex:number;slot:number;originalMaterial:THREE.Material};
 export type TemplateAppearance={template:'casual'|'punk'|'woman';sourceAssetSHA:string;primitives:readonly AppearancePrimitive[]};
 export type ActorAppearance={template:TemplateAppearance['template'];sourceAssetSHA:string;bindings:readonly {node:string;meshIndex:number;primitiveIndex:number;slot:number;mesh:THREE.SkinnedMesh;originalMaterial:THREE.Material}[]};
 
-const clothes=sharedPart('Clothes',()=>import('./human-presets/presets.mjs')),dressing=sharedPart('Dressing',()=>import('./human-presets/adapter.ts'));
+const clothes=()=>picturePart('Clothes',()=>import('./human-presets/presets.mjs'));
 /** Caller has hashed the fetched original bytes. Unknown assets retain Simple. */
 export async function collectTemplateAppearance(gltf:GLTF,template:string,sourceAssetSHA:string):Promise<TemplateAppearance|undefined>{
  if(template!=='casual'&&template!=='punk'&&template!=='woman')return;
@@ -69,7 +69,7 @@ export class HumanActorAppearance{
   if(!this.appearance||typeof this.soulKey!=='string')return;
   this.state='pending';
   const [{socialPresetForSoul,SOCIAL_PRESET_VERSION},{prepareHumanPreset}]=await Promise.all([
-   clothes(),dressing()]);
+   clothes(),picturePart('Dressing',()=>import('./human-presets/adapter.ts'))]);
   if(!this.active)return;
   const preset=socialPresetForSoul(this.soulKey,this.appearance.template,SOCIAL_PRESET_VERSION,this.appearance.sourceAssetSHA);
   if(preset.quality!=='InertPreset'){this.state='simple';return;}

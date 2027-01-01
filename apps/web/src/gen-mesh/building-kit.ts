@@ -8,8 +8,7 @@ import type { MaterialLib } from './materials.ts';
 import { applyBuildingFinish } from '../ground/WorldEdenRealism.ts';
 import { FOOT } from './building-foot.ts';
 import { nightWindows } from './building-windows.ts';
-import { giveUp } from './card-alone.ts';
-import { isPackedColour, pack, packedColour, packedNormal, unpack, type Packed } from './packed.ts';
+import { pack, packedColour, packedNormal, unpack, type Packed } from './packed.ts';
 
 /** wall: walls, partitions · floor: slabs, boards, decks · roof · trim: frames, sills, rails, details · glass · glow (lamps, lit lantern). */
 export type Layer = 'wall' | 'floor' | 'roof' | 'trim' | 'glass' | 'glow';
@@ -244,8 +243,8 @@ export class Builder {
     for (const r of raw) b.buf.set(r.k, { p: f(r.p), ...(!(r.n instanceof Float32Array) && r.c instanceof Uint16Array ? { n: new F32(0), c: new F32(0), packed: { n: r.n, c: r.c } } : { n: f(r.n as Float32Array), c: f(r.c as Float32Array) }), ...(r.face ? { face: r.face.slice() } : {}), ...(r.foot ? { foot: r.foot.slice() } : {}), ...(r.pane ? { pane: r.pane.slice() } : {}), ...(r.topCeilingVertices !== undefined ? { topCeilingVertices: r.topCeilingVertices } : {}) });
     return b;
   }
-  /** One mesh per (group, layer) under one THREE.Group per group. `again`: these soups as the worker gives them, made once more (card-alone.ts). */
-  emit(materials: MaterialLib, again?: () => ReadonlyMap<string, RawSoup>): { groups: Map<string, THREE.Group>; draws: number; tris: number } {
+  /** One mesh per (group, layer) under one THREE.Group per group. */
+  emit(materials: MaterialLib): { groups: Map<string, THREE.Group>; draws: number; tris: number } {
     const groups = new Map<string, THREE.Group>(); let draws = 0, tris = 0;
     for (const [k, b] of this.buf) {
       if (!b.p.length) continue;
@@ -259,7 +258,6 @@ export class Builder {
         if (face) { const f = new Float32Array(b.p.length / 3); for (let i = 0; i < face.length; i += 2) f.fill(1, face[i], face[i + 1]); for (let i = 0; i < (b.foot?.length ?? 0); i += 2) f.fill(FOOT, b.foot![i], b.foot![i + 1]); g.setAttribute('edenFace', new THREE.Float32BufferAttribute(f, 1)); }
         if (pane) g.setAttribute('edenPane', new THREE.Float32BufferAttribute(pane, 4));
         g.computeBoundingBox(); g.computeBoundingSphere();
-        if (again) lightGivenUp(g, k, again);
         return g;
       });
       const mesh = new THREE.Mesh(g, materialFor(materials, layer, this.finish)); mesh.name = `${gname} ${layer}`;
@@ -304,16 +302,11 @@ function soupKey(b: Buf, small: Packed | null, face: number[] | null, pane: Floa
   if (pane) { h1 = fnv(h1, pane); h2 = fnv(h2 ^ 0x9e3779b9, pane); }
   return `${p.length}|${face ? face.length : '-'}|${pane ? pane.length : '-'}|${h1.toString(16)}|${h2.toString(16)}`;
 }
-/** A shape's normals and colours go once the card has them. Out here on purpose: a function made inside `emit` keeps what stands round it there, and
- *  that is the very numbers (#8120). */
-function lightGivenUp(g: THREE.BufferGeometry, k: string, again: () => ReadonlyMap<string, RawSoup>): void {
-  const c = g.attributes.color; giveUp(g.attributes.normal as THREE.BufferAttribute, () => again().get(k)!.n); giveUp(isPackedColour(c) ? c.data : c as THREE.BufferAttribute, () => again().get(k)!.c);
-}
 function sharedGeometry(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
   let g = sharedGeometries.get(key);
   if (g) { sharedGeometries.delete(key); sharedGeometries.set(key, g); return g; }   // most recent last
   g = make(); g.userData.sharedKey = key; sharedGeometries.set(key, g);
-  while (sharedGeometries.size > geometryCap) { const [k, old] = sharedGeometries.entries().next().value!; sharedGeometries.delete(k); if (geometryCap === SHARED_GEOMETRY_CAP) old.dispose(); }   // few are kept: most still stand in the picture, which lets each go itself (retainGeometry)
+  while (sharedGeometries.size > geometryCap) { const [k, old] = sharedGeometries.entries().next().value!; sharedGeometries.delete(k); old.dispose(); }
   return g;
 }
 /** Shared building geometries held (tests and probes). */

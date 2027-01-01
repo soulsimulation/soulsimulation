@@ -300,9 +300,3 @@ test('a thing of a creator\'s own kind with a size of its own is drawn from that
   // solids stand in under a name of their own: the definition, when it comes, is not taken for held
   assert.notEqual(solidsDef(bath, solids)!.ref, own.ref);
 });
-
-test('#8120: a page that draws the published snapshot has only what is in a hand made from the stream: no second scene, the same ground', () => {
-  const whole = streamSnapshot(WORLD, 'x'), held = streamSnapshot(WORLD, 'x', undefined, undefined, null, true);
-  assert.equal(whole.entities.length, 5); assert.deepEqual([held.entities.length, held.defs.length], [0, 0]);
-  assert.deepEqual([held.held, held.ground, held.state, held.heights.size], [whole.held, whole.ground, whole.state, whole.heights.size]);
-});

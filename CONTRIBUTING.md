@@ -91,11 +91,10 @@ only chooses among weathers and paces the page already draws, or says no. Four s
 
 The checks of an outside change start once a maintainer has seen which files it touches. That goes for each push.
 
-When it finds nothing wrong, `check.mjs` writes the text of the pull request: what the add-on does, what was checked, and
-a place for the issue. That is enough: no tier, no clip, no changelog line. Keep the folder's name, `v2/addons/<name>`, in
-it: others find your add-on by it while it waits. A file in `changes/` lies outside the folder, so the first step would
-stop it; a maintainer adds the line afterwards. When a maintainer takes it up, they ask for the reading of step 3 and put
-the opinion on the pull request. Nobody is promised a date.
+In the pull request, the issue, what the add-on does in one line and what `check.mjs` said are enough: no tier, no clip,
+no changelog line. A file in `changes/` lies outside the folder, so the first step would stop it; a maintainer adds the
+line afterwards. When a maintainer takes it up, they ask for the reading of step 3 and put the opinion on the pull
+request. Nobody is promised a date.
 
 Passing a step is no permission to run in anybody's world. If the answer is no, you are told why, and your own world
 goes on with yours. A change that needs more than its folder is not refused for that: it is an engine change, and goes

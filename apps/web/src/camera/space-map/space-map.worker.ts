@@ -69,9 +69,6 @@ export class SpaceWorkerState {
   }
 }
 
-/** What the page is told of an update: all of it but the terrain's heights, which the page has (SpaceMap.said). */
-export const answer = (u: TileUpdate): TileUpdate => (u.terrain ? { ...u, terrain: { ...u.terrain, tiles: null } } : u);
-
 /** The arrays an update can hand over without copying. */
 export function transferables(u: TileUpdate): ArrayBuffer[] {
   const out: ArrayBuffer[] = [];
@@ -84,6 +81,6 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.document === 
   const state = new SpaceWorkerState();
   scope.onmessage = (e) => {
     const t0 = performance.now(), u = state.receive(e.data);
-    if (u) scope.postMessage({ t: 'tiles', u: answer(u), ms: performance.now() - t0 }, transferables(u));
+    if (u) scope.postMessage({ t: 'tiles', u, ms: performance.now() - t0 }, transferables(u));
   };
 }

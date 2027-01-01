@@ -49,7 +49,6 @@ export function startSpaceMap(make: () => Worker = mapWorker, once?: number): Sp
     map, stats,
     feed(msg) {
       const m = forMap(msg); if (!m) return;
-      const land = m.t !== 'scene' && (m.t === 'snapshot' ? m.s : m.p).nodes.find((n) => n.tiles?.length && n.tileSize); if (land) map.said(land.tiles!);
       if (m.t === 'snapshot' && (m.s as Change).nodes.length >= once!) { stop(); later ??= loadAlone(() => import('./once.ts')).then((o) => o.mapOnce(once!, make, map, stats), () => {}); }   // no `once`: never
       if (later) void later.then((c) => c?.feed(m)); else worker.postMessage(m);
     },

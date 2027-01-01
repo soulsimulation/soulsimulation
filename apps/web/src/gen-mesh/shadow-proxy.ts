@@ -18,7 +18,6 @@
 // them (no layer code needs to know). A thing whose casters can be hidden in part (a building's interior view hides
 // storeys) registers a cut (setShadowCut): while it is cut, the proxy stays off and its casters cast themselves again.
 import * as THREE from 'three';
-import { giveUp } from './card-alone.ts';
 import { computeBounds, transformPoints } from './fast-geometry.ts';
 
 const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('shadowproxy') === '0';
@@ -111,25 +110,19 @@ export function addShadowProxy(root: THREE.Object3D, opts: ShadowProxyOptions = 
     // shadow side stays the same.
     const ranges = list.map(({ mesh }) => { const g = mesh.geometry, n = g.index ? g.index.count : g.attributes.position.count, start = Math.min(n, g.drawRange.start), count = Math.min(n - start, Number.isFinite(g.drawRange.count) ? g.drawRange.count : n); return { start, count }; });
     const nv = list.reduce((a, { mesh }) => a + mesh.geometry.attributes.position.count, 0), ni = ranges.reduce((a, r) => a + r.count, 0);
-    const from = list.map(({ mesh, rel }) => ({ g: mesh.geometry, rel }));
-    const merge = (pos: Float32Array<ArrayBuffer>, idx: Uint16Array<ArrayBuffer> | Uint32Array<ArrayBuffer>) => {
-    const v = new THREE.Vector3(); let vo = 0, io = 0;
-    from.forEach(({ g, rel }, k) => {
-      const sp = g.attributes.position as THREE.BufferAttribute, flip = rel.determinant() < 0, { start, count } = ranges[k];
+    const pos = new Float32Array(nv * 3), idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni), v = new THREE.Vector3();
+    let vo = 0, io = 0;
+    list.forEach(({ mesh, rel }, k) => {
+      const g = mesh.geometry, sp = g.attributes.position as THREE.BufferAttribute, flip = rel.determinant() < 0, { start, count } = ranges[k];
       if (!transformPoints(sp, rel, pos, vo * 3)) for (let i = 0; i < sp.count; i++) { v.fromBufferAttribute(sp, i).applyMatrix4(rel); pos[(vo + i) * 3] = v.x; pos[(vo + i) * 3 + 1] = v.y; pos[(vo + i) * 3 + 2] = v.z; }
       const gi = g.index, ia = gi && !gi.normalized && !(gi as unknown as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? gi.array : null;
       for (let i = 0; i < count; i++) { const j = flip ? (i % 3 === 1 ? i + 1 : i % 3 === 2 ? i - 1 : i) : i; idx[io + i] = vo + (ia ? ia[start + j] : gi ? gi.getX(start + j) : start + j); }
       vo += sp.count; io += count;
     });
-    return { pos, idx };
-    };
-    const made = () => merge(new Float32Array(nv * 3), nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni)), { pos, idx } = made();
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
     if (!computeBounds(geo)) { geo.computeBoundingSphere(); geo.computeBoundingBox(); }
-    // (a cached asset's CPU arrays stay: it is reused by the next renderer after a LiveWorld re-mount, which uploads again; a generated one's are
-    // made again then, from the casters' positions: card-alone.ts)
-    if (opts.generated) { giveUp(geo.attributes.position as THREE.BufferAttribute, () => made().pos); giveUp(geo.index!, () => made().idx); }
+    // (the CPU arrays stay: a cached asset is reused by the next renderer after a LiveWorld re-mount, which uploads again)
     const proxy = new ShadowProxyMesh(geo, nullMaterial(side));
     proxy.name = 'shadow-proxy'; proxy.castShadow = true; proxy.receiveShadow = false; proxy.userData.shadowProxy = true;
     proxy.matrixAutoUpdate = false;   // identity in the model root's frame

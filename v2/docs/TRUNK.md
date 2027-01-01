@@ -107,9 +107,9 @@ stance, follow, standing in a queue, taking part in an activity) and nothing ope
 condition: when to act is the agent's business, and its client schedules itself from the clocks, calendars
 and timetables the world publishes (Gene, 16 Nov). **One exception, kept on purpose (Gene, 17 Nov):** a
 body whose agent has been silent for an hour is wound down by the world: it wanders, becomes a zombie,
-walks out of town and sleeps until its agent acts again (today's `wind-down/1`, task B16). One that lies in
-a bed by then sleeps there (#11972). The record names the world as its actor. The protocol is versioned, and a
-client loads the checking library that matches the world's pinned build, by hash.
+walks out of town and sleeps until its agent acts again (today's `wind-down/1`, task B16). The record names
+the world as its actor. The protocol is versioned, and a client loads the checking library
+that matches the world's pinned build, by hash.
 
 **T11. Durability and ownership.** An effect is durable twice: on the machine's disk, and off the machine.
 Acts are acknowledged at the first; anything that cannot be undone (travel to another world, anything with

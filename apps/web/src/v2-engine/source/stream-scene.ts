@@ -26,7 +26,7 @@ import { inHand, placedOf, type WorldState } from '../world-state.ts';
 import { kindDef } from '../creator-kinds.ts';
 import type { PlanPlaces } from '../plan-entry.ts';
 import type { NodeRec } from './source.ts';
-import { drawsPublished, offerScene } from './scene-offer.ts';
+import { offerScene } from './scene-offer.ts';
 import { groundTime, tileHeights } from '../ground-time.ts';
 import { KIND_COVER } from './kind-bounds.ts';
 import type { GroundMsg } from './far-ground.ts';
@@ -37,7 +37,7 @@ import type { CoverFact, CoverThing } from '../../gen-mesh/ground-cover-recipe.t
 type Lib = { get(key: string): StoredDef | undefined; all(): readonly StoredDef[] };
 /** The snapshot the entity layer draws (WorldEntityLayer's EntitySnapshot), and the terrain's heights by tile. */
 export type StreamSnapshot = { contract: 'world/1'; worldId: string; seq: number; counter: number; seed: string; constants: { extent: number; ground: 'land'; base: number };
-  state: Record<string, unknown>; ground: Ground; defs: StoredDef[]; entities: Entity[]; tiles: Record<string, string>; heights: ReturnType<typeof tileHeights> | SheetGround; plain: string[];
+  state: Record<string, unknown>; ground: Ground; defs: StoredDef[]; entities: Entity[]; tiles: Record<string, string>; heights: Map<string, Float32Array> | SheetGround; plain: string[];
   /** #10185: the things in a hand, with no place of their own: the page knows them (world-state.ts), and draws none here. */ held: Entity[] };
 
 const plainKind = (k: string) => k.split('@')[0];
@@ -172,7 +172,7 @@ function boundsOf(nodes: Iterable<NodeRec>): { id: string; box: [number, number,
 
 const watersOf = (nodes: readonly NodeRec[]) => { const w = new Waters(); w.take(nodes); return w.list; };
 /** The snapshot of the world the stream's nodes hold. */
-export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: Lib = coreLibrary(), covers: Readonly<Record<string, CoverFact>> = KIND_COVER, land: SheetGround | null = null, onlyHeld = false): StreamSnapshot {
+export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: Lib = coreLibrary(), covers: Readonly<Record<string, CoverFact>> = KIND_COVER, land: SheetGround | null = null): StreamSnapshot {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const ground = nodes.find((n) => plainKind(n.kind).endsWith(':ground') && (n.tiles || n.far));
   const heights = land ?? tileHeights(ground);
@@ -184,7 +184,6 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
     const o = n.origin;
     if (!o || o.includes('/') || o.includes('.') || isBody(n) || NOT_THINGS.has(plainKind(n.kind).split(':').pop() ?? '')) continue;
     if (!/^[eh]_[a-z0-9]{4,12}$/.test(o)) continue;
-    if (onlyHeld && !inHand(byId, n.id)) continue;
     let def = (n.def ? own.get(n.def) ?? lib.get(n.def) : undefined) ?? null;
     const entry = def ? undefined : defined.get(n.kind);
     if (entry && !drawnAs.has(n.kind)) drawnAs.set(n.kind, kindDef(n.kind, entry));
@@ -316,14 +315,14 @@ export class SceneFromStream {
       return;
     }
     this.done = true; this.names = ground.far ?? null;
-    const made = (onlyHeld: boolean) => streamSnapshot([...this.nodes.values()], this.worldId, undefined, undefined, ground.far ? this.sheets() : null, onlyHeld), s = made(drawsPublished());
+    const s = streamSnapshot([...this.nodes.values()], this.worldId, undefined, undefined, ground.far ? this.sheets() : null);
     (globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene = { entities: s.entities.length, defs: s.defs.length, tiles: s.heights.size, waters: s.ground.waters.length, plain: s.plain };
     // a renewed connection names its ground as an edit does: only the tiles that differ are taken, and one that waits is older
     // (a large world's says itself what changed: sheet-ground.ts)
     if ('want' in s.heights) groundTime.sheets = s.heights; else if (groundTime.sheets) { groundTime.sheets = null; groundTime.now = s.heights; } else if (!groundTime.now) groundTime.now = s.heights; else groundTime.named = [...this.nodes.values()].find((n) => n.tiles && plainKind(n.kind).endsWith(':ground')) ?? null;
     groundTime.waters = s.ground.waters;
     this.onHeld(s.held);
-    offerScene(() => drawsPublished() ? made(false) : s);
+    offerScene(s);
   }
   watch<W extends { addEventListener(type: 'message', fn: (e: MessageEvent) => void): void }>(w: W): W {
     w.addEventListener('message', (e: MessageEvent) => this.receive(e.data));

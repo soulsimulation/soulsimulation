@@ -4,7 +4,6 @@
 // no page state, so the server can build the same map (C24).
 
 import type { NodeRec } from '../../v2-engine/source/source.ts';
-import { heightsOf } from '../../v2-engine/ground-time.ts';
 import type { SpatialScene } from '../../../../../packages/protocol/src/spatial.ts';
 import type { Rect } from '@souls/ground/cells';
 import { TB, tileKey, type Terrain } from './space-map.ts';
@@ -73,7 +72,8 @@ export function terrainOf(ground: MapNode | undefined): Terrain | null {
     const count = bytes.byteLength / 4, side = Math.round(Math.sqrt(count));
     if (side * side !== count || side < 2) continue;
     n = side;
-    const h = heightsOf(bytes);
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), h = new Float32Array(count);
+    for (let i = 0; i < count; i++) h[i] = dv.getInt32(i * 4, true) / 1000;
     // the highest sample of each block, its edges included
     const m = new Float32Array(TB * TB).fill(-Infinity), per = (side - 1) / TB;
     for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) {

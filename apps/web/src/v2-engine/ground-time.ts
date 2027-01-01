@@ -21,40 +21,13 @@ export type Heights = ReadonlyMap<string, Float32Array>;
 export const ownTiles = (g: GroundField | undefined): Tile[] => (g?.tiles && g.tileSize === TILE_M * 1000 ? g.tiles.filter((t) => t[2].byteLength === TILE_N * TILE_N * 4) : []);
 /** One tile's heights (field 25: whole mm, little-endian) in metres. */
 export function heightsOf(bytes: Uint8Array): Float32Array {
-  const mm = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), h = new Float32Array(bytes.byteLength >> 2);
+  const mm = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), h = new Float32Array(TILE_N * TILE_N);
   for (let i = 0; i < h.length; i++) h[i] = mm.getInt32(i * 4, true) / 1000;
   return h;
 }
-const read = new WeakMap<Uint8Array, Float32Array>();
-/** The heights of a tile's bytes as everybody on this page has them: one array for the terrain that is drawn and for the
- *  camera's map, kept as long as the bytes or a reader are. Nobody writes into it. */
-export function heightsRead(bytes: Uint8Array): Float32Array {
-  let h = read.get(bytes); if (!h) read.set(bytes, (h = heightsOf(bytes))); return h;
-}
-/** These bytes say what `heights` holds already: whoever reads them gets that array. */
-export const readAs = (bytes: Uint8Array, heights: Float32Array): void => { read.set(bytes, heights); };
-/** A ground's heights by tile, each tile read from its record's bytes when somebody first asks for it: a large world has
- *  hundreds of tiles (17 KB each), and a page that draws its published view, or a camera in a town, asks for few (#8120). */
-export class TilesRead<K> implements ReadonlyMap<K, Float32Array> {
-  private readonly tiles: Map<K, Uint8Array | Float32Array>;
-  constructor(bytes: Iterable<readonly [K, Uint8Array]>) { this.tiles = new Map(bytes); }
-  get size(): number { return this.tiles.size; }
-  has(k: K): boolean { return this.tiles.has(k); }
-  keys() { return this.tiles.keys(); }
-  get(k: K): Float32Array | undefined {
-    const t = this.tiles.get(k); if (t === undefined || t instanceof Float32Array) return t;
-    const h = heightsRead(t); this.tiles.set(k, h); return h;
-  }
-  *entries(): MapIterator<[K, Float32Array]> { for (const k of this.tiles.keys()) yield [k, this.get(k)!]; }
-  *values(): MapIterator<Float32Array> { for (const k of this.tiles.keys()) yield this.get(k)!; }
-  [Symbol.iterator]() { return this.entries(); }
-  forEach(fn: (h: Float32Array, k: K, m: ReadonlyMap<K, Float32Array>) => void): void { for (const [k, h] of this) fn(h, k, this); }
-  /** Bytes of the tiles read so far. */
-  get byteLength(): number { let b = 0; for (const t of this.tiles.values()) if (t instanceof Float32Array) b += t.byteLength; return b; }
-}
 /** The open ground's heights by tile, when its tiles are the page's own size. */
-export function tileHeights(ground: GroundField | undefined): Heights {
-  return new TilesRead(ownTiles(ground).map(([tx, tz, bytes]) => [tileKey(tx, tz), bytes] as const));
+export function tileHeights(ground: GroundField | undefined): Map<string, Float32Array> {
+  return new Map(ownTiles(ground).map(([tx, tz, bytes]) => [tileKey(tx, tz), heightsOf(bytes)]));
 }
 
 /** The ground of the world this page shows: the present one, the one the stream has named since, not taken yet, and who knows
