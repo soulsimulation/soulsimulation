@@ -192,7 +192,7 @@ export class SceneStay {
       // a press (or the scene its people joined): the picture goes there at once, whatever was cut to a moment ago
       if (came && !auto) { this.b.stage?.leave(); this.b.cutClock = -Infinity; this.b.blank = null; this.b.refused = null; this.b.round = null; this.b.tracker.reset(); }
       on = this.staying = { auto, id: 'scene:' + id, focus: auto && this.b.subject !== null && here.includes(this.b.subject) ? this.b.subject : here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, sought: -Infinity, again: false, badAt: null, room: null, search: null, roomless: -Infinity, seen: new Map(), anew: -Infinity,
-        opens: auto && !(this.place && off(this.place, scene.place as V3) < ELSEWHERE) ? now + OPENING : -Infinity };
+        opens: auto && !(this.place ? off(this.place, scene.place as V3) < ELSEWHERE : this.b.subject !== null && here.includes(this.b.subject)) ? now + OPENING : -Infinity };
     }
     this.place = [...scene.place] as unknown as V3;
     this.onAir(here, auto && this.one.leaving);
