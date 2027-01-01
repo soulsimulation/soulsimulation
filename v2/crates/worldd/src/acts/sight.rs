@@ -1292,6 +1292,10 @@ impl Geometry for Sight<'_> {
         let Some(me) = self.bodies.get(&body) else {
             return WalkPlan::Refused(name("body-unknown"), format!("{body:?} is not a body here"));
         };
+        // Carried over a link (part way up a stair) it stands on no floor its way could begin at: asked once it lands.
+        if self.carrying.contains(&body) {
+            return WalkPlan::Pending;
+        }
         let shape = self.on_shape(body, step, node);
         // A thing argument with a footprint and no drawn shape (#4072): the walk ends within reach of its outline, or
         // on it.
