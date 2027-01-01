@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { awaitHead, blocker, conflicts, releaseFreeze, dropped, DROPPED, dropRunNote, failingGroupRun, groupRuns, reportDrop, staleAutoMerge, STALE_AUTO_MERGE_MS, enqueueArgs, fullScope, HEAD_WAIT_MS, holdAction, landingMode, mainCiState, maintainerApproved, MIXED_CAP, next, parseChecks, queued, queueRequired, summarizeChecks, wait, DEFAULT_CHECKS } from './merge-train.mjs';
+import { awaitHead, blocker, conflicts, releaseFreeze, dropped, DROPPED, dropRunNote, failingGroupRun, groupRuns, reportDrop, staleAutoMerge, STALE_AUTO_MERGE_MS, stuck, enqueueArgs, fullScope, HEAD_WAIT_MS, holdAction, landingMode, mainCiState, maintainerApproved, MIXED_CAP, next, parseChecks, queued, queueRequired, summarizeChecks, wait, DEFAULT_CHECKS } from './merge-train.mjs';
 import { JOBS } from './ci-scope.mjs';
 import { APPROVED_LABEL } from '../../tools/proof/gate.mjs';
 
@@ -569,7 +569,8 @@ test('queue: a T3 is enqueued with no approval; an unapproved T4 is not, an appr
   assert.deepEqual(queueTrain({ prs: t4(), files, approved: [20] }).run().enqueued, [20]);
 });
 
-test('queue: a PR already on auto-merge or in the queue is taken out when it comes to need the maintainer, and only then', () => {
+test('queue: a PR already on auto-merge or in the queue is taken out when it comes to need the maintainer, and only then', tt => {
+  const log = tt.mock.method(console, 'error', () => {});
   const on = { autoMergeRequest: { enabledAt: 'now' } }, inside = { isInMergeQueue: true, ...on };
   const filesFor = { 20: ['docs/a.md', 'AGENTS.md'], 21: ['packages/engine-mars/src/nav.ts'], 22: ['.claude/agents/lane.md'], 23: ['docs/a.md'], 24: ['packages/engine-mars/src/nav.ts'] };
   const prs = () => ({ 20: {}, 21: { labels: [{ name: 'merge:ready' }, { name: 'tier:T4' }] }, 22: {}, 23: {}, 24: {} }), state = () => ({ 20: on, 21: inside, 22: on, 23: on, 24: on });
@@ -586,6 +587,13 @@ test('queue: a PR already on auto-merge or in the queue is taken out when it com
   const q = refused.run();
   assert.deepEqual(q.skipped.filter(s => s.why === 'awaiting-approval').map(s => [s.pr, s.held]), [[20, 'refused'], [21, 'dequeuePullRequest']]);
   assert.deepEqual(q.enqueued, [25]);
+  assert.ok(log.mock.calls.some(c => /::warning::.*#20 needs the maintainer/.test(c.arguments[0])));
+  const told = n => refused.reads.comments.filter(c => c.n === n).map(c => c.body).join('\n');
+  assert.match(told(20), /can still land without/);
+  assert.doesNotMatch(told(20), /so it waits/, 'nothing says it waits while it can land');
+  assert.match(told(21), /so it waits/);
+  assert.match(stuck(q), /NOT HELD.*#20/);
+  assert.equal(stuck(r), '');
 });
 
 const FORK = sha => ({ head: { ref: 'main', sha, repo: { full_name: 'someone/r' } } });

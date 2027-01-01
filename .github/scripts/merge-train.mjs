@@ -44,6 +44,7 @@ export { APPROVED_LABEL, maintainerApproved };
 export const READY = 'merge:ready', REBASE = 'needs:rebase';
 export const DEFAULT_CHECKS = ['ci-ok', 'gitleaks', 'path-guard', 'scrub-guard', 'fragment', 'proof-ok'];
 const AWAITING = '<!-- merge-train:awaiting-approval -->';
+const STUCK = '<!-- merge-train:still-queued -->';
 const MAIN_RED = '<!-- merge-train:main-red';
 /**
  * Paths that always take the strict path (rebase and re-test), whatever their tier: the engine (the page's
@@ -337,6 +338,12 @@ function reportStuck({ repo, pr, sha, failed, notifyIssue, api }) {
   } catch (e) { console.error(`merge-train: could not post the stuck-PR notice on #${notifyIssue}: ${e.message}`); }
 }
 
+/** What the run's summary says of PRs that need the maintainer and that GitHub kept in the queue. */
+export const stuck = r => {
+  const prs = r.skipped.filter(s => s.why === 'awaiting-approval' && s.held === 'refused').map(s => `#${s.pr}`);
+  return prs.length ? ` NOT HELD, can land without the maintainer: ${prs.join(', ')}.` : '';
+};
+
 export function next({ repo, maintainer, notifyIssue, freeze = null, api = { gh, ghAll, comment, queueState, hold, enqueue, unlabel, eject } }) {
   const repoInfo = api.gh(`repos/${repo}`);
   const defaultBranch = repoInfo.default_branch;
@@ -413,9 +420,13 @@ export function next({ repo, maintainer, notifyIssue, freeze = null, api = { gh,
           console.error(`::warning::merge-train: #${n} needs the maintainer, and GitHub refused to take it out of the queue: ${String(e.stderr || e.message).trim()}`);
         }
       }
-      const comments = api.ghAll(`repos/${repo}/issues/${n}/comments?per_page=100`);
-      if (!comments.some(c => String(c.body).startsWith(AWAITING))) {
-        api.comment(repo, n, `${AWAITING}\nMerge train: this PR ${owned.length ? `touches \`${owned[0]}\`, which only the maintainer merges` : `is ${tier}`}, so it waits for @${maintainer}'s approving review (or, on a PR they authored, the \`${APPROVED_LABEL}\` label added by them). It stays queued and goes on the next run after approval.`);
+      // Refused: it can still land, so it is told that, not that it waits.
+      const marker = held === 'refused' ? STUCK : AWAITING;
+      const needs = `this PR ${owned.length ? `touches \`${owned[0]}\`, which only the maintainer merges` : `is ${tier}`}`;
+      if (!api.ghAll(`repos/${repo}/issues/${n}/comments?per_page=100`).some(c => String(c.body).startsWith(marker))) {
+        api.comment(repo, n, held === 'refused'
+          ? `${marker}\nMerge train: ${needs}, but GitHub refused to take it out of the queue. **It can still land without @${maintainer}'s approval.** Turn its auto-merge off by hand.`
+          : `${marker}\nMerge train: ${needs}, so it waits for @${maintainer}'s approving review (or, on a PR they authored, the \`${APPROVED_LABEL}\` label added by them). It stays queued and goes on the next run after approval.`);
       }
     }
     if (why) { skipped.push({ pr: n, tier, why, ...(held ? { held } : {}) }); continue; }
@@ -562,7 +573,7 @@ async function main([mode, ...argv]) {
     out(opt('--output'), r);
     if (r.queue && !r.frozen) {
       const list = a => a?.length ? a.map(n => `#${n}`).join(', ') : 'none';
-      const line = `Merge train: enqueued ${list(r.enqueued)}; needs:rebase cleared ${list(r.cleared)}${r.requeued?.length ? `; re-enqueued ${list(r.requeued)}` : ''}${r.pr ? `; #${r.pr} conflicts with main` : ''}.`;
+      const line = `Merge train: enqueued ${list(r.enqueued)}; needs:rebase cleared ${list(r.cleared)}${r.requeued?.length ? `; re-enqueued ${list(r.requeued)}` : ''}${r.pr ? `; #${r.pr} conflicts with main` : ''}.${stuck(r)}`;
       console.error(`::notice::${line}`);
       if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);
     }

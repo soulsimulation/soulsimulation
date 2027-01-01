@@ -47,8 +47,8 @@ issue, never a box ticked early.
 ## 3. Keep the journal index current
 
 After each milestone, update the tracking issue body:
-- Tick the milestone's checklist box only when its PR has merged, or is validated and waiting for review at
-  T3/T4. Mark it plainly.
+- Tick the milestone's checklist box only when its PR has merged, or is validated and waits only
+  for the maintainer's approval. Mark it plainly.
 - Keep a **Journal** section, one row per milestone PR:
 
   | Milestone | PR | Status | Proof | Notes |
