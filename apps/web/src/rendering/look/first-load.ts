@@ -7,6 +7,7 @@ import type { LookRecord, LookValues } from './record.ts';
 import type { LookNext, LookNextOptions } from './runtime.ts';
 import { LOOK_WORLDS, compileUnderLook, holdOwn, keyUnderLook, keyValue, letOwn, lookBumps, lookHere, manyIn, ownMayWait, ownModels } from './first-names.ts';
 import { siteLook } from '../../start/inline-config.ts';
+import { picturePart } from '../../start/drawn-part.ts';
 export { beneathCompile, beneathKey, compileUnderLook, keyUnderLook, keyValue, lookBumps, lookNextWanted } from './first-names.ts';
 
 /** One live view's look, there or not. `look` is null while nobody wants it, until its code is here, and if that fails. */
@@ -16,7 +17,7 @@ export class LookSwitch {
   private closed = false; private failed = false;
   private readonly options: LookNextOptions;
   private readonly load: () => Promise<{ LookNext: typeof LookNext }>;
-  constructor(options: LookNextOptions, load: () => Promise<{ LookNext: typeof LookNext }> = () => import('./runtime.ts'), site = siteLook) {
+  constructor(options: LookNextOptions, load: () => Promise<{ LookNext: typeof LookNext }> = () => picturePart('Look of the world', () => import('./runtime.ts')), site = siteLook) {
     const tier = options.available ? lookHere(options.worldId, options.tier, options.search, site, LOOK_WORLDS, !options.noCard) : null, wanted = tier !== null;
     this.options = { ...options, tier: tier ?? options.tier, on: wanted }; this.load = load;
     manyIn(options.worldId, wanted && ownMayWait(tier, options.search));

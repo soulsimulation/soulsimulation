@@ -51,10 +51,11 @@ import { juggledHands, pedallingFeet, steeringHands } from '../things/recorded-g
 import { lieInOf, type LieIn } from '../people/lie-in.ts';
 import {matchedStairFlights,type SupplementalStair} from '../people/stair-frame.ts';
 import type {NativeBoatViews} from '../things/native-boat.ts';
+import { drawnPart } from '../start/drawn-part.ts';
 
 /** #11483: how a held guitar or bass is played is in a file of its own (held-strum.ts), fetched once a body has one in its hand. */
 let strums: typeof import('../people/held-strum.ts') | undefined, strumsAsked: Promise<void> | undefined;
-export const strumReady = (): Promise<void> => strumsAsked ??= import('../people/held-strum.ts').then((m) => { strumWith(strums = m); }, () => {});
+export const strumReady = (): Promise<void> => strumsAsked ??= drawnPart('Strumming', () => import('../people/held-strum.ts')).then((m) => { if (m) strumWith(strums = m); });
 
 /** Between these, s into a reach, its hand is at its thing (activity-poses.ts `reach`; to a hundredth). */
 const REACH_AT=[.39,.71] as const;
@@ -336,7 +337,7 @@ export class TakePeople {
   private nativeBoat?:NativeBoatViews;
   private facingHoldAsked=false;
   /** #12068: how two who face each other hold hands is fetched once a record names such a hold, before it is drawn. */
-  private fetchFacingHold(){if(this.facingHoldAsked)return;this.facingHoldAsked=true;void import('../people/facing-hold.ts').then(m=>{this.humans.facingHold=m;},()=>{});}
+  private fetchFacingHold(){if(this.facingHoldAsked)return;this.facingHoldAsked=true;void drawnPart('Hands held face to face',()=>import('../people/facing-hold.ts')).then(m=>{if(m)this.humans.facingHold=m;});}
   frame: TakeFrame | null = null;
   /** Wall ms of the last show()'s `sampleTake` (the rest of show() is posing the three.js views). */
   sampleMs = 0;

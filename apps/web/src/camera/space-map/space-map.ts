@@ -33,6 +33,8 @@
 // Known limits: one span per cell, so a table under a lamp reads as one block from the table's foot to the lamp's top,
 // and arches and bridges only roughly (§4.3). Roofs are estimated from their rooms (the stream publishes no roof).
 
+import { TilesRead, type GroundField } from '../../v2-engine/ground-time.ts';
+
 export const TILE = 32;
 export const CELL = 0.5;
 export const N = 64; // cells per tile edge
@@ -82,12 +84,14 @@ export type Rooms = { y0: Float32Array; y1: Float32Array; roof: Float32Array; ri
 
 /** The open ground's heights: tiles of `size` m with n × n corner samples (row-major), keyed by `tileKey`. */
 /** `max`: per terrain tile, the highest sample in each of its TB × TB blocks (row-major), so sight skips flat ground. */
-export type Terrain = { size: number; n: number; tiles: Map<number, Float32Array>; max: Map<number, Float32Array> };
+export type Terrain = { size: number; n: number; tiles: ReadonlyMap<number, Float32Array>; max: Map<number, Float32Array> };
+/** As the worker tells it: without the heights (`tiles: null`), which the page has in the ground's own record (`SpaceMap.said`). */
+export type ToldTerrain = Omit<Terrain, 'tiles'> & { tiles: Terrain['tiles'] | null };
 export const TB = 8;
 
 /** What a worker sends: tiles drawn (whole), tiles gone, and the room table when it changed. `water`: the keys of the tiles
  *  that hold nothing but water at `level`, which `apply` makes of one set of arrays (a lake 4 km across has 15,000). */
-export type TileUpdate = { tiles: ToldTile[]; gone: number[]; water?: { level: number; keys: number[] }[]; rooms?: Rooms; terrain?: Terrain | null };
+export type TileUpdate = { tiles: ToldTile[]; gone: number[]; water?: { level: number; keys: number[] }[]; rooms?: Rooms; terrain?: ToldTerrain | null };
 
 /** Heights as a tile holds them: cm over its `base`. */
 export const cm = (v: number): number => Math.max(-32767, Math.min(32766, Math.round(v * 100)));
@@ -169,6 +173,11 @@ export class SpaceMap {
     return a;
   }
 
+  /** The ground's own record, as the worker is being told it: where no tile stands the map reads the heights there, and keeps
+   *  none of its own. Of two edits at once the first answer finds the second's heights, a moment early. */
+  said(tiles: NonNullable<GroundField['tiles']>): void { this.ground = tiles; }
+  private ground: GroundField['tiles'];
+
   /** Takes a worker's update: whole tiles replace their old selves. */
   apply(u: TileUpdate): void {
     this.lastKey = -1; this.last = undefined;
@@ -183,11 +192,14 @@ export class SpaceMap {
       this.tiles.set(tileKey(t.tx, t.tz), t as Tile);
     }
     if (u.rooms) this.rooms = u.rooms;
-    if (u.terrain !== undefined) this.terrain = u.terrain;
+    if (u.terrain !== undefined) {
+      const t = u.terrain, own = (this.ground ?? []).map(([tx, tz, bytes]) => [tileKey(tx, tz), bytes] as const);
+      this.terrain = t && { ...t, tiles: t.tiles ?? new TilesRead(own.filter(([k]) => t.max.has(k))) };
+    }
     for (const w of this.watchers) w(u);
   }
 
-  /** Bytes held by the tiles, the room table and the terrain copy. */
+  /** Bytes held by the tiles, the room table and the terrain's heights read so far. */
   bytes(): number {
     let b = 0;
     const seen = new Set<unknown>();
@@ -197,7 +209,7 @@ export class SpaceMap {
     }
     const r = this.rooms;
     b += r.y0.byteLength * 3 + r.rings.reduce((a, x) => a + x.byteLength, 0);
-    if (this.terrain) for (const h of this.terrain.tiles.values()) b += h.byteLength;
+    const land = this.terrain?.tiles; if (land instanceof TilesRead) b += land.byteLength; else for (const h of land?.values() ?? []) b += h.byteLength;
     return b;
   }
 

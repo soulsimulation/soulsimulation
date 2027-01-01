@@ -3,7 +3,7 @@
 // of the moment shown in each frame and exchanges only the tiles that differ (ground-maker.ts). Loaded with the first edit or
 // the first look back; the history worker has its half here too.
 import { same } from './source/same-record.ts';
-import { groundTime, heightsOf, ownTiles, tileKey, type GroundField, type Heights } from './ground-time.ts';
+import { groundTime, heightsOf, heightsRead, ownTiles, readAs, tileKey, type GroundField, type Heights } from './ground-time.ts';
 
 /** What a ground differs in from the one before it: the new heights of a tile, or null where it has none any more. */
 export type GroundChange = [key: string, heights: Float32Array | null][];
@@ -93,7 +93,7 @@ export function streamed(ground: GroundField): boolean {
   const tiles: GroundChange = [], has = new Set<string>();
   for (const [tx, tz, bytes] of ownTiles(ground)) {
     const k = tileKey(tx, tz); has.add(k); if (look && !look.has(k)) continue;
-    const h = heightsOf(bytes); if (!equal(live.get(k), h)) tiles.push([k, h]);
+    const was = live.get(k), h = heightsRead(bytes); if (was && equal(was, h)) readAs(bytes, was); else tiles.push([k, h]);
   }
   if (!has.size) return false; // a ground of another tile size, or none: the page keeps what it draws
   for (const k of live.keys()) if (!has.has(k)) tiles.push([k, null]);

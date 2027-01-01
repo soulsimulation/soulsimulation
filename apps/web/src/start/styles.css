@@ -176,3 +176,5 @@ tr.click { cursor: pointer; }
 /* #6356: an optional part that did not load (optional-part.tsx): one quiet retry in its place */
 .part-retry { font-size: 12px; color: var(--dim); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
 .part-retry-float { position: fixed; left: 50%; bottom: calc(16px + var(--sa-b)); transform: translateX(-50%); z-index: 30; max-width: calc(100vw - 32px); }
+/* (drawn-part.ts) below the top bar and the one-line notes under it, and under an open conversation (DialogueDock.css, 5); takes no touch */
+.part-missing { position: fixed; z-index: 4; left: 50%; top: calc(var(--app-hud-bottom, 56px) + 64px); transform: translateX(-50%); box-sizing: border-box; width: max-content; max-width: min(420px, calc(100vw - 32px)); padding: 7px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--fg); font-size: 12px; line-height: 1.4; text-align: center; pointer-events: none; }

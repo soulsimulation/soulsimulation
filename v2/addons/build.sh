@@ -18,5 +18,6 @@ if [ "$read" != rule.rs: ]; then
   echo "v2/addons/$1/rule.rs takes in more than itself (another file, or the environment). An add-on is its rule.rs alone: no module is built." >&2
   exit 1
 fi
+chmod 644 "$built/module" # a module is no program of this computer: handed in, it is a file like rule.rs
 mv "$built/module" "$out"
 wc -c "$out"

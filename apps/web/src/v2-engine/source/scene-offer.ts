@@ -18,20 +18,23 @@ export const streamBound = (): boolean => BOUND;
 const VIEWS = typeof window !== 'undefined' ? (window as unknown as { __simConfig?: { v2Views?: unknown } }).__simConfig?.v2Views : undefined;
 export const oldViews = (): boolean => !BOUND || VIEWS !== false;
 
-let offer: { promise: Promise<StreamSnapshot>; resolve(s: StreamSnapshot): void } | null = null;
+let offer: { promise: Promise<() => StreamSnapshot>; resolve(make: () => StreamSnapshot): void } | null = null;
 const theOffer = () => {
-  if (!offer) { let resolve!: (s: StreamSnapshot) => void; offer = { promise: new Promise((r) => { resolve = r; }), resolve }; }
+  if (!offer) { let resolve!: (make: () => StreamSnapshot) => void; offer = { promise: new Promise((r) => { resolve = r; }), resolve }; }
   return offer;
 };
-/** The v2 hook hands the stream's snapshot over (once). */
-export const offerScene = (s: StreamSnapshot): void => theOffer().resolve(s);
+/** The v2 hook hands over how the stream's snapshot is made (once). It is made when the layer asks for it: a page that
+ *  draws the published snapshot never does, and a second scene of the whole world is then neither made nor kept (#8120). */
+export const offerScene = (make: () => StreamSnapshot): void => theOffer().resolve(make);
 /** Whether this page draws its world from the stream though a captured snapshot is published (`?scene=stream`). */
 export const streamSceneAsked = (): boolean => BOUND && typeof location !== 'undefined' && new URLSearchParams(location.search).get('scene') === 'stream';
+/** Whether this page reads a stream and draws the world from its published snapshot beside it. */
+export const drawsPublished = (): boolean => BOUND && oldViews() && !streamSceneAsked();
 /** The stream's snapshot once the stream has shown the open ground, on a page that reads one; null on any other page
  *  or when `signal` ends first. */
 export function streamScene(signal: AbortSignal): Promise<StreamSnapshot | null> {
   if (!BOUND || signal.aborted) return Promise.resolve(null);
-  return Promise.race([theOffer().promise, new Promise<null>((r) => signal.addEventListener('abort', () => r(null), { once: true }))]);
+  return Promise.race([theOffer().promise.then((make) => make()), new Promise<null>((r) => signal.addEventListener('abort', () => r(null), { once: true }))]);
 }
 
 /** The terrain draws the stream's heights: each tile as the stream has it, flat at the base where it has none; a large

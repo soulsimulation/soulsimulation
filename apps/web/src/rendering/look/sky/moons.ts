@@ -2,11 +2,12 @@
 // round over the equator: the near one overtakes the turning ground and crosses from west to east in some four hours, the
 // far one hardly moves. All of it is a plain function of the world's clock.
 import * as THREE from 'three';
+import { drawnPart } from '../../../start/drawn-part.ts';
 
 type Astro = typeof import('../../../atmosphere/astro.ts');
 /** The page's own sun model. Asked for when a sky first needs it: it reads the page's address as it loads. */
 let astro: Astro | null = null, asked: Promise<void> | null = null;
-export const loadTurning = () => (asked ??= import('../../../atmosphere/astro.ts').then((m) => { astro = m; }));
+export const loadTurning = () => (asked ??= drawnPart('Turning sky', () => import('../../../atmosphere/astro.ts')).then((m) => { astro = m; }));
 
 const TURN = Math.PI * 2, STARS = 24 / 23.9345;   // turns of the stars in a day
 /** Hours each takes to come back over the same place, and where it stands at the clock's zero. */
