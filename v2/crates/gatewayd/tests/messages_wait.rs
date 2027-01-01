@@ -479,3 +479,41 @@ async fn the_directory_tells_the_messages_of_the_souls_it_is_asked_for() {
     );
     let _ = std::fs::remove_dir_all(&site.dir);
 }
+
+/// Each release sends one message through every world's gateway (release.sh, `mailbox check`), and no Soul will ever
+/// answer it. However often that is done, the next one is taken too, and none waits for good, also when a release is
+/// stopped on the way.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_releases_own_message_is_taken_however_often_and_none_of_them_stays() {
+    let site = Site::open("release").await;
+    let (_gw, url) = site.start_gateway().await;
+    let etc = site.dir.join("etc");
+    std::fs::create_dir_all(&etc).unwrap();
+    std::fs::write(etc.join("view.key"), to_hex(&KEY)).unwrap();
+    let listen = url.strip_prefix("ws://").unwrap().split('/').next();
+    let args = format!(
+        "GATEWAYD_ARGS=--listen {} --view-key {}\n",
+        listen.unwrap(),
+        etc.join("view.key").display()
+    );
+    std::fs::write(etc.join("gateway-w.env"), args).unwrap();
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tools/ops/release/release.sh"
+    );
+    for n in 1..=25 {
+        let mut check = std::process::Command::new("bash");
+        check.args([script, "mailbox", "check"]);
+        check.env("RELEASE_ETC", &etc);
+        let said = tokio::task::spawn_blocking(move || check.output());
+        let said = said.await.unwrap().unwrap();
+        let out = String::from_utf8_lossy(&said.stdout);
+        assert!(
+            said.status.success() && out.contains("an owner send is accepted"),
+            "check {n}: {out}{}",
+            String::from_utf8_lossy(&said.stderr)
+        );
+    }
+    let left = site.store().mail_open(unix_now() + OPEN_MOST_S + 1);
+    assert_eq!(left.unwrap().len(), 0, "they end by themselves");
+}

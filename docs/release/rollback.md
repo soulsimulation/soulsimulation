@@ -49,6 +49,12 @@ build that reads its stream ([world-restarting.md](../../v2/docs/runbook/world-r
 (`rollback.from-unknown`), and `to` must be on the machine. Code rolls back; data never does. The gateway goes back by
 running `gateway-upgrade` with its old build ([gateway-upgrade.md](../../v2/docs/runbook/gateway-upgrade.md)).
 
+<a id="messages-that-wait"></a>**Messages that wait (#2753).** A gateway from before messages waited for their Soul (0.208 and older) never tells the
+directory that a message was given to a client that lets it go after 15 minutes, so one that is not answered stays open and
+is given again each time that Soul's client connects. Leave the newer gateway in place unless the fault is its own. No
+workflow takes the directory back; one from before closes every open message older than 15 minutes as `expired` at its
+first read, so what owners left overnight is gone. Take it back last, and only for a fault of its own.
+
 **A run that ends with status 3 is not a failed rollback of every world.** The worlds go back one after the other, and
 one that cannot does not stop the rest. The run's last lines name the worlds that did not go back whole, each by what its
 pin then says:

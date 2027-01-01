@@ -102,7 +102,7 @@
 #   mailbox plan|apply|check       the owner's messages (R13): plan prints what apply would change (the mailbox key,
 #                                  made once, 0600; `--mailbox-key` in directory.args; `--mailbox <directory>
 #                                  --mailbox-key` in each gateway-<world>.env), apply changes it; check sends one
-#                                  owner's message for a grant no Soul holds through each world's gateway and wants it
+#                                  owner's message for a grant nobody holds through each world's gateway and wants it
 #                                  accepted. move applies before the gateways restart and checks after the directory.
 #                                  A world stopped, fenced, left or asleep is not asked, save the move's canary
 #                                  (RELEASE_CANARY) asleep; gateways here and none asked fails the check (#6586)
@@ -1003,13 +1003,15 @@ for (const f of fs.readdirSync(etc).filter((f) => /^gateway-.+\.env$/.test(f)).s
 if (!changed.length) console.log("mailbox: the key, the directory and every gateway already have it");
 console.log(`changed: ${changed.join(" ")}`);'
 # MAILBOX_PROBE <etc>: through each world's gateway (its gateway-<world>.env: --listen, --view-key), as an owner's page
-# sends: a view token for a grant no Soul holds (minted with the install's view key, two minutes), then `put` one
+# sends: a view token for a grant nobody holds (minted with the install's view key, two minutes), then `put` one
 # message for it. `accepted` is the directory's id for it: the gateway has its mailbox and the directory took its key.
-# Nothing reads the message (no client signs in for that grant, no page holds it) and it expires unread. Exits 1
+# Nothing reads the message (no client signs in for that grant, no page holds it) and it expires unread: the grant is a
+# creator's, whose messages the directory ends after 15 minutes. One to a Soul would wait for good, and after 20 of them
+# the next is refused (#2753). Exits 1
 # unless every gateway accepted. MAILBOX_PROBE <etc> [<world> ...]: the worlds named after <etc> were stopped on purpose
 # (worldd disabled): their gateways are not asked, as the move leaves them stopped.
 MAILBOX_PROBE='const fs = require("fs"), crypto = require("crypto"), path = require("path");
-const etc = process.argv[1], off = new Map(process.argv.slice(2).flatMap((w, i, a) => (i % 2 ? [] : [[w, a[i + 1]]]))), GRANT = `soul-${"f".repeat(32)}-0`;
+const etc = process.argv[1], off = new Map(process.argv.slice(2).flatMap((w, i, a) => (i % 2 ? [] : [[w, a[i + 1]]]))), GRANT = `creator-${"f".repeat(32)}-0`;
 const files = fs.readdirSync(etc).filter((f) => /^gateway-.+\.env$/.test(f)).sort();
 const flag = (v, f) => { const w = v.replace(/^(["\x27])(.*)\1$/, "$2").split(/\s+/), i = w.indexOf(f); return i < 0 ? null : w[i + 1]; };
 const cborText = (s) => { const b = Buffer.from(s); const h = b.length < 24 ? [0x60 + b.length] : b.length < 256 ? [0x78, b.length] : [0x79, b.length >> 8, b.length & 255]; return Buffer.concat([Buffer.from(h), b]); };
@@ -1030,7 +1032,7 @@ const probe = (world, listen, viewKey) => new Promise((done) => {
     }
     const text = Buffer.from(ev.data).toString("latin1");
     if (step === 0) { step = 1; return ws.send(Buffer.concat([Buffer.from([0xa1, 0x01]), cborText(token)])); }
-    if (step === 1 && text.includes("view.started")) { step = 2; return ws.send(`put ${GRANT}\nrelease check: a message for no Soul; it expires unread`); }
+    if (step === 1 && text.includes("view.started")) { step = 2; return ws.send(`put ${GRANT}\nrelease check: a message for nobody; it expires unread`); }
     if (step === 1 && text.includes("refused")) return end("refused view-token");
   };
 });

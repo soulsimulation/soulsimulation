@@ -89,7 +89,8 @@ Then, on a machine whose operator installed the watcher's look (`/etc/souls/watc
 [alerts](../../v2/docs/runbook/alerts.md)), the look the same way: its files (`watch.tar`, `install.sh watch`) in
 `/usr/local/lib/souls/watch` and `souls-watch-look.service`, which must answer `401` to `/ops/watch` without its
 token, else `release.watch-unhealthy`; elsewhere the move says the look is not installed and goes on.
-Then `mailbox check`: one owner's message, for a grant no Soul holds (nothing reads it; it expires unread), sent
+Then `mailbox check`: one owner's message, for a creator's grant that nobody holds (nothing reads it, and the directory
+ends it after 15 minutes; one to a Soul would wait for good, #2753), sent
 through each world's gateway with a view token minted from the install's view key, must be accepted; any refusal
 (`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`. A world whose
 `worldd@` unit is disabled was stopped on purpose and the move leaves it stopped, so its gateway is not asked.
