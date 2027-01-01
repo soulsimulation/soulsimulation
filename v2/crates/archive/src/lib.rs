@@ -951,7 +951,8 @@ pub struct Bundler {
     after: State,
     shown: Option<Shown>,
     root: Id,
-    open: Option<(i64, Value, View)>,
+    /// The open window: where it starts, the public's copy there, which it shares with `before`, and what it gathered.
+    open: Option<(i64, State, View)>,
     based: Option<BasedHistory>,
     /// `before`'s public projection, by rows (#5577); stale after an effect whose rows could not be told one by one.
     public: Option<Projection>,
@@ -1043,6 +1044,14 @@ impl Bundler {
     /// The whole world as it stands after what was fed, what is in closed containers with it.
     fn world(&self) -> &State {
         self.shown.as_ref().map_or(&self.after, Shown::world)
+    }
+
+    /// The copies of the world share what `e`, applied to all of them, made.
+    fn share(&mut self, e: &Effect) {
+        if let Some(shown) = &self.shown {
+            self.after.share_made(e, shown.world());
+        }
+        self.before.share_made(e, &self.after);
     }
 
     /// What the public is told instead of `e`; none for `e` as it is.
@@ -1353,6 +1362,7 @@ impl Bundler {
                         self.public.as_mut().expect("projected").commit(rows);
                     }
                     self.before.apply_entry(header, e)?;
+                    self.share(e);
                 }
                 self.next(whole.envelope.sequence + 1, false);
             }
@@ -1366,13 +1376,14 @@ impl Bundler {
     }
 
     fn close(&mut self) -> R<Option<Bundle>> {
-        let (Some((start, snapshot, view)), Some(h)) = (self.open.take(), &self.header) else {
+        let (Some((start, state, view)), Some(h)) = (self.open.take(), &self.header) else {
             return Ok(None);
         };
         let out = view.output();
         if out.records.is_empty() || self.left_out == Some(start) {
             return Ok(None);
         }
+        let snapshot = public_snapshot(&state, &self.redactions);
         let made = Bundle::new(h.hash().to_bytes(), start, WINDOW, snapshot, out.to_value())?;
         Ok(self.fitting(Some(made)))
     }
@@ -1402,8 +1413,7 @@ impl Bundler {
                         audience: Audience::Everyone,
                     };
                     let view = View::new(key, header, &self.redactions);
-                    let snap = public_snapshot(&self.before, &self.redactions);
-                    self.open = Some((start, snap, view));
+                    self.open = Some((start, self.before.clone(), view));
                     (self.weight, self.weigh_at) = (0, BUNDLE_MOST);
                 }
                 self.after.apply_entry(header, e)?;
@@ -1413,6 +1423,7 @@ impl Bundler {
                     v.step(&self.before, e, &self.after, &self.redactions)?;
                 }
                 self.before.apply_entry(header, e)?;
+                self.share(e);
             }
             self.next(whole.envelope.sequence + 1, false);
         }
@@ -1430,7 +1441,7 @@ impl Bundler {
         if self.based.is_some() {
             return self.clone_based_open();
         }
-        let (Some((start, snapshot, view)), Some(h)) = (&self.open, &self.header) else {
+        let (Some((start, state, view)), Some(h)) = (&self.open, &self.header) else {
             return Ok(None);
         };
         if self.left_out == Some(*start) {
@@ -1444,7 +1455,7 @@ impl Bundler {
             h.hash().to_bytes(),
             *start,
             WINDOW,
-            snapshot.clone(),
+            public_snapshot(state, &self.redactions),
             out.to_value(),
         )
         .map(Some)

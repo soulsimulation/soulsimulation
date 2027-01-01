@@ -1727,6 +1727,21 @@ impl State {
         Ok(())
     }
 
+    /// Takes `of`'s copy of the fields of every node that `e` made, where the two are the same (#12168).
+    pub fn share_made(&mut self, e: &Effect, of: &State) {
+        let Body::Changes(changes) = &e.body else {
+            return;
+        };
+        for c in changes {
+            if let Change::Create { node, .. } = &c.change
+                && let (Some(n), Some(o)) = (self.nodes.get_mut(node), of.nodes.get(node))
+                && n.fields == o.fields
+            {
+                n.fields = Arc::clone(&o.fields);
+            }
+        }
+    }
+
     /// Applies one entry of a part already checked whole (R3's view tier keeps a state before and after each entry,
     /// #2697). Unlike [`State::apply`] a refusal may leave the entry half applied.
     pub fn apply_entry(&mut self, header: &Header, e: &Effect) -> R<()> {
