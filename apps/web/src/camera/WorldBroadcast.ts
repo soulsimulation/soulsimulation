@@ -676,7 +676,7 @@ export class WorldBroadcast {
     // #7980: a shot of the planner's covered near the lens: the planner is asked for another place for the same subject
     // at once (the shot is left below if it is still covered EMPTY.hold s on)
     // (#12300: in the scene that is followed a picture that has just come stands for a moment all the same: another at once is a flash)
-    const fresh = !!this.stay?.staying?.auto && now - this.cutClock < 2;
+    const fresh = !!this.stay?.staying?.auto && now - this.cutClock < EMPTY.stands;
     if (why === 'cover' && !fresh && framing.path === 'planner' && emptyMode() !== 'keep') this.stage?.screened?.([pose.position[0], pose.position[1], pose.position[2]]);
     // #11329: covered, or another Soul of the shot than its first hidden: the planner cuts away from it as from any bad
     // picture, where it finds a better one
@@ -687,7 +687,7 @@ export class WorldBroadcast {
     const own = this.stay?.staying?.auto ? this.stay.staying : null;
     if (own && this.choice?.kind === 'subjects' && emptyMode() !== 'keep') { const of = this.choice.members;
       if (this.bad.update(now, own.id, !!why || !framing.souls.some(x => of.includes(x)))) { broadcastLog('given-up', `${own.id} ${why ?? 'none'}`); this.stay!.giveUp(now); this.empty.reset(); return; } }
-    if (!this.empty.update(now, framing.key, why, !!own) && !soon || emptyMode() === 'keep') return;
+    if (!this.empty.update(now, framing.key, why, !!own) && !soon || emptyMode() === 'keep' || own && now - this.cutClock < EMPTY.stands) return;
     const key = this.choice?.key;
     if (!key) return;
     // (#12140: nothing to see in the picture that goes on while a ride is waited for: the wait is over, the ride is not refused for it)
