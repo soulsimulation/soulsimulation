@@ -912,11 +912,16 @@ pub fn flat(a: Vec3, b: Vec3) -> i64 {
 
 /// The distance from `p` to the segment `a`–`b`, x and z, µm.
 pub fn to_segment(p: Vec3, a: Vec3, b: Vec3) -> i64 {
+    flat(p, on_segment(p, a, b))
+}
+
+/// The point of the segment `a`–`b` nearest to `p` on the plan (x and z), at the segment's height there.
+pub fn on_segment(p: Vec3, a: Vec3, b: Vec3) -> Vec3 {
     let (ex, ez) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
     let l2 = (ex * ex + ez * ez).max(1);
     let t = (i128::from(p.x - a.x) * ex + i128::from(p.z - a.z) * ez).clamp(0, l2);
-    let at = Vec3::new(a.x + (ex * t / l2) as i64, 0, a.z + (ez * t / l2) as i64);
-    flat(Vec3::new(p.x, 0, p.z), at)
+    let on = |from: i64, e: i128| from + (e * t / l2) as i64;
+    Vec3::new(on(a.x, ex), on(a.y, i128::from(b.y - a.y)), on(a.z, ez))
 }
 
 impl Table {

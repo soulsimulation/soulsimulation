@@ -1464,3 +1464,263 @@ fn a_follower_comes_to_the_place_its_leader_is_in_of_several() {
     }
     assert!(wrong.is_empty(), "{wrong:?}");
 }
+
+/// Ticks `b` `n` times with each of `asks` sent at its tick; the nearest any two bodies on one floor came, µm.
+fn nearest_over(
+    (b, walks): (&mut Bodies, &mut Walks),
+    (now, next): (&mut i64, &mut u64),
+    n: u64,
+    mut asks: Vec<(u64, Id, Asked)>,
+) -> i64 {
+    let mut nearest = i64::MAX;
+    for t in 0..n {
+        while let Some(k) = asks.iter().position(|(at, ..)| *at == t) {
+            let (_, intent, asked) = asks.remove(k);
+            let r = b.start(vec![(intent, asked)]);
+            assert!(r.iter().all(|(_, r)| r.is_ok()), "{r:?}");
+        }
+        tick(b, walks, now, next);
+        let all: Vec<(Id, Vec3)> = b.runner.controller.ids().map(|i| at(b, i)).collect();
+        for (i, p) in all.iter().enumerate() {
+            for q in all[i + 1..].iter().filter(|q| q.0 == p.0) {
+                nearest = nearest.min(apart(p.1, q.1));
+            }
+        }
+    }
+    nearest
+}
+
+fn asks(body: u64, ask: Ask) -> Asked {
+    Asked {
+        body: id(body),
+        actor: Actor::Soul(id(body)),
+        ask,
+        fallbacks: vec![],
+    }
+}
+
+/// Nobody is inside another: two bodies' room on the ground, less a millimetre of rounding.
+const ROOM: i64 = sim::orders::GAP_LEAST - 1_000;
+
+/// #12300: who gets up with followers in front of it, whether they came in behind it or from 14 m off once it sat, one
+/// or six: nobody goes through or into another, it is up at once, and they go on with it. Before, a follower walked at
+/// the place as the world moved its leader off it, and they passed through each other, 26 to 293 mm apart.
+#[test]
+fn i12300_who_gets_up_before_its_followers_goes_through_nobody() {
+    let feet = Vec3::new(0, 0, 8_450_000);
+    for far in [false, true] {
+        for (dx, dz) in [(0, 1000), (300, 954), (707, 707), (-954, 300)] {
+            for n in [1, 3, 6] {
+                let out = |d: i64, side: i64| {
+                    let on = |a: i64, b: i64| (a * d + b * side) / 1000;
+                    Vec3::new(on(dx, dz), 0, feet.z + on(dz, -dx))
+                };
+                let mut from = vec![if far { feet } else { out(8 * M, 0) }];
+                for k in 0..n {
+                    let side = if n > 1 { (k % 3 - 1) * 700_000 } else { 0 };
+                    let d = if far { 14 * M } else { 9_300_000 };
+                    from.push(out(d + k / 3 * 700_000, side));
+                }
+                let (mut b, ground) = parted(&[], &from);
+                b.add_place(bench(ground, 0, 8 * M)).unwrap();
+                let mut walks = Walks::default();
+                let (mut now, mut next) = (0, 1_000);
+                if !far {
+                    walk(&mut b, 11, ground, feet);
+                    while b.moving(id(1)).is_some() || now < M {
+                        tick(&mut b, &mut walks, &mut now, &mut next);
+                    }
+                }
+                let sit = (0, id(12), asks(1, Ask::Sit { thing: id(50) }));
+                let w = (&mut b, &mut walks);
+                let sits = nearest_over(w, (&mut now, &mut next), 600, vec![sit]);
+                let case = format!("{n} from ({dx}, {dz}), far {far}");
+                assert_eq!(b.slots.held_by(id(1)), Some(id(50)), "{case}: it sits");
+                let up = vec![(0, id(14), asks(1, Ask::Rise))];
+                let w = (&mut b, &mut walks);
+                let ups = nearest_over(w, (&mut now, &mut next), 40, up);
+                assert_eq!(b.slots.held_by(id(1)), None, "{case}: up in 2 s");
+                let on = Ask::Walk {
+                    node: ground,
+                    point: Some(Vec3::new(-15 * M, 0, 16 * M)),
+                    gait: None,
+                };
+                let w = (&mut b, &mut walks);
+                let goes = vec![(360, id(15), asks(1, on))];
+                let after = nearest_over(w, (&mut now, &mut next), 1_200, goes);
+                println!("#12300 {case}: nearest {sits} sitting, {ups} up, {after} after, µm");
+                assert!(sits.min(ups).min(after) >= ROOM, "{case}");
+                assert_eq!(ended(&b), None, "{case}: still followed");
+                for f in 2..=from.len() as u64 {
+                    let gap = apart(at(&b, id(1)).1, at(&b, id(f)).1);
+                    assert!(gap <= 3_000_000, "{case}: {f} is with it: {gap} µm");
+                }
+            }
+        }
+    }
+}
+
+/// #12300: the same for who follows nobody: somebody walks to the seat's way out, or across it, and the sitter gets up at any
+/// tick of that walk.
+#[test]
+fn i12300_who_gets_up_as_somebody_walks_by_goes_through_nobody() {
+    for (from, to) in [((6, 9), (-6, 9)), ((0, 16), (0, 9)), ((5, 14), (-5, 4))] {
+        let mut nearest = i64::MAX;
+        for late in (0..90).step_by(2) {
+            let at_first = [
+                Vec3::new(0, 0, 8_450_000),
+                Vec3::new(from.0 * M, 0, from.1 * M),
+            ];
+            let (mut b, ground) = parted(&[], &at_first);
+            worldd::orders::end(&mut b, id(2), "souls:order-cancelled", 0);
+            b.add_place(bench(ground, 0, 8 * M)).unwrap();
+            let mut walks = Walks::default();
+            let (mut now, mut next) = (0, 1_000);
+            let by = Ask::Walk {
+                node: ground,
+                point: Some(Vec3::new(to.0 * M, 0, to.1 * M)),
+                gait: None,
+            };
+            let all = vec![
+                (0, id(12), asks(1, Ask::Sit { thing: id(50) })),
+                (60, id(13), asks(2, by)),
+                (60 + late, id(14), asks(1, Ask::Rise)),
+            ];
+            let w = (&mut b, &mut walks);
+            nearest = nearest.min(nearest_over(w, (&mut now, &mut next), 460, all));
+            assert_eq!(b.slots.held_by(id(1)), None, "up, asked at tick {late}");
+        }
+        println!("#12300 {from:?} to {to:?}: nearest {nearest} µm");
+        assert!(nearest >= ROOM, "{from:?} to {to:?}: {nearest} µm");
+    }
+}
+
+/// #12300: people stand all round the way out of a seat, as close as they may: its sitter is up in 2 s all the same, on a free
+/// place or beside one of them, through nobody; and four round a table all get up in one tick.
+#[test]
+fn i12300_shut_in_by_a_crowd_or_round_a_table_everybody_gets_up() {
+    let feet = Vec3::new(0, 0, 8_450_000);
+    for r in [350, 450, 600, 900] {
+        let round = [0, 400, 800, 1200, 1571, 1942, 2342, 2742, 3142].map(|a: i64| {
+            let (s, c) = (a as f64 / 1000.0).sin_cos();
+            Vec3::new(
+                (c * r as f64 * 1e3) as i64,
+                0,
+                feet.z + (s * r as f64 * 1e3) as i64,
+            )
+        });
+        let mut stand = vec![feet];
+        for p in round {
+            if stand[1..]
+                .iter()
+                .all(|q| apart(*q, p) >= sim::orders::GAP_LEAST)
+            {
+                stand.push(p);
+            }
+        }
+        let (mut b, ground) = parted(&[], &stand);
+        for n in 2..=stand.len() as u64 {
+            worldd::orders::end(&mut b, id(n), "souls:order-cancelled", 0);
+        }
+        b.add_place(bench(ground, 0, 8 * M)).unwrap();
+        let mut walks = Walks::default();
+        let (mut now, mut next) = (0, 1_000);
+        let all = vec![
+            (0, id(12), asks(1, Ask::Sit { thing: id(50) })),
+            (80, id(14), asks(1, Ask::Rise)),
+        ];
+        let w = (&mut b, &mut walks);
+        let nearest = nearest_over(w, (&mut now, &mut next), 120, all);
+        let (_, p) = at(&b, id(1));
+        println!(
+            "#12300 shut in by {} at {r} mm: nearest {nearest} µm, up at {p:?}",
+            stand.len() - 1
+        );
+        assert_eq!(b.slots.held_by(id(1)), None, "up, people {r} mm off");
+        assert!(nearest >= ROOM, "{r} mm: {nearest} µm");
+    }
+    let z = 10 * M;
+    let chairs = [
+        (0, z + 700_000, 0),
+        (700_000, z, 90_000),
+        (0, z - 700_000, 180_000),
+        (-700_000, z, 270_000),
+    ];
+    let turn = |y| Quat::from_yaw_mdeg(y).unwrap();
+    let stand = chairs.map(|(x, z, y)| {
+        let d = turn(y).rotate(Vec3::new(0, 0, 450_000)).unwrap();
+        Vec3::new(x + d.x, 0, z + d.z)
+    });
+    let (mut b, ground) = parted(&[[0, 10_000, 300, 300, 750]], &stand);
+    let mut all = Vec::new();
+    for (n, (x, z, y)) in (1..).zip(chairs) {
+        if n > 1 {
+            worldd::orders::end(&mut b, id(n), "souls:order-cancelled", 0);
+        }
+        b.add_place(sim::slots::PlaceAt {
+            thing: id(50 + n),
+            facing: turn(y),
+            ..bench(ground, x, z)
+        })
+        .unwrap();
+        all.push((0, id(20 + n), asks(n, Ask::Sit { thing: id(50 + n) })));
+        all.push((80, id(30 + n), asks(n, Ask::Rise)));
+    }
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    let w = (&mut b, &mut walks);
+    let nearest = nearest_over(w, (&mut now, &mut next), 120, all);
+    println!("#12300 four round a table up at once: nearest {nearest} µm");
+    assert!((1..=4).all(|n| b.slots.held_by(id(n)).is_none()), "all up");
+    assert!(nearest >= ROOM, "{nearest} µm");
+}
+
+/// #12300: once somebody sits, ten to forty people are sent from all sides to the seat's way out, or to points all round it,
+/// and stand where their walks end. The sitter is up in 2 s, past nobody: it comes nearer to none of them than two bodies'
+/// room, or than they already stood to it. Before, its way was chosen by where it ends, and it went past them at 131 to
+/// 300 mm.
+#[test]
+fn i12300_who_gets_up_with_people_all_round_passes_nobody() {
+    let feet = Vec3::new(0, 0, 8_450_000);
+    let round = |k: u64, n: u64, r: i64| {
+        let (s, c) = (k as f64 / n as f64 * std::f64::consts::TAU).sin_cos();
+        let r = (r * 1000) as f64;
+        Vec3::new((c * r) as i64, 0, feet.z + (s * r) as i64)
+    };
+    for (n, r) in [10, 16, 24, 40]
+        .into_iter()
+        .flat_map(|n| [(n, 0), (n, 400), (n, 500), (n, 700)])
+    {
+        let mut from = vec![feet];
+        from.extend((0..n).map(|k| round(k, n, 4_000)));
+        let (mut b, ground) = parted(&[], &from);
+        b.add_place(bench(ground, 0, 8 * M)).unwrap();
+        let mut all = vec![(0, id(12), asks(1, Ask::Sit { thing: id(50) }))];
+        for k in 0..n {
+            worldd::orders::end(&mut b, id(k + 2), "souls:order-cancelled", 0);
+            let to = Ask::Walk {
+                node: ground,
+                point: Some(round(k, n, r)),
+                gait: None,
+            };
+            all.push((40, id(100 + k), asks(k + 2, to)));
+        }
+        let mut walks = Walks::default();
+        let (mut now, mut next) = (0, 1_000);
+        let w = (&mut b, &mut walks);
+        nearest_over(w, (&mut now, &mut next), 800, all);
+        assert_eq!(b.slots.held_by(id(1)), Some(id(50)), "it sits");
+        let seat = Vec3::new(0, 0, 8 * M);
+        let stood = (0..n).map(|k| apart(at(&b, id(k + 2)).1, seat));
+        let stood = stood.min().unwrap();
+        let up = vec![(0, id(14), asks(1, Ask::Rise))];
+        let w = (&mut b, &mut walks);
+        let nearest = nearest_over(w, (&mut now, &mut next), 40, up);
+        let case = format!("{n} sent to {r} mm all round");
+        assert_eq!(b.slots.held_by(id(1)), None, "{case}: up in 2 s");
+        let w = (&mut b, &mut walks);
+        let nearest = nearest.min(nearest_over(w, (&mut now, &mut next), 100, vec![]));
+        println!("#12300 {case}: nearest {nearest} µm, the sitter had {stood}");
+        assert!(nearest >= ROOM.min(stood - 1_000), "{case}: {nearest} µm");
+    }
+}

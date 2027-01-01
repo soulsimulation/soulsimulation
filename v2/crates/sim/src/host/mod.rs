@@ -1847,6 +1847,16 @@ pub(crate) fn near_bodies(
             _ => {}
         }
     }
+    // So with one the world moves onto the floor, whose way may end nearer than it is (#12300).
+    for b in controller.landing_on(node) {
+        let here = Vec3::new(p[0], b.pose.position.y, p[1]);
+        let off = crate::spots::flat(here, controller.kept_off(b, b.pose.position, here));
+        if off < radius
+            && let Err(k) = found.binary_search_by_key(&b.id, |(i, _)| *i)
+        {
+            found.insert(k, (b.id, off));
+        }
+    }
     // Sized once: in a crowd each walker has many near it, every tick.
     let mut out = Vec::with_capacity(found.len());
     for (id, _) in found {
@@ -1854,11 +1864,12 @@ pub(crate) fn near_bodies(
             continue;
         }
         if let Some(b) = controller.body(id) {
+            let asker = |at: Vec3| Vec3::new(p[0], at.y, p[1]);
             // A body held in a slot (seated) is near where the index holds it, its place's point on the floor, not
             // at its slot frame's origin read in the walker's (#6185): [`near_point`], as walkers across a frame see it.
-            out.extend(near_points(controller, b).map(|(end, position)| Near {
+            out.extend(near_points(controller, b).map(|(end, at)| Near {
                 id: b.id,
-                position,
+                position: controller.kept_off(b, at, asker(at)),
                 velocity: b.linear,
                 end,
             }));

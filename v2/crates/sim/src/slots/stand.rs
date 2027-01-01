@@ -292,16 +292,17 @@ impl Slots {
             let (dx, dz) = (i128::from(p.x - q.x), i128::from(p.z - q.z));
             dx * dx + dz * dz < i128::from(r) * i128::from(r)
         };
-        let taken = |p: Vec3| {
-            let most = kept.values().copied().max().unwrap_or(0);
+        let taken_by = |p: Vec3, cap: i64| {
+            let most = kept.values().copied().max().unwrap_or(0).min(cap);
             near.bodies_within(at.floor, [p.x, p.z], most)
                 .iter()
-                .any(|(o, d)| kept.get(o).is_some_and(|r| d < r))
-                || going.iter().any(|(_, q, r)| within(p, *q, *r))
+                .any(|(o, d)| kept.get(o).is_some_and(|r| d < &cap.min(*r)))
+                || going.iter().any(|(_, q, r)| within(p, *q, cap.min(*r)))
                 || others
                     .iter()
                     .any(|(_, q)| within(p, *q, crate::controller::LANDING_ROOM))
         };
+        let taken = |p: Vec3| taken_by(p, i64::MAX);
         // Nor, where it can, in the way into another seat's free place (#6718): within LANDING_ROOM of the line from a
         // place's stand point to a place no one holds, a body standing still refuses a sit there (P4e R1,
         // [`way_taken`]), and one who walked there to sit is left standing beside it. With no point clear of every such
@@ -361,7 +362,34 @@ impl Slots {
         let kept = |q: Vec3| near_way(&held_ways, q);
         let leave = (step_off && !ask && !self.rise_near.contains(&body))
             .then_some((&lines, &kept as &dyn Fn(Vec3) -> bool));
-        let risen = find_rise(&ground, &rise, &taken, Some(&in_way), leave)?;
+        let mut risen = find_rise(&ground, &rise, &taken, Some(&in_way), leave)?;
+        // #12300: nothing stops the world's own move out, so a way that passes somebody gives way to one that passes nobody,
+        // though it ends nearer to them: two bodies' room is enough there.
+        let passes = |to: Vec3| {
+            let reach = crate::spots::flat(here.point, to) + crate::controller::LANDING_ROOM;
+            on_floor_near(c, at, body, here.point, reach).any(|p| {
+                // One who is that near already, and whom the way only leads away from, is not passed.
+                let now = crate::spots::flat(here.point, p);
+                crate::spots::to_segment(p, here.point, to)
+                    < now.min(crate::controller::LANDING_ROOM)
+            })
+        };
+        let moves_to = match risen {
+            Some(Risen::Steps { to, way: true } | Risen::Climbs(to)) => Some(to),
+            _ => None,
+        };
+        if let Some((_, kept)) = leave
+            && !rise.holds
+            && moves_to.is_some_and(passes)
+        {
+            let close = |p: Vec3| taken_by(p, crate::controller::LANDING_ROOM);
+            let clear = Climb::of(&ground, here, &rise.around.own, &|_| false, build);
+            let tried = std::cell::Cell::new(0);
+            let to = rise_clear(&ground, &rise, &clear, &close, Some(&in_way), kept, &tried)?;
+            if let Some(to) = to {
+                risen = Some(Risen::Steps { to, way: true });
+            }
+        }
         if !ask {
             self.rise_lines = lines.get();
         }
@@ -539,4 +567,22 @@ impl Slots {
             }
         }
     }
+}
+
+/// Every body but `body` that stands on the floor of seat `at` itself, in no place, on the level under the seat and within
+/// `reach` of `p`: where.
+fn on_floor_near(
+    c: &Controller,
+    at: &PlaceAt,
+    body: Id,
+    p: Vec3,
+    reach: i64,
+) -> impl Iterator<Item = Vec3> {
+    let (node, level) = (at.floor, at.point.y - at.place.height);
+    (c.near().bodies_within(node, [p.x, p.z], reach).into_iter())
+        .filter(move |(o, _)| *o != body)
+        .filter_map(|(o, _)| c.body(o))
+        .filter(move |b| b.pose.frame.slot.is_none() && b.pose.frame.node == node)
+        .filter(move |b| (b.pose.position.y - level).abs() < skills::route::LEVEL)
+        .map(|b| b.pose.position)
 }

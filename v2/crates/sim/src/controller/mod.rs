@@ -752,6 +752,9 @@ pub struct Controller {
     /// Bodies in a slot (a seat, B3): no mover, so a tick never visits them, unless their input changed (`woken`).
     rested: BTreeMap<Id, Slot>,
     woken: BTreeSet<Id>,
+    /// Every body the world may be moving out of a place it held, onto a floor ([`Controller::landing`]): none is missing,
+    /// and those that arrived go at the next step. Few at any time, so the near of each walker asks only them.
+    landers: BTreeSet<Id>,
     /// The last driver number given.
     drivers: Driver,
     log: Vec<Logged>,
@@ -1655,6 +1658,7 @@ impl Controller {
             .flatten();
         self.carry(body, track)?;
         self.slot(body)?.out_to = lands;
+        self.landers.insert(body);
         Ok(())
     }
 
@@ -1664,7 +1668,9 @@ impl Controller {
     /// it crosses a link or glides to land.
     pub fn recarry(&mut self, body: Id, track: Track) -> R<()> {
         self.unheld(body)?;
-        self.carry(body, track)
+        self.carry(body, track)?;
+        self.landers.insert(body);
+        Ok(())
     }
 
     /// Glides `body` through `via` to `g` ([`Controller::glide_along`]) in place of the world's own carry or held glide
@@ -1958,6 +1964,7 @@ impl Controller {
         s.glide = Some((g, s.moved.pose.position));
         s.glide_via = Vec::new();
         s.glide_paced = false;
+        self.landers.insert(body);
         Ok(())
     }
 
@@ -1996,13 +2003,39 @@ impl Controller {
     /// off its seat still stands where it sat and one climbing out is on its way, so one choosing where to stand keeps
     /// its room from where they are going. A glide into a seat lands nowhere: it is not one.
     pub fn landings(&self) -> impl Iterator<Item = (Id, Id, Vec3)> + '_ {
-        self.bodies.iter().filter_map(|(id, s)| {
-            if let Some((g, _)) = &s.glide {
-                return g.land.map(|node| (*id, node, g.to));
+        let lands = |(id, s): (&Id, &Slot)| lands(s).map(|(node, to)| (*id, node, to));
+        self.bodies.iter().filter_map(lands)
+    }
+
+    /// Where the world is moving `body` out of a place it held (a glide off a seat, a step down, a climb out), onto a floor:
+    /// the node and its end there, as [`Controller::landings`] has it. Not a body stepping aside on the floor: it is
+    /// guarded at every step, and a walker may come as near to it as to any other.
+    pub fn landing(&self, body: Id) -> Option<(Id, Vec3)> {
+        // Few are at any time: most of those asked about are looked for no further.
+        lands(self.bodies.get(self.landers.get(&body)?)?)
+    }
+
+    /// Who the world moves out of a place onto floor `node` now from a point on it, in id order.
+    pub(crate) fn landing_on(&self, node: Id) -> impl Iterator<Item = &Moved> {
+        (self.landers.iter())
+            .filter_map(|id| self.bodies.get(id))
+            .filter(move |s| {
+                lands(s).is_some_and(|(on, _)| on == node) && s.moved.pose.frame.slot.is_none()
+            })
+            .map(|s| &s.moved)
+            .filter(move |b| b.pose.frame.node == node)
+    }
+
+    /// Where others keep off `b`, who is at `at`, as seen from `p` (one frame): `at`; or, while the world itself moves it
+    /// onto the floor it is on ([`Controller::landing`]), the point of what is left of that way nearest to `p` (#12300).
+    /// Nothing stops that move, so whoever stepped onto its way would be passed through.
+    pub fn kept_off(&self, b: &Moved, at: Vec3, p: Vec3) -> Vec3 {
+        match self.landing(b.id) {
+            Some((node, to)) if b.pose.frame.slot.is_none() && node == b.pose.frame.node => {
+                crate::spots::on_segment(p, at, to)
             }
-            let t = s.track.as_ref().filter(|t| t.link.is_none())?;
-            Some((*id, t.to, t.arrive.or_else(|| t.line.last().copied())?))
-        })
+            _ => at,
+        }
     }
 
     /// Actual destinations now, including replacements since the last step.
@@ -2491,6 +2524,9 @@ impl Controller {
         tree: Option<&replica::tree::Tree>,
     ) -> Stepped {
         let mut out = Stepped::default();
+        let bodies = &self.bodies;
+        self.landers
+            .retain(|id| bodies.get(id).is_some_and(|s| lands(s).is_some()));
         for id in std::mem::take(&mut self.woken) {
             if let Some(s) = self.rested.get_mut(&id) {
                 // A body moving over between places of its thing glides in its slot's frame (#7265), visited each tick
@@ -2910,6 +2946,15 @@ pub const LANDING_WAIT: u32 = 40;
 /// a carry back where the point it began at is free, comes first where it can. Then it lands on its track's end, a
 /// point on the surface, and is stepped out of any body's room ([`Controller::landed_by_bound`]).
 pub const HOLD_MAX: u32 = 320;
+
+/// The node and the point the world's own move of a body ends at on a floor ([`Controller::landings`]).
+fn lands(s: &Slot) -> Option<(Id, Vec3)> {
+    if let Some((g, _)) = &s.glide {
+        return g.land.map(|node| (node, g.to));
+    }
+    let t = s.track.as_ref().filter(|t| t.link.is_none())?;
+    Some((t.to, t.arrive.or_else(|| t.line.last().copied())?))
+}
 
 /// The most bodies one thread steps at a time in [`Controller::step_on`].
 const BODIES: usize = 256;
