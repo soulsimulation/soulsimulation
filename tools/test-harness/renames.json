@@ -1951,6 +1951,8 @@
     {"step": "V4-web", "file": "apps/web/src/ride-carriers.test.ts", "removed": true, "reason": "Moved, not deleted: it runs as apps/web/src/things/ride-carriers.test.ts in another suite", "pr": "#12300"},
     {"step": "V4-web", "file": "apps/web/src/riders.test.ts", "removed": true, "reason": "Moved, not deleted: it runs as apps/web/src/things/riders.test.ts in another suite", "pr": "#12300"},
     {"step": "V4-web", "file": "apps/web/src/seat-survey.test.ts", "removed": true, "reason": "Moved, not deleted: it runs as apps/web/src/things/seat-survey.test.ts in another suite", "pr": "#12300"},
-    {"step": "V4-web", "file": "apps/web/src/singing-score.test.ts", "removed": true, "reason": "Moved, not deleted: it runs as apps/web/src/people/singing-score.test.ts in another suite", "pr": "#12300"}
+    {"step": "V4-web", "file": "apps/web/src/singing-score.test.ts", "removed": true, "reason": "Moved, not deleted: it runs as apps/web/src/people/singing-score.test.ts in another suite", "pr": "#12300"},
+    {"step": "V3-client-cli", "from": "failed SSE leaves long-poll available, and cleanup closes stalled connections", "removed": true, "reason": "The HTTP fault proxy it tested had no user left; day-soak cuts the network with the drop gate beside it, whose test stays", "pr": "#12300"},
+    {"step": "V3-client-cli", "file": "tools/client-eval/harness/kit.test.mjs", "removed": true, "reason": "Moved, not deleted: the harness kit measures the client alone, and the kit with this same test lives in soulsimulation/soul", "pr": "#12300"}
   ]
 }
