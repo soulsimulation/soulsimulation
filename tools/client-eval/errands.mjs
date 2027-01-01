@@ -209,19 +209,16 @@ export function preflight(model) {
   return r.status === 0 ? { ok: true } : { ok: false, why: said || `exit ${r.status}` };
 }
 
-/** The environment of the run. Its episode worlds stay up on a loaded host: a world whose main thread is stuck 10 s
- *  (SIM_HANG_KILL_MS) or black 60 s (SIM_LOAD_BLACK_MS) ends itself for a launcher an episode world does not have, and the
- *  episode then measures a dead world. A live seat runs clean, as tools/playtest/eval/live.sh runs it (#1688's allowlist,
- *  the isolated config), with those two settings passed through. */
+/** The environment of the run. A live seat runs clean, as tools/playtest/eval/live.sh runs it (#1688's allowlist, the
+ *  isolated config). */
 export function episodeEnv(env, live) {
-  const worlds = { SIM_HANG_KILL_MS: env.SIM_HANG_KILL_MS || '120000', SIM_LOAD_BLACK_MS: env.SIM_LOAD_BLACK_MS || '900000' };
-  if (!live) return { ...env, ...worlds };
+  if (!live) return { ...env };
   // what is measured passes through too (souls#7212): the client the seat runs (SOUL_CLIENT_SRC, SOUL_CLIENT_FILE), its
   // library and the engine build the worlds run (SOULS_REPLICA_PKG, V2_BIN); a run that drops them measures the old copy
   const keep = Object.fromEntries(['HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'TERM', 'SOUL_CLIENT_SRC', 'SOUL_CLIENT_FILE', 'SOULS_REPLICA_PKG', 'V2_BIN']
     .filter((k) => env[k] != null).map((k) => [k, env[k]]));
   // no CLAUDE_CONFIG_DIR: each seat's app runs in a home of its own (#8238)
-  return { LANG: 'en_US.UTF-8', TERM: 'dumb', ...keep, ...worlds };
+  return { LANG: 'en_US.UTF-8', TERM: 'dumb', ...keep };
 }
 
 /** `--engine v2`: the episodes run on the new engine (soul-eval.mjs --engine v2), each on its own run.sh world; else the
