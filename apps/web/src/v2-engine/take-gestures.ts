@@ -4,7 +4,7 @@
 
 import type { Alongside } from '../people/hanging.ts';
 import { recordedConsumeMove, type ConsumeMove } from '../people/held-entry.ts';
-import { ONE_HAND_GESTURES } from '../people/one-hand-gestures.ts';
+import { HANGS_BY_HANDS, ONE_HAND_GESTURES } from '../people/one-hand-gestures.ts';
 import { OWN_LOOPS, OWN_ONCE, commonMove, keepOwn, ownActivity, ownDrawing } from '../things/own-drawings.ts';
 import { JUGGLE, juggleThrows, juggleTimes, type JuggleV1 } from '../things/items/juggle-pattern.ts';
 import { RISE_LEAN } from '../people/seat-transition.ts';
@@ -169,7 +169,7 @@ export function gestureFrom(move: { name: string; start: number; ends: readonly 
   const point: Gesture['point'] = activity === 'point' && hands.length === 1 && move.target && toward?.every(Number.isFinite)
     ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', ends: [...move.ends], ...(move.contact ? { contact: move.contact } : {}) } : undefined;
   const hand = hands.length === 1 ? hands[0] === 'souls:hand-left' ? 'left' : 'right' : undefined;
-  const meets: Gesture['meets'] = activity && !hold && PAIRED.has(activity) && move.target ? { contact: move.ends[0], leaves: secondOf(move.ends) ?? move.ends[0], end: last } : undefined;
+  const meets: Gesture['meets'] = activity && !hold && (PAIRED.has(activity) || HANGS_BY_HANDS.has(activity)) && move.target ? { contact: move.ends[0], leaves: secondOf(move.ends) ?? move.ends[0], end: last } : undefined;
   return { ...(move.name.split(':').at(-1)?.split('@')[0] === 'swing' ? { swing: true as const } : {}), ...(press ? { press } : {}), ...(point ? { point } : {}), ...(meets ? { meets } : {}), ...(hand ? { hand } : {}), start: move.start, end, activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward: [...toward] as [number, number] | [number, number, number] } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
 }
 
@@ -185,8 +185,10 @@ export function reachAt(at: number, touch: [number, number, number], slot: numbe
   return { start: at - REACH_IN, end: at + REACH_HOLD + REACH_OUT, activity: REACH, touch, ...(shape ? { shape } : {}), ...(slot !== null ? { slot } : {}), ...(given ? { given } : {}) };
 }
 /** Adds a gesture in the order of its start (a reach starts before the moment the part with it was read). Of a move and a
- *  reach that start at one moment the reach is the later, whichever is read first: the hand must be at its thing. */
+ *  reach that start at one moment the reach is the later, whichever is read first: the hand must be at its thing.
+ *  #12300: one who hangs by its hands meets the point its move touches, also while it lets go. */
 export function addGesture(gestures: Gesture[], g: Gesture): void {
+  if (g.meets && g.touch && g.activity && HANGS_BY_HANDS.has(g.activity)) g.meets.at = [g.touch[0] / 1000, g.touch[2] / 1000, g.touch[1] / 1000];
   let i = gestures.length;
   const later = (x: Gesture) => x.start > g.start || (x.start === g.start && x.activity === REACH && g.activity !== REACH);
   while (i > 0 && later(gestures[i - 1])) i--;

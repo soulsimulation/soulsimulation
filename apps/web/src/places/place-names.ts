@@ -53,7 +53,7 @@ const POSES:Record<string,string>={sit:'Sitting',walk:'Walking',idle:'Standing a
  'climb-up':'Climbing','climb-down':'Climbing down',
  /* trial of 0.137: each gesture the new engine's body plays (v2-engine/take-gestures.ts), so its label is what it does */
  hug:'Hugging',handshake:'Shaking hands','high-five':'High-fiving','fist-bump':'Fist-bumping',stargaze:'Stargazing','jumping-jacks':'Doing jumping jacks',
- pushups:'Doing push-ups',situps:'Doing sit-ups',bow:'Bowing',clap:'Clapping',nod:'Nodding','shake-head':'Shaking their head',
+ pushups:'Doing push-ups',situps:'Doing sit-ups','pull-ups':'Doing pull-ups',bow:'Bowing',clap:'Clapping',nod:'Nodding','shake-head':'Shaking their head',
  cheer:'Cheering',point:'Pointing',jump:'Jumping',shrug:'Shrugging','look-around':'Looking around',slump:'Slumping',look:'Looking',
  touch:'Touching','drink-at':'Drinking',operate:'Pressing',sing:'Singing','tell-story':'Telling a story'};
 /** Doings that only say the body's posture (the server's idle doing, and the new engine's card words: doing.ts `doingOf`);

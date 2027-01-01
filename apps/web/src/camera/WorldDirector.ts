@@ -218,10 +218,10 @@ const TIER2: Record<string, { label: string; why: string; phase: string }> = {
   going: { label: 'going', why: 'going to a thing', phase: 'walking' },
 };
 /** #10945: what Souls do with things and on ladders, by the activity it is drawn with. AT_LENGTH goes on for a while (pouring,
- *  filling, rowing, lifting weights, a world's own movement that repeats); HANDS is one short move (a push, a pull, a touch,
+ *  filling, rowing, lifting weights, pull-ups, a world's own movement that repeats); HANDS is one short move (a push, a pull, a touch,
  *  taking and putting down, a step up a ladder, a world's own movement played once), HANDS_LINGER s of rest between two of
  *  them counted in. */
-const AT_LENGTH = /^(clip:.+|own-loop:\d+|row|lift-weights)$/, HANDS = /^(operate|touch|reach|climb-up|climb-down|keys:.+|own-once:\d+)$/;
+const AT_LENGTH = /^(clip:.+|own-loop:\d+|row|lift-weights|pull-ups)$/, HANDS = /^(operate|touch|reach|climb-up|climb-down|keys:.+|own-once:\d+)$/;
 export const HANDS_LINGER = 5;
 /** #12035: an act that has gone on so long with nothing new to it, s, is shown as a still scene is: STILL_HOLD s from one side; then somebody else who is at
  *  something, or another side; and for one who is alone at it a short look elsewhere after two of those. */

@@ -3,19 +3,18 @@
   "kind": "eden:pull_up_bar",
   "owner": "thing",
   "points": {
-    "under": { "role": "stand", "at_mm": [0, 0, 450], "yaw_mdeg": 180000 },
-    "bar": { "role": "grip", "at_mm": [0, 2200, 0] }
+    "under": { "role": "stand", "at_mm": [0, 0, 200], "yaw_mdeg": 180000 },
+    "bar": { "role": "contact", "at_mm": [0, 2200, 0] }
   },
   "geometry": { "bounds_mm": [1400, 2300, 200] },
   "forms": {
     "pull_up": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "hand", "free": true }],
+      "needs": [{ "need": "hand", "empty": true, "says": "put_down_first" }],
       "steps": [
         { "step": "walk_to", "point": "under" },
-        { "step": "move", "move": "press", "at": "bar" },
-        { "step": "wait", "us": 20000000 }
+        { "step": "move", "move": "pull_up", "at": "bar" }
       ],
       "effects": []
     }
@@ -28,6 +27,7 @@
   },
   "text": {
     "card": "An outdoor pull-up bar at 2.2 m: hang from it and pull yourself up.",
+    "put_down_first": "Put down what you hold first: the bar takes both hands.",
     "gym": "gym",
     "chin_up_bar": "chin up bar",
     "exercise": "exercise",

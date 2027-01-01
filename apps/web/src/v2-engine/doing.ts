@@ -15,7 +15,7 @@ const WALKING_US = 1_000_000;
  *  said "Seated" for a rider standing in a balloon's basket and "Standing" for a dancer. */
 export const DOING = {
   sit: 'sitting', 'sit-ground': 'sitting', 'get-down': 'sitting', lie: 'lying down', 'lie-ground': 'lying down', 'lay-down': 'lying down', 'kneel-ground': 'kneeling', ride: 'riding', 'climb-up': 'climbing', 'climb-down': 'climbing down', dance: 'dancing', read: 'reading', 'jumping-jacks': 'exercising',
-  pushups: 'exercising', situps: 'exercising', yoga: 'doing yoga', stretch: 'stretching',
+  pushups: 'exercising', situps: 'exercising', 'pull-ups': 'exercising', yoga: 'doing yoga', stretch: 'stretching',
 } as const;
 
 /** #10147: a load that a body has its hands on, as the world's record of the holds says it (carry-page.ts `loadOf`): what it is
