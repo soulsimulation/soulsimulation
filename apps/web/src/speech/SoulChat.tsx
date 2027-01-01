@@ -1,4 +1,4 @@
-import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type CSSProperties} from 'react';
+import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type CSSProperties,type ReactNode} from 'react';
 import {requestBroadcast} from '../souls/follow-soul-request.ts';
 import {COLOURS,soulColours} from '../souls/soul-colours.ts';
 import {loadAlone} from '../start/quietly.ts';
@@ -79,7 +79,7 @@ export function SoulChat({log,version,tick,colours,worldName,handle,poseOf,entit
    <header className="chat-head"><b>Soul chat</b><span>{worldName}</span>{!air&&<button type="button" className="chat-talk" aria-pressed={talk} title={talk?'Show what Souls do, too':'Only what is said'} onClick={()=>talkOnly(!talk)}>Talk only</button>}{!air&&<button type="button" className="chat-close" aria-label="Close Soul chat" title="Close" onClick={()=>{if(calm)watchCalmly(false);openChat(false);}}>×</button>}</header>
    <div className="chat-list" ref={list} onScroll={onScroll} tabIndex={air?undefined:0} role="log" aria-live="off" aria-label="Lines, newest last">
     <Roster here={here} press={press}/>
-    <div className="chat-rows">{groups.length?groups.map(g=><Group key={g.key} g={g} colour={colours.get(g.soulId)??soulColours.liked(g.soulId)} lit={g.lines.find(r=>lit.has(r.key))?.key??null} full={full} fresh={now-g.lines.at(-1)!.at<4_000} press={press}/>):<p className="chat-empty">Nobody is talking just now.</p>}</div>
+    <div className="chat-rows">{groups.length?groups.map((g,i)=><Group key={g.key} g={g} near={g.kind==='did'&&g.place===(groups[i-1]?.place??null)} colour={(g.lines[0]!.who?[...g.lines[0]!.who,...(g.lines[0]!.to?[g.lines[0]!.to]:[])].map(w=>w.id):[g.soulId]).map(id=>colours.get(id)??soulColours.liked(id)).join('|')} lit={g.lines.find(r=>lit.has(r.key))?.key??null} full={full} fresh={now-g.lines.at(-1)!.at<4_000} press={press}/>):<p className="chat-empty">Nobody is talking just now.</p>}</div>
    </div>
    {(held||note)&&<p className="chat-foot" role="status">{note&&<span>{note}</span>}{held&&<button type="button" onClick={()=>toAutomatic(handle)}>Back to automatic</button>}</p>}
    {unread>0&&!air&&<button type="button" className="chat-new" onClick={jump}>{unread} new line{unread===1?'':'s'} ↓</button>}
@@ -96,11 +96,11 @@ function Roster({here,press}:{here:readonly Here[];press:Press}){
 }
 
 type Press={follow:(id:string)=>void;look:(r:ChatRow)=>void;place:(p:Point|null|undefined)=>void;unfold:(key:string)=>void;whole:(key:string)=>void};
-const sameGroup=(a:{g:ChatGroup;colour:string;lit:string|null;full:ReadonlySet<string>;fresh:boolean;press:Press},b:typeof a)=>a.colour===b.colour&&a.lit===b.lit&&a.full===b.full&&a.fresh===b.fresh&&a.g.more===b.g.more&&a.g.place===b.g.place&&a.g.name===b.g.name&&a.g.lines.length===b.g.lines.length&&a.g.lines.at(-1)===b.g.lines.at(-1)&&a.g.size===b.g.size;
-const Group=memo(function Group({g,colour,lit,full,press}:{g:ChatGroup;colour:string;lit:string|null;full:ReadonlySet<string>;fresh:boolean;press:Press}){
+const sameGroup=(a:{g:ChatGroup;colour:string;lit:string|null;full:ReadonlySet<string>;fresh:boolean;near:boolean;press:Press},b:typeof a)=>a.colour===b.colour&&a.near===b.near&&a.lit===b.lit&&a.full===b.full&&a.fresh===b.fresh&&a.g.more===b.g.more&&a.g.place===b.g.place&&a.g.name===b.g.name&&a.g.lines.length===b.g.lines.length&&a.g.lines.at(-1)===b.g.lines.at(-1)&&a.g.size===b.g.size;
+const Group=memo(function Group({g,colour,near,lit,full,press}:{g:ChatGroup;/** Of something done: one for each name in it. */colour:string;/** Something done where the line above is from: its place is not said again. */near:boolean;lit:string|null;full:ReadonlySet<string>;fresh:boolean;press:Press}){
  const style={'--soul':colour} as CSSProperties;
  if(g.kind==='came')return <p className="chat-came" style={style}><span><button type="button" onClick={()=>press.follow(g.soulId)}><bdi>{g.name}</bdi></button> came to the world</span><time>{clock(g.at)}</time></p>;
- if(g.kind==='did')return <Did r={g.lines[0]!} place={g.place} press={press}/>;
+ if(g.kind==='did')return <Did r={g.lines[0]!} place={near?null:g.place} colours={colour.split('|')} press={press}/>;
  const line=(r:ChatRow)=>{const cut=full.has(r.key)?null:shortLine(r.text);
   return <p key={r.key} className={`chat-line${lit===r.key?' lit':''}`} dir="auto" onClick={()=>{if(!String(getSelection()??''))press.look(r);}} data-look="">{cut??r.text}{cut&&<button type="button" className="chat-more" onClick={e=>{e.stopPropagation();press.whole(r.key);}}>all of it</button>}</p>;};
  return <article className="chat-group" style={style}>
@@ -111,12 +111,16 @@ const Group=memo(function Group({g,colour,lit,full,press}:{g:ChatGroup;colour:st
  </article>;
 },sameGroup);
 
+/** Words that lead somewhere, within a line: they wrap as words do, which a button's cannot. */
+function Way({className,label,style,go,children}:{className:string;label?:string;style?:CSSProperties;go:()=>void;children:ReactNode}){
+ return <span role="button" tabIndex={0} className={`chat-way ${className}`} aria-label={label} style={style} onClick={go} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}}}>{children}</span>;
+}
 /** Something done: quiet, in a line of its own. The names, the words and the place each lead there. */
-function Did({r,place,press}:{r:ChatRow;place:string|null;press:Press}){
- const name=(s:{id:string;name:string})=><button type="button" className="chat-did-who" aria-label={`Follow ${s.name}`} style={{'--soul':soulColours.liked(s.id)} as CSSProperties} onClick={()=>press.follow(s.id)}><bdi>{s.name}</bdi></button>;
+function Did({r,place,colours,press}:{r:ChatRow;place:string|null;colours:readonly string[];press:Press}){
  const who=r.who??[],where=r.thing?{name:r.thing.name,p:r.thing.p??r.p}:place?{name:place,p:r.p}:null;
- return <p className="chat-did" dir="auto">{!r.over&&<>{nameParts(who).map(({who:s,before})=><span key={s.id}>{before}{name(s)}</span>)}{restWords(who.length)} </>}
-  <button type="button" className="chat-did-what" onClick={()=>press.look(r)}>{didWords(r)}</button>{r.to&&<> {name(r.to)}</>}{where&&<span className="chat-did-where"> · <button type="button" onClick={()=>press.place(where.p)}>{where.name}</button></span>}</p>;
+ const name=(s:{id:string;name:string},i:number)=><Way className="chat-did-who" label={`Follow ${s.name}`} style={{'--soul':colours[i]} as CSSProperties} go={()=>press.follow(s.id)}><bdi>{s.name}</bdi></Way>;
+ return <p className="chat-did" dir="auto">{!r.over&&<>{nameParts(who).map(({who:s,before},i)=><span key={s.id}>{before}{name(s,i)}</span>)}{restWords(who.length)} </>}
+  <Way className="chat-did-what" go={()=>press.look(r)}>{didWords(r)}</Way>{r.to&&<> {name(r.to,who.length)}</>}{where&&<span className="chat-did-where">{'\u00a0· '}<Way className="" go={()=>press.place(where.p)}>{where.name}</Way></span>}</p>;
 }
 
 /** The calm view: the page's own things are gone (SoulChat.css), the pointer too while it rests. Whoever drags, scrolls or presses a key has the
@@ -125,7 +129,7 @@ function Did({r,place,press}:{r:ChatRow;place:string|null;press:Press}){
 export function Calm({cameraMode,handle}:{cameraMode:string|undefined;handle:WorldViewerHandle|null}){
  const {air}=useChatView(),touched=useRef(performance.now()),now=useRef({cameraMode,handle});now.current={cameraMode,handle};
  const [awake,setAwake]=useState(false);
- useLayoutEffect(()=>{const c=document.documentElement.classList;c.add('calm-view');return()=>c.remove('calm-view','calm-rests');},[]);
+ useLayoutEffect(()=>{const c=document.documentElement.classList;c.add('calm-view');c.toggle('on-air',air);return()=>c.remove('calm-view','calm-rests','on-air');},[air]);
  useEffect(()=>{
   const c=document.documentElement.classList;let rest:ReturnType<typeof setTimeout>|undefined;
   const moved=(e:Event)=>{if(!(e instanceof PointerEvent)||e.type==='pointerdown'||e.buttons)touched.current=performance.now();c.remove('calm-rests');setAwake(true);clearTimeout(rest);rest=setTimeout(()=>{c.add('calm-rests');setAwake(false);},POINTER_MS);};

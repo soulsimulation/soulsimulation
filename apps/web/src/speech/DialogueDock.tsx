@@ -46,7 +46,7 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf,wo
  const now=Date.now(),shownTick=state?.shownTick??null;
  const held=active&&shownTick!==null&&!state?.loading&&!state?.unavailableReason;
  // whoever has talked up to the picture's moment, newest first: one colour each, in the chat and in the subtitles
- const talkers=chat.open?[...new Set(store.chat.rows.filter(r=>!held||r.tick<=shownTick!).map(r=>r.soulId).reverse())].join('\n'):'',chatColour=useMemo(()=>talkers?chatColours(talkers.split('\n')):undefined,[talkers]);
+ const talkers=chat.open?[...new Set(store.chat.rows.filter(r=>r.kind==='said'&&(!held||r.tick<=shownTick!)).map(r=>r.soulId).reverse())].join('\n'):'',chatColour=useMemo(()=>talkers?chatColours(talkers.split('\n')):undefined,[talkers]);
  // what is done is kept while the chat is open, and on air while it is closed too: whoever opens it there finds what went on
  const logs=active&&(chat.open||chat.air),[,drawLog]=useState(0),logRead=useRef<()=>{tick:number;bodies:readonly LogBody[]}|null>(()=>null);
  logRead.current=()=>{const b=held&&state?.presentation==='live'?bodies():null;return b&&{tick:shownTick!,bodies:b};};

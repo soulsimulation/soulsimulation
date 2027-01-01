@@ -38,10 +38,12 @@ html.soul-chat-open.calm-view{background:#0f100e}
 .chat-did{margin:0 0 .85em;color:var(--dim);overflow-wrap:anywhere}
 .chat-did+.chat-did{margin-top:-.45em}
 .chat-did bdi{color:color-mix(in srgb,var(--soul) 78%,var(--dim))}
-.human-world .soul-chat :is(.chat-did,.chat-came) button,.human-world .soul-chat button.chat-place{display:inline;min-height:0;border:0;padding:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.human-world .soul-chat .chat-came button,.human-world .soul-chat button.chat-place{display:inline;min-height:0;border:0;padding:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .human-world .soul-chat button.chat-place{flex:0 1 auto;min-width:0;text-align:right;white-space:nowrap}
-.human-world .soul-chat :is(.chat-did,.chat-came) button:hover,.human-world .soul-chat button.chat-place:hover{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
-.chat-did-what:hover,.chat-did-where button:hover,.chat-place:hover{color:var(--fg)}
+.human-world .soul-chat .chat-came button:hover,.chat-way:hover,.human-world .soul-chat button.chat-place:hover{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.chat-way{cursor:pointer}
+.chat-way:focus-visible{outline:2px solid #6fd6a8;outline-offset:1px;border-radius:2px}
+.chat-did-what:hover,.chat-did-where .chat-way:hover,.chat-place:hover{color:var(--fg)}
 .chat-foot{display:flex;flex-wrap:wrap;gap:.2em 1em;margin:0;padding:.6em 1.1em .8em;border-top:1px solid var(--line);color:var(--dim)}
 .human-world .soul-chat .chat-foot button{min-height:0;border:0;padding:0;background:none;color:var(--fg);font:inherit;cursor:pointer}
 .human-world .soul-chat .chat-foot button:hover{text-decoration:underline;text-underline-offset:3px}
@@ -68,11 +70,12 @@ html.soul-chat-open:has(.soul-chat.air){--soul-chat:25vw}
 .soul-chat.air .chat-list{scrollbar-width:none}
 .soul-chat.air .chat-meta,.soul-chat.air .chat-came time,.soul-chat.air .chat-more,.soul-chat.air .chat-here h3{font-size:.88em}
 
-/* the calm view: the picture and the chat. What covers the world until it is drawn stays */
+/* the calm view: the picture, its subtitles and the chat; on air no names over the heads either (the subtitles say who speaks). What covers the world until it is drawn stays */
 html.calm-view .human-world>*:not(.world-scene,.subtitles,.soul-chat,.calm-leave,:has(.viewer-arrival)),
 html.calm-view .world-viewer>*:not(.world-viewport),
 html.calm-view .world-viewport>:is(.world-link-note,.world-scenery-note,.world-place-card,.world-selection-info),
-html.calm-view :is(.ap-dialog,.ap-lines,.part-missing,.part-retry-float,.touch-hints,.time-panel,.navbar-popover,.viewer-follow-hint){display:none!important}
+html.calm-view.on-air .world-labels,
+html.calm-view :is(.conversation-marker,.ap-dialog,.ap-lines,.part-missing,.part-retry-float,.touch-hints,.time-panel,.navbar-popover,.viewer-follow-hint){display:none!important}
 html.calm-rests,html.calm-rests *{cursor:none!important}
 .human-world .calm-leave{position:absolute;z-index:9;top:calc(14px + var(--sa-t));left:calc(16px + var(--sa-l));border:0;background:#131411cc;color:#e9e9e1;border-radius:999px;padding:7px 15px}
 .human-world .calm-leave[hidden]{display:none}

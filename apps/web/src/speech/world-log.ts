@@ -58,7 +58,7 @@ export function jointWords(kind:string,card:string|null):{do:string;noun:string}
  const k=plain(kind),bare=spaced(k).replace(/^play /,''),noun=bare.replace(/ (together|to each other)$/,'');
  if(/_(together|to_each_other)$/.test(k))return {do:bare,noun};
  const words=activityWords(k.replaceAll('_','-'));if(/^[A-Z][a-z-]+ing\b/.test(words))return {do:`are ${words[0]!.toLowerCase()}${words.slice(1)}`,noun};
- return {do:new RegExp(`^an? ${bare}\\b`,'i').test(card??'')?`started ${a(bare)}`:`started: ${bare}`,noun};
+ return {do:/ an? /.test(bare)?bare:new RegExp(`^an? ${bare}\\b`,'i').test(card??'')?`started ${a(bare)}`:`started: ${bare}`,noun};
 }
 /** A thing as people call it: the name its maker or the page has for it, else its kind's words. */
 export function thingName(n:{kind:string;placeName?:string|null;name?:string|null}):string|null{
