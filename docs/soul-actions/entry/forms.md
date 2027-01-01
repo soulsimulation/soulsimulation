@@ -180,7 +180,8 @@ A form owned by a body's family or a kind of ground is written the same way (`ow
   `"per": "parent"`; a thing under no parent counts alone; a refusal is `already_linked` with `on`, the things that hold
   the actor, so moving a vote is taking it back there first), `not_in_hand` (this thing is in nobody's hand, else
   `in_hand`; the actor's own hold names `put` as the fix: a lantern is set down before its wick is worked), `room`
-  (no parameters: every amount the form's transfers move has room where it lands, else `no_room`; only on a form with a
+  (no parameters: every amount the form's transfers move has room where it lands, else `no_room`, but what is full
+  already is done, not refused, [steps-and-effects.md](steps-and-effects.md); only on a form with a
   `transfer`), `enough` (no parameters: every amount the form's transfers ask is there to give at the source, else
   `not_enough`, so a pitcher asked for more than it holds refuses rather than pouring less), `sum` (below). A range
   need also takes a `timed` field.
