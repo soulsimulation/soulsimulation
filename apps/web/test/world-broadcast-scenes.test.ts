@@ -309,3 +309,25 @@ test('within a scene followed: who speaks beside those who do something together
   b.cutClock = now - 9; assert.equal(s.beside(['ada'], on, now), 'bo'); b.speaking = new Map(); assert.equal(s.beside(['ada'], on, now + 8), 'bo', 'a whole turn'); b.cutClock = now + 11; assert.equal(s.beside(['ada'], on, now + 12), 'bo', 'a new angle has just come'); assert.equal(s.beside(['ada'], on, now + 16), null);
   w.close();
 });
+test('#12300: one of a followed scene goes up to another floor: no picture is of people on both, and a plain view with nobody of it in sight is never taken', async () => {
+  const w = await open(); w.play(30); const s = stayOf(w) as SceneStay, inner = w.b as unknown as { choice: { focus: string; members: string[] }; rendered: { reach(a: number[], b: number[]): number } };
+  const on = s.staying!; assert.ok(on.auto, 'it follows one by itself');
+  const [focus, other] = [on.focus, inner.choice.members.find((m) => m !== on.focus)!]; assert.ok(other, 'of two');
+  w.frame[other]!.p = [w.frame[other]!.p[0], 3.2, w.frame[other]!.p[2]]; w.play(1);
+  assert.deepEqual(inner.choice.members, [inner.choice.focus], 'only who is on the floor of the one it is about');
+  w.frame[other]!.p = [w.frame[other]!.p[0], 0, w.frame[other]!.p[2]]; w.play(1); assert.equal(inner.choice.members.length, 2, 'both again');
+  const choice = { ...inner.choice, focus } as never, plain = () => { on.view = null; on.sought = -Infinity; return s.plainShot(choice, w.frame, w.now(), drawn); };
+  assert.ok(plain(), 'in the open there is one'); const open_ = (s as unknown as { open: unknown }); const was = open_.open; open_.open = () => false;
+  assert.equal(plain(), null, 'everybody hidden from everywhere: none'); open_.open = was; w.close();
+});
+test('#12300: with its people hidden from everywhere the scene is given up, and until then no picture is cut away before it has stood 3 s', async () => {
+  const w = await open(); w.play(30); const id = (stayOf(w) as SceneStay).staying!.id, people = (w.b as unknown as { choice: { members: string[] } }).choice.members;
+  const box = new Group(); for (const m of people) { const b = new Mesh(new BoxGeometry(.9, 5, .9), new MeshBasicMaterial({ side: 2 })); b.position.set(w.frame[m]!.p[0], 2, w.frame[m]!.p[2]); box.add(b); }
+  box.updateMatrixWorld(true); drawn[0]!.add(box);
+  try {
+    const rows = w.play(25), left = rows.findIndex((r) => r.key !== id); assert.ok(left > 0, 'given up');
+    assert.ok(rows[left]!.t - rows[0]!.t < 15, `after ${(rows[left]!.t - rows[0]!.t).toFixed(1)} s`);
+    const cuts = rows.slice(0, left).filter((r) => r.cut).map((r) => r.t); for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i]! - cuts[i - 1]! >= 2.9, `cuts ${(cuts[i]! - cuts[i - 1]!).toFixed(2)} s apart`);
+    assert.ok(cuts.length, 'another angle was tried');
+  } finally { drawn[0]!.remove(box); w.close(); }
+});
