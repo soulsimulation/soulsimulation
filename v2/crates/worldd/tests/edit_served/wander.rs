@@ -179,12 +179,12 @@ fn i12300_ten_wander_over_one_lawn() {
 
 #[test]
 fn i12300_a_soul_wanders_along_the_garden_path() {
-    all_wander("wandergarden", &GARDEN, 1, 5 * M, 90);
+    all_wander("wandergarden", &GARDEN, 1, 4 * M, 90);
 }
 
 #[test]
 fn i12300_three_wander_along_one_garden_path() {
-    all_wander("wanderthree", &GARDEN, 3, 5 * M, 180);
+    all_wander("wanderthree", &GARDEN, 3, 3 * M, 180);
 }
 
 /// A wander dropped half way for a walk elsewhere: the walk is done, the body stays there, and the next wander goes the

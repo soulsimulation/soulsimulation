@@ -18,13 +18,12 @@
       "needs": [],
       "steps": [
         { "step": "walk_to", "point": "front" },
-        { "step": "wait", "us": 3000000 },
         { "step": "walk_to", "point": "left" },
-        { "step": "wait", "us": 4000000 },
+        { "step": "wait", "us": 3000000 },
         { "step": "walk_to", "point": "back" },
         { "step": "wait", "us": 3000000 },
         { "step": "walk_to", "point": "right" },
-        { "step": "wait", "us": 4000000 },
+        { "step": "wait", "us": 3000000 },
         { "step": "walk_to", "point": "middle" }
       ],
       "effects": []
