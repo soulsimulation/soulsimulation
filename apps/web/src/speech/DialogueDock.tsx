@@ -6,6 +6,7 @@ import {createDialogueStore,hearingLabel,ingestDialogue,keepDialogue,keptDialogu
 import {dialogueRequests,speakingNow,speakNow,wantAnchors} from './dialogue-speaking.ts';
 import {soulColours} from '../souls/soul-colours.ts';
 import {noRoomIn,Subtitles,underSubtitles,useBuildBar,useScreen,useSpeechLook,useWordsApart} from './Subtitles.tsx';
+import {SoulChat,useChatView} from './SoulChat.tsx';
 import './DialogueDock.css';
 
 /** A thread counts as current (auto-expanded) while its last line is this recent. */
@@ -16,16 +17,21 @@ const ago=(ms:number)=>ms<60_000?'now':ms<3600_000?`${Math.round(ms/60_000)}m`:`
 
 type Shown={t:DialogueThread;lines:DialogueLine[];lastAt:number;names:string[];colours:Map<string,string>};
 type Props={root:RefObject<HTMLDivElement|null>;scope:string;edge:readonly DialogueEdgeMessage[]|undefined;talk:readonly TalkLine[];
- state:WorldViewerState|null;active:boolean;handle:WorldViewerHandle|null;nameOf:(soulId:string)=>string};
+ state:WorldViewerState|null;active:boolean;handle:WorldViewerHandle|null;nameOf:(soulId:string)=>string;worldName:string;
+ /** Who is in the world now, and where a Soul's body is, metres. */
+ souls:ReadonlyMap<string,{name:string}>;poseOf:(soulId:string)=>readonly[number,number,number]|null};
 
 /** Threads open only from a selected Soul or a nearby group marker. */
-export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf}:Props){
+export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf,worldName,souls,poseOf}:Props){
  const stores=useRef<{scope:string;store:DialogueStore;kept:DialogueEdgeMessage[]}|null>(null);
  // the aloud lines this tab kept for the world (a reload), folded in first as replay
  if(stores.current?.scope!==scope){const store=createDialogueStore(),kept=scope?keptDialogue(scope):[];ingestDialogue(store,kept);stores.current={scope,store,kept};}
  const store=stores.current.store;
  const version=useMemo(()=>{ingestDialogue(store,edge??[],talk);return store.version;},[store,edge,talk]);
  const screen=useScreen(scope,()=>store.threads.values()); // #10938: kept here, while Subtitles comes and goes
+ const chat=useChatView();
+ store.chat.present([...souls].map(([id,x])=>[id,x.name] as const),state?.shownTick??0,Date.now());
+ useEffect(()=>{const back=()=>{store.chat.settle(Date.now());};document.addEventListener('visibilitychange',back);return()=>document.removeEventListener('visibilitychange',back);},[store]);
  useEffect(()=>{const s=stores.current;if(s?.scope)s.kept=keepDialogue(s.scope,s.kept,edge??[]);},[version]);
  const [focus,setFocus]=useState<string|null>(null);
  const [soulContext,setSoulContext]=useState<string|null>(null);
@@ -84,6 +90,7 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf}:P
  const cardThread=inCard?cardOpen===undefined?cardThreads[0]?.t.id:cardOpen:null,readInCard=cardThread&&lastLineInView(slot!,cardThread)?cardThread:null;
  return <>
   {active&&<Subtitles root={root} screen={screen} state={state} threads={threads} held={held} look={speech.look} build={build} readInCard={readInCard}/>}
+  {active&&chat.open&&<SoulChat log={store.chat} version={store.chat.version} tick={held?shownTick:null} worldName={worldName} handle={handle} cameraMode={state?.cameraMode} poseOf={poseOf}/>}
   {active&&<Markers list={markers} hidden={t=>speech.look==='subtitles'&&underSubtitles(screen,t.id,shownTick??0)} nameOf={nameOf} open={frameGroup}/>}
   {inCard&&cardThreads.length>0&&createPortal(<CardThreads list={cardThreads} now={now} nameOf={nameOf} open={cardOpen} setOpen={setCardOpen} follow={frameGroup}/>,slot!)}
   {active&&(focus||soulContext)&&!inCard&&<section className="dialogue-dock open contextual" style={{top,maxHeight:`calc(100% - ${top+16}px)`,['--lines-max' as string]:'35dvh'}} aria-label={soulContext?`${nameOf(soulContext)} conversations`:'Live conversation'}>

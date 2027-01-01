@@ -1,7 +1,7 @@
 import type { ViewportInsets } from '../world/WorldViewport.ts';
 
 /** What can lie over an edge of the world: panels, the top bar, the camera's and the time's controls, a conversation. */
-export const EDGE_OVERLAYS = '.human-panel, .world-hud, .viewer-camera, .viewer-history, .dialogue-dock';
+export const EDGE_OVERLAYS = '.human-panel, .world-hud, .viewer-camera, .viewer-history, .dialogue-dock, .soul-chat';
 
 /** What is read of an overlay: any HTMLElement is one. */
 export interface Overlay { hidden: HTMLElement['hidden']; dataset: { inset?: string }; parentElement: { closest(s: string): unknown } | null; matches(s: string): boolean; closest(s: string): unknown; getBoundingClientRect(): DOMRect }
@@ -17,7 +17,7 @@ export function edgeInsets(viewport: Pick<Element, 'getBoundingClientRect'>, ove
     const p = el.getBoundingClientRect();
     if (!p.width || !p.height || p.right <= v.left || p.left >= v.right || p.bottom <= v.top || p.top >= v.bottom) continue;
     // DLG2: the dialogue dock is a left column (desktop) or bottom sheet (phone); keep Souls out from under it.
-    const edge = el.matches('.human-panel, .dialogue-dock') ? phone ? 'bottom' : el.matches('.dialogue-dock') ? 'left' : 'right'
+    const edge = el.matches('.human-panel, .dialogue-dock, .soul-chat') ? phone ? 'bottom' : el.matches('.dialogue-dock') ? 'left' : 'right'
       : el.matches('.viewer-history') ? 'bottom'
       : 'top';
     const covered = edge === 'bottom' ? v.bottom - Math.max(v.top, p.top)

@@ -166,7 +166,8 @@ export class SceneReader {
     for (const x of nodes.values()) if (x.soul || /:(humanoid|body)(@|$)/.test(x.kind)) this.bodies.set(this.entityOf(x.id), x.id);
     return got();
   }
-  private placeAt(nodes: Nodes, p: readonly number[], now: number): { place: string; near: boolean } | null {
+  /** The named place at a point, metres (or the nearest one, `near`); null where the page knows none. */
+  placeAt(nodes: Nodes, p: readonly number[], now: number): { place: string; near: boolean } | null {
     if (now - this.areasAt > PLACES_MS) {
       this.areasAt = now; this.areas = [];
       for (const n of nodes.values()) {

@@ -1,0 +1,108 @@
+import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type CSSProperties} from 'react';
+import {requestBroadcast,requestFollowSoul} from '../souls/follow-soul-request.ts';
+import {soulColours} from '../souls/soul-colours.ts';
+import {loadAlone} from '../start/quietly.ts';
+import {buildNodes} from '../v2-engine/creator-build.ts';
+import type {NodeRec} from '../v2-engine/source/source.ts';
+import type {WorldViewerHandle} from '../world/WorldViewer.ts';
+import {chatView,onChatView,openChat,watchCalmly,type ChatView} from './chat-open.ts';
+import {chatGroups,shortLine,type ChatGroup,type ChatRow,type SoulChatLog} from './soul-chat.ts';
+import {subtitlesOnAir} from './subtitles.ts';
+import './SoulChat.css';
+
+/** A line said longer ago than this is no longer looked up: its speaker has gone on. */
+const HERE_MS=20_000;
+/** With nobody at the camera this long, Broadcast goes on by itself (calm view). */
+export const CAMERA_IDLE_MS=20_000;
+/** The pointer that rests goes away (calm view). */
+const POINTER_MS=2_500;
+type Point=readonly[number,number,number];
+type Places=(p:Point)=>string|null;
+
+export const useChatView=():ChatView=>useSyncExternalStore(onChatView,chatView,chatView);
+const clock=(at:number)=>new Date(at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+
+/** The bar's two: Soul chat, and Watch (the picture and the chat, nothing else). */
+export function ChatButtons(){
+ const v=useChatView();
+ return <span className="chat-buttons">
+  <button type="button" className="navbar-menu-trigger chat-open" aria-label="Soul chat" title={v.open?'Close Soul chat':'Soul chat: what everyone says aloud'} aria-pressed={v.open} onClick={()=>openChat(!v.open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7.5L7 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/><path d="M7.5 9.2h9M7.5 12.7h5.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg></button>
+ </span>;
+}
+
+/** Everything said aloud in the world, beside the picture; on a phone over its lower part. */
+export function SoulChat({log,version,tick,worldName,handle,cameraMode,poseOf}:{log:SoulChatLog;version:number;/** The tick of the picture; null: none yet. */tick:number|null;worldName:string;handle:WorldViewerHandle|null;cameraMode:string|undefined;poseOf:(soulId:string)=>Point|null}){
+ const {calm,air}=useChatView();
+ const [open,setOpen]=useState<ReadonlySet<string>>(new Set()),[full,setFull]=useState<ReadonlySet<string>>(new Set());
+ const [places,setPlaces]=useState<{of:Places}|null>(null);
+ useEffect(()=>{let on=true;void loadAlone(()=>import('../camera/scene-names.ts')).then(m=>{const reader=new m.SceneReader(id=>id);if(on)setPlaces({of:p=>{const nodes=buildNodes() as ReadonlyMap<string,NodeRec>|null,at=nodes?reader.placeAt(nodes,p,performance.now()):null;return at?at.near?`near ${at.place.replace(/^The /,'the ')}`:at.place:null;}});}).catch(()=>{/* without places */});return()=>{on=false;};},[]);
+ // beside the picture, which takes the rest (SoulChat.css)
+ useLayoutEffect(()=>{const c=document.documentElement.classList;c.add('soul-chat-open');return()=>c.remove('soul-chat-open');},[]);
+ const upTo=tick===null?log.rows.length:log.rows.reduce((n,r)=>r.tick<=tick?n+1:n,0);
+ const groups=useMemo(()=>{
+  const now=Date.now();
+  for(const r of log.rows){if(r.p!==undefined)continue;if(now-r.at>HERE_MS||r.replay){r.p=null;r.place=null;continue;}if(places){r.p=poseOf(r.soulId);r.place=r.p?places.of(r.p):null;}}
+  return chatGroups(tick===null?log.rows:log.rows.filter(r=>r.tick<=tick),open);
+ },[log,version,upTo,open,places]);// eslint-disable-line react-hooks/exhaustive-deps -- `upTo` says when the picture's tick changes what is shown
+ const ids=new Set(groups.map(g=>g.soulId)),colours=new Map([...ids].map(id=>[id,soulColours.liked(id)]));
+ // the words the subtitles show now: their row is lit, so that the two are read as one
+ const said=new Set((subtitlesOnAir()?.speaking??[]).map(s=>s.soulId)),lit=new Set<string>();
+ if(said.size)for(let i=groups.length-1,left=new Set(said);i>=0&&left.size&&i>groups.length-40;i--){const g=groups[i]!;if(g.kind==='said'&&left.delete(g.soulId))lit.add(g.lines.at(-1)!.key);}
+
+ const list=useRef<HTMLDivElement>(null),stick=useRef(true),seen=useRef(new Set<string>()),[unread,setUnread]=useState(0);
+ const last=groups.at(-1)?.lines.at(-1)?.key;
+ useLayoutEffect(()=>{
+  const el=list.current;if(!el)return;const fresh=log.rows.filter(r=>!seen.current.has(r.key)&&(tick===null||r.tick<=tick));
+  seen.current=new Set(log.rows.filter(r=>seen.current.has(r.key)||fresh.includes(r)).map(r=>r.key));
+  if(stick.current){el.scrollTop=el.scrollHeight;setUnread(0);}else if(fresh.length)setUnread(u=>u+fresh.filter(r=>r.kind==='said').length);
+ },[groups]);// eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{const el=list.current;if(!el)return;const size=new ResizeObserver(()=>{if(stick.current)el.scrollTop=el.scrollHeight;});size.observe(el);return()=>size.disconnect();},[]);
+ const onScroll=()=>{const el=list.current!;stick.current=el.scrollTop+el.clientHeight>=el.scrollHeight-24;if(stick.current)setUnread(0);};
+ const jump=()=>{const el=list.current!;stick.current=true;el.scrollTop=el.scrollHeight;setUnread(0);};
+ const add=(set:ReadonlySet<string>,k:string)=>new Set([...set,k].slice(-50));
+ const press=air?null:{follow:(id:string)=>{requestFollowSoul(id);},look:(r:ChatRow)=>{const p=r.p??poseOf(r.soulId);if(p)handle?.flyToPoint?.([p[0],p[1]+1,p[2]],14);},unfold:(k:string)=>setOpen(s=>add(s,k)),whole:(k:string)=>setFull(s=>add(s,k))};
+ const now=Date.now();
+ return <>
+  {calm&&<Calm cameraMode={cameraMode} handle={handle}/>}
+  <aside className={`soul-chat${air?' air':''}`} aria-label="Soul chat">
+   <header className="chat-head"><b>Soul chat</b><span>{worldName}</span>{!air&&<button type="button" className="chat-close" aria-label="Close Soul chat" title="Close" onClick={()=>{if(calm)watchCalmly(false);openChat(false);}}>×</button>}</header>
+   <div className="chat-list" ref={list} onScroll={onScroll} tabIndex={air?undefined:0} role="log" aria-live="off" aria-label="Lines, newest last">
+    <div className="chat-rows">{groups.length?groups.map(g=><Group key={g.key} g={g} colour={colours.get(g.soulId)!} lit={g.lines.find(r=>lit.has(r.key))?.key??null} full={full} fresh={now-g.lines.at(-1)!.at<4_000} press={press}/>):<p className="chat-empty">Quiet just now. What Souls say aloud, anywhere in the world, shows here.</p>}</div>
+   </div>
+   {unread>0&&!air&&<button type="button" className="chat-new" onClick={jump}>{unread} new line{unread===1?'':'s'} ↓</button>}
+  </aside>
+ </>;
+}
+
+type Press={follow:(id:string)=>void;look:(r:ChatRow)=>void;unfold:(key:string)=>void;whole:(key:string)=>void}|null;
+const sameGroup=(a:{g:ChatGroup;colour:string;lit:string|null;full:ReadonlySet<string>;fresh:boolean;press:Press},b:typeof a)=>a.colour===b.colour&&a.lit===b.lit&&a.full===b.full&&a.fresh===b.fresh&&!a.press===!b.press&&a.g.more===b.g.more&&a.g.place===b.g.place&&a.g.name===b.g.name&&a.g.lines.length===b.g.lines.length&&a.g.lines.at(-1)===b.g.lines.at(-1);
+const Group=memo(function Group({g,colour,lit,full,press}:{g:ChatGroup;colour:string;lit:string|null;full:ReadonlySet<string>;fresh:boolean;press:Press}){
+ const style={'--soul':colour} as CSSProperties;
+ if(g.kind==='came')return <p className="chat-came" style={style}><bdi>{g.name}</bdi> came to the world <time>{clock(g.at)}</time></p>;
+ const line=(r:ChatRow)=>{const cut=full.has(r.key)?null:shortLine(r.text);
+  return <p key={r.key} className={`chat-line${lit===r.key?' lit':''}`} dir="auto" title={press&&r.p?'Look at where this is said':undefined} onClick={press&&r.p?()=>{if(!String(getSelection()??''))press.look(r);}:undefined} data-look={press&&r.p?'':undefined}>{cut??r.text}{cut&&press&&<button type="button" className="chat-more" onClick={e=>{e.stopPropagation();press.whole(r.key);}}>all of it</button>}</p>;};
+ return <article className="chat-group" style={style}>
+  <h3>{press?<button type="button" title={`Follow ${g.name}`} onClick={()=>press.follow(g.soulId)}><bdi>{g.name}</bdi></button>:<bdi>{g.name}</bdi>}<span className="chat-meta">{g.place&&<span className="chat-place">{g.place}</span>}<time>{clock(g.at)}</time></span></h3>
+  {line(g.lines[0]!)}
+  {g.more>0&&(press?<button type="button" className="chat-more" onClick={()=>press.unfold(g.key)}>{g.more} more line{g.more===1?'':'s'}</button>:<p className="chat-more">{g.more} more line{g.more===1?'':'s'}</p>)}
+  {g.lines.slice(1).map(line)}
+ </article>;
+},sameGroup);
+
+/** The calm view: the page's own things are gone (SoulChat.css), the pointer too while it rests. Whoever drags, scrolls or presses a key has the
+ *  camera at once; when nobody has touched it for a while, Broadcast goes on. */
+function Calm({cameraMode,handle}:{cameraMode:string|undefined;handle:WorldViewerHandle|null}){
+ const {air}=useChatView(),touched=useRef(0),now=useRef({cameraMode,handle});now.current={cameraMode,handle};
+ const [awake,setAwake]=useState(false);
+ useEffect(()=>{const c=document.documentElement.classList;c.add('calm-view');return()=>c.remove('calm-view','calm-rests');},[]);
+ useEffect(()=>{
+  const c=document.documentElement.classList;let rest:ReturnType<typeof setTimeout>|undefined;
+  const moved=(e:Event)=>{if(!(e instanceof PointerEvent)||e.type==='pointerdown'||e.buttons)touched.current=performance.now();c.remove('calm-rests');setAwake(true);clearTimeout(rest);rest=setTimeout(()=>{c.add('calm-rests');setAwake(false);},POINTER_MS);};
+  const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!air)watchCalmly(false);};
+  const kinds=['pointerdown','pointermove','wheel','keydown'] as const;for(const k of kinds)addEventListener(k,moved,{capture:true,passive:true});addEventListener('keydown',key);
+  rest=setTimeout(()=>c.add('calm-rests'),POINTER_MS);
+  const idle=setInterval(()=>{const {cameraMode,handle}=now.current;if(!handle||!cameraMode||cameraMode==='broadcast'||performance.now()-touched.current<CAMERA_IDLE_MS)return;requestBroadcast();handle.setCameraMode('broadcast');},1000);
+  return()=>{for(const k of kinds)removeEventListener(k,moved,{capture:true});removeEventListener('keydown',key);clearTimeout(rest);clearInterval(idle);};
+ },[air]);
+ return air?null:<button type="button" className="calm-leave" hidden={!awake} onClick={()=>watchCalmly(false)}>Show controls</button>;
+}
