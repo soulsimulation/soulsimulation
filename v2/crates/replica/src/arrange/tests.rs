@@ -207,9 +207,8 @@ fn i8136_a_grid_fills_wide_first_then_between() {
         };
         move |most| -> Vec<Vec3> { places(&a, most, space).iter().map(|p| p.0).collect() }
     };
-    let gap = |a: Vec3, b: Vec3| {
-        (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt()
-    };
+    let gap =
+        |a: Vec3, b: Vec3| (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt();
     let least = |all: &[Vec3]| {
         let pairs = (0..all.len()).flat_map(|i| (0..i).map(move |j| (i, j)));
         pairs.map(|(i, j)| gap(all[i], all[j])).min().unwrap()
