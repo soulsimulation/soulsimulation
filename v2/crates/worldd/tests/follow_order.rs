@@ -1414,6 +1414,57 @@ fn a_follower_near_a_leader_who_sits_stays_where_it_stands() {
     assert!(most <= 20_000, "it did not walk about: {most} µm in a tick");
 }
 
+/// A leader in the last place of a slot of several, 6 m from its first: who stands by them stays there, and who comes
+/// from afar comes to them, not to the first place. So where one stands (a dance floor) and where one sits (a long
+/// bench).
+#[test]
+fn a_follower_comes_to_the_place_its_leader_is_in_of_several() {
+    use sim::controller::Stance;
+    let last = Vec3::new(6 * M, 0, 0);
+    let mut wrong = Vec::new();
+    for (stance, height, before) in [(Stance::Stand, 0, 0), (Stance::Sit, 470_000, 450_000)] {
+        // Where the leader's feet are, or would be as it gets up.
+        let feet = Vec3::new(last.x, 0, 10 * M + before);
+        for off in [1_300_000, 20 * M] {
+            let (mut b, ground, _) = world(
+                (false, feet),
+                (false, Vec3::new(feet.x + off, 0, feet.z)),
+                Size::Standard,
+            );
+            let mut several = bench(ground, 0, 10 * M);
+            several.place.height = height;
+            several.place.stand = [0, before];
+            several.point.y = height;
+            several.more = vec![Vec3::new(3 * M, 0, 0), last];
+            b.add_place(several).unwrap();
+            let (c, seat) = (&mut b.runner.controller, (id(50), Some(1)));
+            let held = b.slots.restore(c, id(1), seat, Some(last), None, stance, 0);
+            assert!(matches!(held, Ok(None)), "{held:?}");
+            assert_eq!(b.slots.spot_of(id(1)), Some((id(50), 1, 2)));
+            let mut walks = Walks::default();
+            let (mut now, mut next) = (0, 1_000);
+            let ask = follow(BTreeMap::new());
+            worldd::orders::accept(&mut b, &ask, id(2), id(100), now).unwrap();
+            let from = at(&b, id(2)).1;
+            for _ in 0..1_200 {
+                tick(&mut b, &mut walks, &mut now, &mut next);
+            }
+            let (gap, moved) = (apart(at(&b, id(2)).1, feet), apart(at(&b, id(2)).1, from));
+            println!(
+                "{stance:?}, from {} mm: {} mm from its leader, {} mm from where it was",
+                off / 1000,
+                gap / 1000,
+                moved / 1000
+            );
+            let near = (sim::orders::GAP_LEAST..=2_500_000).contains(&gap);
+            if ended(&b).is_some() || !near || (off < 2 * M && moved > 20_000) {
+                wrong.push((stance, off, gap, moved, ended(&b)));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 /// Ticks `b` `n` times with each of `asks` sent at its tick; the nearest any two bodies on one floor came, µm.
 fn nearest_over(
     (b, walks): (&mut Bodies, &mut Walks),
