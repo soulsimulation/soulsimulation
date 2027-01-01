@@ -10,7 +10,8 @@
 import * as THREE from 'three';
 import { GENERATORS, type Value } from '@souls/generators';
 import { buildingFacadeSlots, type BuildingLayout } from '../../../../packages/generators/src/building.ts';
-import { Builder, hashStr, type Finish, capSharedGeometries, letGo } from './building-kit.ts';
+import { Builder, hashStr, type Finish, capSharedGeometries, letGo, packRaw, type RawSoup } from './building-kit.ts';
+import { cardAlone } from './card-alone.ts';
 import { buildingBuffers, beam, col, FACADE, FLOOR0, SLAB, HOUSE_PARTS, type BuildingJob, type BuildingBuffers, type HouseColours } from './building-buffers.ts';
 export { buildingBuffers, type BuildingJob, type BuildingBuffers } from './building-buffers.ts';
 import { recolourOf } from './vocab-look.ts';
@@ -42,7 +43,7 @@ registerMesh({
       const job = buildingJob(ctx, L, paint), mat = L.material in FACADE ? L.material : 'plaster';
       // W2b: old Eden's per-building finish; Eden's own look (the meadow ground) varies painted render
       const finish = buildingFinish(mat, paint, col(ctx.params.roofColor, '#8a3b2a'), job.seed, groundRealismFor((ctx.model.state as { ground?: { palette?: string } }).ground?.palette), houseWear(ctx.params.wear)); // how it is drawn only: its colours fade by its own `wear` alone (building-buffers.ts)
-      const soups = takeBuilt(key) ?? buildingBuffers(job), built = emitBuilding(L, soups, ctx.materials, finish);
+      const soups = takeBuilt(key) ?? buildingBuffers(job), built = emitBuilding(L, soups, ctx.materials, finish, job);
       if (templateCap < TEMPLATE_CAP) for (const r of soups.raw) { letGo(r.p); if (r.n instanceof Float32Array) { letGo(r.n); letGo(r.c as Float32Array); } }   // the shapes hold copies; packed normals and colours they hold themselves (building-kit.ts emit)
       tpl = built.group;
       if (job.over) tpl.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.userData.partsMixed = true; }); // #12090: its colours are all in (vocab-look.ts)
@@ -54,7 +55,7 @@ registerMesh({
       // the oldest template leaves the map past the cap; its soups' geometry belongs to the shared geometry cache
       // (building-kit.ts, which releases by its own cap), so a clone still drawing it is not disturbed. Decals are the
       // template's own: released here (a clone still drawing one uploads it again, as before).
-      while (templates.size >= templateCap) { const [k, old] = templates.entries().next().value!; templates.delete(k); disposeOwnGeometry(old); }
+      while (templates.size >= templateCap) { const [k, old] = templates.entries().next().value!; templates.delete(k); if (templateCap === TEMPLATE_CAP) disposeOwnGeometry(old); }   // few are kept: what stands lets its own go (retainGeometry)
       templates.set(key, tpl);
     }
     const g = tpl.clone(true);
@@ -160,7 +161,7 @@ const TEMPLATE_CAP = 512;
 let templateCap = TEMPLATE_CAP;
 /** #8120: keep only a few houses' shapes beside those that stand in the picture (a phone in a world with very many things). */
 export const keptBuildings = () => templates.size;
-export function keepFewBuildings(few: boolean): void { templateCap = few ? 4 : TEMPLATE_CAP; capSharedGeometries(few ? 96 : undefined); }
+export function keepFewBuildings(few: boolean): void { templateCap = few ? 4 : TEMPLATE_CAP; capSharedGeometries(few ? 96 : undefined); cardAlone(few); }
 function disposeOwnGeometry(g: THREE.Object3D) { g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.geometry.userData.sharedKey) m.geometry.dispose(); }); }
 
 // ---------------------------------------------------------------- the drawing
@@ -204,9 +205,15 @@ export function buildingJob(ctx: Pick<MeshCtx, 'def' | 'params' | 'args'> & Part
   // `colours` and `over` only where a part is named
   return { L, params: ctx.params as Record<string, Value>, presetTrim, paint, seed, ...coloursOf(ctx) };
 }
-function emitBuilding(L: BuildingLayout, made: BuildingBuffers, materials: MeshCtx['materials'], finish: Finish | null): { group: THREE.Group; tris: number } {
+/** The soups of the house asked for last, made again: a house is asked for shape by shape, all within one picture. */
+let again: { job: BuildingJob; soups: Map<string, RawSoup> } | null = null;
+function soupsAgain(job: BuildingJob): Map<string, RawSoup> {
+  if (again?.job !== job) { const mine = again = { job, soups: new Map(packRaw(buildingBuffers(job).raw).map((r) => [r.k, r])) }; setTimeout(() => { if (again === mine) again = null; }, 100); }
+  return again!.soups;
+}
+function emitBuilding(L: BuildingLayout, made: BuildingBuffers, materials: MeshCtx['materials'], finish: Finish | null, job: BuildingJob): { group: THREE.Group; tris: number } {
   const b = Builder.fromRaw(made.raw); b.finish = finish; // W2b: the building's surface finish (materials only)
-  const { groups, tris } = b.emit(materials);
+  const { groups, tris } = b.emit(materials, () => soupsAgain(job));
   const root = new THREE.Group(); root.name = 'building';
   const inner = new THREE.Group(); inner.name = 'building-canonical'; inner.rotation.y = L.yaw;
   // the space inside its outer walls in this group's own measure: least x, y, z, most x, y, z (rendering/look/groups/volume.ts)
