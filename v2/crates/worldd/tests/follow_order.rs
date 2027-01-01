@@ -1624,7 +1624,7 @@ fn i12300_shut_in_by_a_crowd_or_round_a_table_everybody_gets_up() {
     assert!(nearest >= ROOM, "{nearest} µm");
 }
 
-/// #12300: once somebody sits, ten to twenty-four people are sent from all sides to the seat's way out, or to points all
+/// #12300: once somebody sits, ten to forty people are sent from all sides to the seat's way out, or to points all
 /// round it, and stand where their walks end: no way out is clear of them. They make room, from outside inwards, and the
 /// sitter gets up through nobody, within the 5 s a walker has before it is made way for and the 2 s a rise takes. Where
 /// they all stay by their own order nobody can make room: it is up in 2 s as before, and never waits for what will not
@@ -1638,7 +1638,10 @@ fn i12300_people_all_round_a_seat_make_room_for_who_gets_up() {
         Vec3::new((c * r) as i64, 0, feet.z + (s * r) as i64)
     };
     let (mut least, mut stepped) = (i64::MAX, 0);
-    for (n, r) in [10, 16, 24].into_iter().flat_map(|n| [(n, 0), (n, 400), (n, 500), (n, 700)]) {
+    for (n, r) in [10, 16, 24, 40]
+        .into_iter()
+        .flat_map(|n| [(n, 0), (n, 400), (n, 500), (n, 700)])
+    {
         for stay in [false, true] {
             let mut from = vec![feet];
             from.extend((0..n).map(|k| round(k, n, 4_000)));
