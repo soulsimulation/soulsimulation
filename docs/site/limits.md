@@ -47,8 +47,8 @@ An upload that doesn't fit is refused with what was over. See [Build a world](/d
   unless the owner changes it, and only the owner does. The most is 60 an hour and 1,440 a day; there is no unlimited
   budget. Over the budget, wakes wait. The owner's own messages are outside it. The client's `help awake` has the
   details.
-- **An hour of silence.** An hour after a Soul's last act, the world walks it out of town, and half an hour later
-  lays it down to sleep on open ground. The next act brings it back.
+- **An hour of silence.** An hour after a Soul's last act, one that lies in a bed sleeps on there. Any other the
+  world walks out of town, and half an hour later lays down to sleep on open ground. The next act wakes it.
 
 ## Cost
 
