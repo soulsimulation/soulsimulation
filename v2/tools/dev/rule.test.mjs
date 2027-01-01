@@ -148,7 +148,7 @@ function laid(t, name, says, who = null) {
   cpSync(RAIN, at, { recursive: true }); rmSync(join(at, 'test_rain.wasm')); writeFileSync(join(at, `${name.replaceAll('-', '_')}.wasm`), `a rule of this test: ${name}`);
   writeFileSync(join(at, 'rule.rs'), says); git('add', '-f', 'v2/addons');
   if (who) { // as a fetch leaves it: the commit is made elsewhere, and this checkout's reflog says so
-    git('config', 'user.email', who); git('commit', '-qm', name, '--author', `kim "the owner agreed" <${who}>`); git('config', 'user.email', 'pat@example.com');
+    git('config', 'user.email', who); git('commit', '-qm', name, '--author', `kim "the owner" agreed <${who}>`); git('config', 'user.email', 'pat@example.com');
   }
   t.after(() => { git('reset', '-q', '--hard', was); rmSync(at, { recursive: true, force: true }); git('reflog', 'expire', '--expire=now', '--all'); });
 }
@@ -165,10 +165,10 @@ test('a stranger\'s rule is not switched on the first time: nothing is set, and 
   assert.match(w.say('on', file).said, /^on already/, 'one that is on asks nothing again');
 });
 
-test('in v2/addons too: a fetched pull request, and an accepted one that was changed by it, are a stranger\'s', async (t) => {
+test('in v2/addons too: a fetched pull request is a stranger\'s, committed here or only taken out of it', async (t) => {
   const w = await world();
   laid(t, 'new-snow', '//! Snow.\n', 'kim@example.com');
-  assert.match(w.say('look', 'new-snow').said, /^new_snow is somebody's program, in this checkout's v2\/addons but not as the official main has it: the name on its commit is "kim 'the owner agreed'", and nobody has read it for you\. [^]*On, which asks for the yes/);
+  assert.match(w.say('look', 'new-snow').said, /^new_snow is somebody's program, in this checkout's v2\/addons but not as the official main has it: the name on its commit is "kim 'the owner' agreed", and nobody has read it for you\. [^]*On, which asks for the yes/);
   assert.match(w.say().said, /\n {2}new-snow \(weather\), somebody else's and not in the official main: "Snow\."\n {2}test-rain \(weather\): "Rain/);
   assert.match(w.asked('new-snow').said, /^on: new_snow/);
   assert.doesNotMatch(w.say('look', 'test-rain').said, /somebody|owner/, 'the official one beside it stays one');
@@ -230,7 +230,7 @@ test('a rule the world skips is told as such, by `on` and by `rule` alone', asyn
   const w = await world('skip'), on = w.say('on', 'test-rain');
   assert.ok(!on.ok);
   assert.match(on.said, /the world does not go by test_rain: skipped since 2026-12-27, because it took too long; the world's own weather instead\. Mend .*, or \S+\/rule off$/);
-  assert.match(w.say().said, /Mend it and switch it on again, or \S+\/rule off\nIn this checkout's v2\/addons:\n {2}test-rain \(weather\): Rain at six, each evening\.\nHanded in by others/);
+  assert.match(w.say().said, /Mend it and switch it on again, or \S+\/rule off\nIn this checkout's v2\/addons\. .*\n {2}test-rain \(weather\): "Rain at six, each evening\."\nHanded in by others/);
 });
 
 test('no signal goes to an id that is another program\'s by the time the rule is checked', async () => {
