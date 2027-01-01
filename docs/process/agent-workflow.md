@@ -166,7 +166,8 @@ maintainer does not supply fresh approval. Existing history is not rewritten for
 
 **Every change to code gets one reader** who did not write it, agent or person, and who reads the final patch at its exact
 head. Their GO is the sign-off, at every tier. Ask for one: none comes by itself. Documents and data need no reader unless
-the task asks for one; workflows and scripts are code.
+the task asks for one. But skills, process pages, release lists, the client pin (`v2/client/release.json`) and baselines do
+need one, and workflows and scripts are code.
 
 What a reviewer checks:
 
@@ -177,7 +178,7 @@ What a reviewer checks:
 3. **Invariants.** Engine determinism, no second movement path, BUILDSAFE refusal of unsafe edits, seat heights from
    geometry, the model budget, fake minds in tests ([AGENTS.md](../../AGENTS.md)).
 4. **Baselines and pins.** A walk or bundle baseline change, or a conformance supplement, is its own commit with a
-   stated reason. Where it comes with code, read the numbers too: a worse line needs an explanation, not just a re-pin.
+   stated reason. Read the numbers: a worse line needs an explanation, not just a re-pin.
 5. **Docs and changelog.** Changed behaviour updates its doc; a user-visible change has a fragment in `changes/`.
 6. **Public safety.** No secrets, device details, personal data or spend figures in source, docs, commits, GitHub
    discussions or proof attachments. Check exact outgoing text/JSON with `tools/proof/publication.mjs`; inspect
@@ -226,8 +227,9 @@ lands. The coordinator may hold one by name, with the reason. The author never s
 
 **What the train asks beyond that.** It holds T3, T4 and every PR that touches a file under 3 below (one already queued is
 taken out), until the maintainer has approved: his approving review, or on a PR he authored the label `approved:maintainer` added by him
-(`tools/proof/gate.mjs`). A review or label from any other identity does not count. The development coordinator may sign T3
-outside the six decisions below (maintainer decision, 2026-11-06), once the reader's GO, the proof and green required checks
+(`tools/proof/gate.mjs`). The review counts only at the head it was given for; the label does not know its head, so
+before you push to the PR, take it off. A review or label from any other identity does not count. The development
+coordinator may sign T3 outside the six decisions below (maintainer decision, 2026-11-06), once the reader's GO, the proof and green required checks
 stand at the current head; approving reviews and `proof:waived` are not delegated. Only the train holds: a direct
 `gh pr merge` is not stopped, so never use one to get past it.
 
@@ -235,7 +237,9 @@ stand at the current head; approving reviews and `proof:waived` are not delegate
 1. Production data deletes or restores.
 2. Money: raising model budgets, Modal caps or paid plans, or adding a paid service.
 3. Policy: `AGENTS.md`, `docs/process/PROOF-POLICY.yml`, `docs/process/agent-workflow.md`,
-   `.claude/settings.json` and `.claude/agents/*`. Agents may draft these PRs; he merges them.
+   `.claude/settings.json` and `.claude/agents/*`; what loads them or adds to them (`CLAUDE.md` in the
+   root and in `.claude/`, `settings.local.json` there); and the gate itself (`tools/proof/gate.mjs`, `tools/proof/tier.mjs`,
+   `.github/scripts/merge-train.mjs`, `.github/workflows/merge-train.yml`). Agents may draft these PRs; he merges them.
 4. Hosts and accounts: DNS, services that are not Soul's, SSH keys, GitHub organization/plan/settings and bot identities.
 5. Irreversible third-party publishing, such as registry submissions, outreach or posts.
 6. Product decisions he has not already made: high-level priorities and wishes, and hardware purchases.

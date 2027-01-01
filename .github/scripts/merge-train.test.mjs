@@ -158,10 +158,11 @@ test('next: oldest eligible PR first; an unapproved T3 is skipped with one comme
 });
 
 test('next: a PR that touches a page only the maintainer merges waits for them at T0, renames included, and goes once they approve', () => {
-  for (const file of ['AGENTS.md', 'docs/process/agent-workflow.md', '.claude/settings.json', '.claude/agents/lane.md']) {
+  for (const file of ['AGENTS.md', 'docs/process/agent-workflow.md', '.claude/settings.json', '.claude/agents/lane.md', 'CLAUDE.md', 'tools/proof/gate.mjs', '.github/scripts/merge-train.mjs', '.github/workflows/merge-train.yml']) {
     const t = train({ files: ['docs/a.md', file] }), r = t.run();
     assert.equal(r.pr, '', file);
     assert.deepEqual(r.skipped, [{ pr: 20, tier: 'T0', why: 'awaiting-approval' }], file);
+    assert.equal(train({ files: [file], approved: 'h19' }).run().pr, '', `${file}: approved at an older head`);
     assert.equal(t.comments.length, 1);
     assert.ok(t.comments[0].body.includes(`touches \`${file}\`, which only the maintainer merges, so it waits`), t.comments[0].body);
     assert.equal(train({ files: [file], approved: true }).run().pr, 20, file);
@@ -189,7 +190,7 @@ function train({ files, labels = [], approved = false, mainRuns = [run(2, 'succe
     ghAll: path => {
       if (path.startsWith('repos/o/r/issues?')) return [{ number: 20, pull_request: {} }];
       if (path.includes('/files')) return files.map(f => typeof f === 'string' ? { filename: f } : f);
-      if (path.includes('/reviews')) return approved ? [{ user: { login: M }, state: 'APPROVED' }] : [];
+      if (path.includes('/reviews')) return approved ? [{ user: { login: M }, state: 'APPROVED', commit_id: approved === true ? 'h20' : approved }] : [];
       if (path.includes('/check-runs')) {
         const pending = headReads++ < pendingPolls;
         return [{ check_runs: DEFAULT_CHECKS.map((name, id) => ({ id, name, status: pending && name === 'proof-ok' ? 'queued' : 'completed', conclusion: pending && name === 'proof-ok' ? null : 'success' })) }];
@@ -244,7 +245,7 @@ test('landing: the lockfile, conformance pins, walk and bundle baselines and wor
     'packages/conformance/conformance/0042.json': 'conformance pins',
     'v2/tools/walk-gate/baseline/eden-2026.json': 'walk or bundle baseline',
     'tools/test-harness/bundle-budget/baseline.json': 'walk or bundle baseline',
-    '.github/workflows/merge-train.yml': 'workflows',
+    '.github/workflows/ci.yml': 'workflows',
   };
   for (const [f, why] of Object.entries(cases)) {
     assert.deepEqual(landingMode({ ...GREEN, tier: 'T1', files: [f] }), { mode: 'strict', why }, f);
@@ -387,7 +388,7 @@ function queueTrain({ prs, state = {}, rules = [{ type: 'pull_request' }, { type
         if (own === 'unreadable') throw new Error('HTTP 502');
         return own.map(filename => ({ filename }));
       }
-      if (path.includes('/reviews')) return approved.includes(Number(path.split('/')[4])) ? [{ user: { login: M }, state: 'APPROVED' }] : [];
+      if (path.includes('/reviews')) return approved.includes(Number(path.split('/')[4])) ? [{ user: { login: M }, state: 'APPROVED', commit_id: `h${path.split('/')[4]}` }] : [];
       return [];
     },
     comment: (repo, n, body) => reads.comments.push({ n, body }),
@@ -632,7 +633,7 @@ test('workflow: every required check reports on merge_group, and queue entries n
   for (const f of ['proof-check.yml', 'changelog-check.yml']) assert.doesNotMatch(read(f), /exit 1\s*$|^\s+if: .*draft/m, f);
 });
 
-test('workflow: a label being added or a push to a ready PR starts the train; removing a label does not', async () => {
+test('workflow: a label being added, a push to a ready PR or approved:maintainer coming off starts the train; merge:ready coming off does not', async () => {
   const { readFileSync } = await import('node:fs');
   const yml = readFileSync(new URL('../workflows/merge-train.yml', import.meta.url), 'utf8');
   for (const label of ['merge:ready', 'approved:maintainer']) {
@@ -641,6 +642,10 @@ test('workflow: a label being added or a push to a ready PR starts the train; re
   // A push to a ready PR does too: auto-merge outlives it, and the new commit may touch what only the maintainer merges.
   assert.match(yml, /types: \[labeled, unlabeled, dequeued, synchronize\]/);
   assert.match(yml, /github\.event\.action == 'synchronize' && contains\(github\.event\.pull_request\.labels\.\*\.name, 'merge:ready'\)/);
+  // The approval taken back: auto-merge is still on, so the train has to look, or it lands. merge:ready goes to relay-exit.
+  const kick = yml.slice(yml.indexOf('\n  kick:'), yml.indexOf('\n  relay-exit:'));
+  assert.match(kick, /github\.event\.action == 'unlabeled' && github\.event\.label\.name == 'approved:maintainer'/);
+  assert.doesNotMatch(kick, /'unlabeled' && github\.event\.label\.name == 'merge:ready'/);
 });
 
 test('workflow: the relays run for this repository\'s own branches only; a fork\'s read-only token could not dispatch', async () => {

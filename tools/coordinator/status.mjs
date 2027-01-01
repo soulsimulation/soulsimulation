@@ -97,7 +97,7 @@ export async function collect({ repo, since, maintainer = repo.split('/')[0], re
       gated ? api.get(`repos/${repo}/pulls/${n}/reviews?per_page=100`).then(p => pages(p)) : [],
       gated && labels.includes(APPROVED_LABEL) ? api.get(`repos/${repo}/issues/${n}/events?per_page=100`).then(p => pages(p)) : [],
     ]);
-    const approved = gated ? maintainerApproved({ reviews, events, labels, maintainer }) : false;
+    const approved = gated ? maintainerApproved({ reviews, events, labels, maintainer, head: sha }) : false;
     return { number: n, title: pr.title, tier, head: sha.slice(0, 8), waits: blocker({ pr, tier, files: paths, approved, defaultBranch: repoInfo.default_branch }), checks: checkStates({ runs, statuses, workflowRuns, required }) };
   }));
   const needsRebase = pages(rebasePages).filter(i => i.pull_request).map(i => ({ number: i.number, title: i.title })).sort((a, b) => a.number - b.number);

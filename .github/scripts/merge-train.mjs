@@ -397,7 +397,7 @@ export function next({ repo, maintainer, notifyIssue, freeze = null, api = { gh,
     let approved = false;
     if (needsSignOff(tier) || owned.length) {
       approved = maintainerApproved({ reviews: api.ghAll(`repos/${repo}/pulls/${n}/reviews?per_page=100`),
-        events: labels.includes(APPROVED_LABEL) ? api.ghAll(`repos/${repo}/issues/${n}/events?per_page=100`) : [], labels, maintainer });
+        events: labels.includes(APPROVED_LABEL) ? api.ghAll(`repos/${repo}/issues/${n}/events?per_page=100`) : [], labels, maintainer, head: pr.head.sha });
     }
     const why = blocker({ pr, tier, files, approved, defaultBranch });
     let held = null;

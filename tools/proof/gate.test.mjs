@@ -18,9 +18,10 @@ test('only T3 and T4 need sign-off', () => {
 });
 
 test('the pages only the maintainer merges are named whatever their tier, and nothing beside them', () => {
-  const own = ['AGENTS.md', 'docs/process/agent-workflow.md', '.claude/settings.json', '.claude/agents/lane.md', '.claude/agents/a/b.md'];
+  const own = ['AGENTS.md', 'docs/process/agent-workflow.md', '.claude/settings.json', '.claude/agents/lane.md', '.claude/agents/a/b.md',
+    'CLAUDE.md', '.claude/CLAUDE.md', '.claude/settings.local.json', 'tools/proof/gate.mjs', 'tools/proof/tier.mjs', '.github/scripts/merge-train.mjs', '.github/workflows/merge-train.yml'];
   assert.deepEqual(maintainerPaths([...own, 'docs/a.md']), own);
-  assert.deepEqual(maintainerPaths(['apps/web/AGENTS.md', 'docs/AGENTS.md', 'AGENTS.md.txt', 'docs/process/agent-workflow.mdx', '.claude/settings.json.md', '.claude/skills/proof/SKILL.md', '.claude/agents-old/x.md']), []);
+  assert.deepEqual(maintainerPaths(['apps/web/AGENTS.md', 'apps/web/CLAUDE.md', 'tools/proof/gate.test.mjs', 'docs/AGENTS.md', 'AGENTS.md.txt', 'docs/process/agent-workflow.mdx', '.claude/settings.json.md', '.claude/skills/proof/SKILL.md', '.claude/agents-old/x.md']), []);
 });
 
 test('the maintainer\'s latest decisive review decides', () => {
@@ -40,11 +41,13 @@ test('someone else\'s approval, or none, does not count', () => {
   assert.equal(maintainerSignOff({ maintainer: M }).ok, false);
 });
 
-test('an approval of an older commit counts, with a warning', () => {
-  const r = maintainerSignOff({ reviews: [review(M, 'APPROVED', 'aaa111')], maintainer: M, head: 'bbb222' });
-  assert.equal(r.ok, true);
-  assert.match(r.warning, /head is now bbb222/);
-  assert.equal(maintainerSignOff({ reviews: [review(M, 'APPROVED', 'bbb222')], maintainer: M, head: 'bbb222' }).warning, null);
+test('a review counts only at the head it was given for; the label stands by itself', () => {
+  const at = (commit, rest = {}) => maintainerSignOff({ reviews: [review(M, 'APPROVED', commit)], maintainer: M, head: 'bbb222', ...rest });
+  assert.equal(at('bbb222').ok, true);
+  assert.equal(at('aaa111').ok, false);
+  assert.match(at('aaa111').detail, /approved aaa111, and the head is now bbb222/);
+  assert.equal(at(null).ok, false, 'a review of a commit nobody can name');
+  assert.equal(at('aaa111', { labels: [APPROVED_LABEL], events: [labeled(M)] }).via, 'label');
 });
 
 test('approved:maintainer counts only when the maintainer added it last', () => {

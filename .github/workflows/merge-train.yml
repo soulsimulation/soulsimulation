@@ -115,14 +115,16 @@ permissions:
   contents: read
 jobs:
   # merge:ready added, a push to a PR that has it (auto-merge stays on, and the new commit may need the maintainer), or a
-  # maintainer approval (or their approved:maintainer label) that may unblock a waiting PR: start main's train (no PR
-  # code or secrets used here). The gate itself is tools/proof/gate.mjs, which the train asks.
+  # maintainer approval (or their approved:maintainer label) that may unblock a waiting PR, or that label coming off,
+  # which holds it again: start main's train (no PR code or secrets used here). The gate itself is tools/proof/gate.mjs,
+  # which the train asks.
   kick:
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository && (
       (github.event_name == 'pull_request_review' && github.event.review.state == 'approved') ||
       (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'merge:ready') ||
       (github.event_name == 'pull_request' && github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'merge:ready')) ||
+      (github.event_name == 'pull_request' && github.event.action == 'unlabeled' && github.event.label.name == 'approved:maintainer') ||
       (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'approved:maintainer'))
     runs-on: ubuntu-latest
     timeout-minutes: 2

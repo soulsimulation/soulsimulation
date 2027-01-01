@@ -47,8 +47,8 @@ with half the limit. The coordinator chooses and writes the line.
 
 ## Landing
 
-A change lands when its required checks are green and, for code, an independent reader has approved that exact head. A script
-does it; it needs no word from the coordinator, who can hold a change by name with a reason. Some changes wait for the
+A change lands when its required checks are green and, where [one is due](agent-workflow.md#review), an independent reader
+has approved that exact head. A script does it; it needs no word from the coordinator, who can hold a change by name with a reason. Some changes wait for the
 maintainer's approval too: [what the train holds](agent-workflow.md#the-merge-train). A lane has at most two changes waiting. When
 more than ten read changes wait, landing comes before anything new.
 
