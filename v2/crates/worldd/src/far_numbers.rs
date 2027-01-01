@@ -54,7 +54,7 @@ pub fn within(intent: &Intent) -> Result<(), Refusal> {
             name: "intent.int-out-of-range",
             detail: match most {
                 PLACE_MOST => format!(
-                    "parameter {k}: a place lies from -{most} to {most} µm on each axis; next: name one in this world"
+                    "parameter {k}: a place lies from -{most} µm to {most} µm on each axis; next: name one in this world"
                 ),
                 _ => format!("parameter {k}: a whole number is from -{most} to {most}"),
             },
