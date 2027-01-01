@@ -280,6 +280,11 @@ test('a private talk shows nothing of anybody outside the picture: no name, no d
     assert.deepEqual(show(t, beside, 11, on, { followed })?.up ?? [], [], 'at once'); assert.deepEqual(show(t, places(CAR), 11.5, on, { followed })?.up ?? [], []);
   }
 });
+test('no answer without its question, also where there is room for it', () => {
+  const last: Exchange = new Map(), out: Timed[] = [], line = (who: string, s: number, n: number, thread: string) => addInExchange(last, out, { key: who + s, tick: s * 20, soulId: who, name: who, text: 'word '.repeat(n / 5).trim(), thread } as Spoken, 50);
+  assert.deepEqual([line('a', 0, 80, 'x'), line('a', 5, 20, 'x'), line('b', 5.5, 80, 't'), line('c', 14, 30, 't')], [true, true, false, false]);
+  assert.equal(line('a', 25, 30, 'x'), true);
+});
 test('the arrow of a line that stands does not flicker: it changes once the speaker has been elsewhere for a while', () => {
   let a = arrowStands(undefined, 'right', 0); for (const t of [500, 1000, 1500, 2000]) { a = arrowStands(a, t % 1000 ? null : 'right', t); assert.equal(a.shown, 'right'); }
   a = arrowStands(a, null, 2500); assert.equal(a.shown, 'right'); assert.equal(arrowStands(a, null, 2500 + ARROW_MS).shown, null);

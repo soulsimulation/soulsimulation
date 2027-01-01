@@ -102,6 +102,11 @@ export class SceneStay {
   readonly one = new OneScene();
   /** Broadcast begins anew. (Whether the line is shown now or not: in Follow it is not, and what was stayed on is over all the same.) */
   reset(): void { this.staying = null; this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.sight = this.path = null; this.book.clear(); this.scenesAt = -Infinity; this.one.reset(); this.did.clear(); setSceneOnAir(null); if (channels.wanted) channels.automatic(); }
+  /** No picture of Broadcast's own scene was found for so long (EMPTY.give): it is given up, and its people are left alone for a while. */
+  giveUp(now: number): void {
+    const on = this.staying; if (!on?.auto) return;
+    this.one.giveUp(this.book.get(this.one.on)?.members ?? [on.focus], now); this.staying = null; this.onAir(null); this.scenesAt = -Infinity; this.b.stage?.leave(); this.b.blank = null; this.b.lastPick = -Infinity;
+  }
   /** Nobody is there. */
   nobody(now: number): void { this.one.end(now, 'gone'); setSceneOnAir(null); channels.hear(this.book.on(now).length ? this.rows(now) : [], null); this.staying = null; }
   /** Whether the plain view is due a try before the planner's; whether the planner is asked for another framing of the same

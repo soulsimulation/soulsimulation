@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { scenesPiece } from '../src/camera/scenes-load.ts';
 import { SHUT, SHUT_ONCE, SLOW_LOOK, WorldBroadcast, spanInFrame } from '../src/camera/WorldBroadcast.ts';
 import { WorldRenderedVisibility } from '../src/camera/WorldRenderedVisibility.ts';
-import { COVER_AREA, COVER_GRID, EMPTY, EMPTY_GRID, acrossShare, coverShare, emptyWhy, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/camera/broadcast-empty.ts';
+import { COVER_AREA, COVER_GRID, EMPTY, EMPTY_GRID, acrossShare, coverShare, emptyWhy, BadPictures, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/camera/broadcast-empty.ts';
 import { MIN_CUT } from '../src/camera/WorldDirector.ts';
 import type { Entity } from '../src/things/catalog/types.ts';
 import type { SampledEntity } from '../src/replay/take/replay.ts';
@@ -32,6 +33,8 @@ const wall = () => { const g = new THREE.Group(); g.add(slab(3.5, 4, 0, 3.5, .3)
  *  the issue's still: the stair fills two thirds of the frame and the Soul is still in sight above it). */
 const stair = () => { const g = new THREE.Group(); for (let k = 0; k < 3; k++) g.add(slab(1.5 + k * .2, 3, 0, 1.87 - k * .01, .2)); g.updateMatrixWorld(true); return g; };
 
+/** Whether the shot of `key` was left: for another choice, or (Broadcast follows a scene, which stays) for another place to film it from. */
+const gone = (camera: WorldBroadcast, key: string | null, t: number) => { const c = camera as unknown as { choice: { key: string } | null; stay: { staying: { plain: number } | null } | null }; return c.choice?.key !== key || t < (c.stay?.staying?.plain ?? -Infinity); };
 /** Films the Soul with these drawn surfaces for up to `seconds`; when the shot of the Soul was left (the director's choice
  *  changed), the reasons the shot was measured with, and the seconds it was on screen. */
 async function film(roots: THREE.Object3D[], seconds = 12, fps = 60) {
@@ -45,7 +48,7 @@ async function film(roots: THREE.Object3D[], seconds = 12, fps = 60) {
     const t = i / fps, s = camera.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / fps, roots);
     assert.ok(s?.pose, `${t} s: a view`);
     if (on === null && 'planned' in s!) { on = t; key = inner.choice!.key; }
-    else if (on !== null && inner.choice?.key !== key) left = t;
+    else if (on !== null && gone(camera, key, t)) left = t;
   }
   // (the reasons the shot of the Soul was measured with: the town view before it has no Soul in view, #7964)
   return { on, left, why: new Set(g.__soulsBroadcastEmpty.filter((x) => x.key === key).map((x) => x.why).filter(Boolean)) };
@@ -65,7 +68,7 @@ test('#12300: one who goes down a stair is never followed with an empty floor: t
   for (let i = 0; i < 20 * 60 && left === null; i++) {
     const t = i / 60; y = on === null ? 0 : Math.min(0, -(t - on - 3) * .8); const at = Object.fromEntries(Object.entries(frame).map(([id, e]) => [id, id === 'a' ? { ...e, p: [e.p[0], y, e.p[2]] as [number, number, number] } : e]));
     const s = camera.sample(at, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / 60, [floor]);
-    if (on === null && s && 'planned' in s) { on = t; key = inner.choice!.key; } else if (on !== null && inner.choice?.key !== key) left = t;
+    if (on === null && s && 'planned' in s) { on = t; key = inner.choice!.key; } else if (on !== null && gone(camera, key, t)) left = t;
   }
   assert.ok(left !== null && y < -.5 && y > -1.75, `left with the feet ${(-y).toFixed(2)} m under the floor`);
 });
@@ -103,6 +106,8 @@ test('#7924: the rule on the drawn scene\'s depths', () => {
   assert.equal(w.update(0, 'k', 'near'), false); assert.equal(w.update(1, 'k', null), false); assert.equal(w.update(1.5, 'k', 'near'), false);
   assert.equal(w.update(3.4, 'k', 'near'), false); assert.equal(w.update(3.5, 'k', 'near'), true, 'two seconds running');
   assert.equal(w.update(3.6, 'other', 'near'), false, 'another framing starts again');
+  const bad = new BadPictures(), runs = (from: number, to: number, is: boolean) => { let out = false; for (let t = from; t < to; t += .25) out = bad.update(t, 's', is) || out; return out; };
+  assert.equal(runs(0, 5, true), false); assert.equal(runs(5, 8, false), false); assert.equal(runs(8, 13, true), false, 'good pictures count back'); assert.equal(runs(13, 15, true), true, '6 s: given up');
 });
 
 test('#7924: the check runs all the time only while the page keeps time (frame-time p95 over the last 2 s at most 33 ms), else now and then', async () => {
@@ -163,7 +168,8 @@ async function programme(measure: boolean, seconds = 180, fps = 20) {
 }
 test('#7964: over three minutes with Souls about, most of the time a Soul is in view, and no frame without one holds past its establishing beat', async () => {
   const before = await programme(false), after = await programme(true);
-  assert.ok(before.share < .5, `before: a Soul in view ${(before.share * 100).toFixed(0)} % of the time (the town tour)`);
+  // (with the scenes' piece loaded, test/broadcast-with-scenes.test.ts, nobody is left for a view at all)
+  assert.ok(before.share < .5 || scenesPiece(), `before: a Soul in view ${(before.share * 100).toFixed(0)} % of the time (the town tour)`);
   assert.ok(after.share >= .8, `a Soul in view ${(after.share * 100).toFixed(0)} % of the time`);
   assert.ok(after.longest <= EMPTY.establish + EMPTY.every + .1, `the longest run with no Soul in view: ${after.longest.toFixed(2)} s`);
   console.log(`#7964 programme: a Soul in view ${(before.share * 100).toFixed(0)} % before, ${(after.share * 100).toFixed(0)} % after; longest run with none ${before.longest.toFixed(1)} s before, ${after.longest.toFixed(1)} s after`);
@@ -189,7 +195,7 @@ async function filmScreened(moves: boolean, seconds = 10, fps = 60) {
   for (let i = 0; i < seconds * fps && left === null; i++) {
     const t = i / fps, s = camera.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / fps, roots);
     if (on === null && s && 'planned' in s) { on = t; key = inner.choice!.key; }
-    else if (on !== null && inner.choice?.key !== key) left = t;
+    else if (on !== null && gone(camera, key, t)) left = t;
   }
   const whys = g.__soulsBroadcastEmpty.filter((x) => x.key === key).map((x) => x.why);
   return { on, left, screens: loader.stage.screens ?? 0, whys };
@@ -216,7 +222,7 @@ test('#7980: a shot covered near the lens: the planner films the same subject fr
 test('#7980: a shot that stays covered near the lens is left', async () => {
   const r = await filmScreened(false);
   assert.ok(r.on !== null && r.left !== null, 'filmed, then left');
-  assert.ok(r.left! - r.on! >= EMPTY.screen && r.left! - r.on! < EMPTY.screen + 1, `left ${(r.left! - r.on!).toFixed(2)} s after it began`);
+  assert.ok(r.left! - r.on! >= (scenesPiece() ? EMPTY.hold : EMPTY.screen) && r.left! - r.on! < (scenesPiece() ? EMPTY.hold : EMPTY.screen) + 1, `left ${(r.left! - r.on!).toFixed(2)} s after it began`);
   assert.deepEqual([...new Set(r.whys.filter(Boolean))], ['cover']);
 });
 

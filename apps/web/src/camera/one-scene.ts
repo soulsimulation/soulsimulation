@@ -11,11 +11,12 @@ export const SCENE = {
   /** Somebody takes part who said something this long ago at most (s: a mind thinks between two lines), or did something; who walks too, but
    *  that alone begins no scene while anybody does more. */
   said: 20, did: 10,
-  /** It has ended when nobody of it has taken part for that long, or all but one have gone: left so much later (s). */
+  /** Before `least` a pause ends nothing: only when its people have parted, gone or fallen asleep is it over. After that also when nobody
+   *  of it takes part. It is left so much later (s). */
   after: 5,
   /** It is left once those who speak have said their line, and it was read: at most this long is waited (s). */
   finish: 12,
-  /** One just begun is not chosen yet (s): people pass one another. */
+  /** One just begun is not gone to yet (s): people pass one another. (With none on screen nothing is waited for.) */
   settled: 2,
   /** Whoever was shown counts for less for so long (s), by so much at first; the scene left is not gone back to while there is another. */
   again: 180, less: 3.5,
@@ -24,8 +25,10 @@ export const SCENE = {
   /** One alone is gone to once it has been at it for so long (s), and not while it only walks by: a visit of a few seconds is none. What is on
    *  screen goes on meanwhile, up to twice its time. */
   steady: 15,
-  /** Who stands no further apart than this (m) has not parted, whatever they do in between: before `least` such a pause does not end a scene. */
+  /** Who stands no further apart than this (m) has not parted, whatever they do in between: before `least` the scene goes on with them. */
   beside: 25,
+  /** A scene no picture is found of is not chosen again for so long (s), nor what else its people do. */
+  barred: 90,
   /** The one thing a scene is left for before its time: so many who do something together, `times` as many as in the scene on screen, begun
    *  up to `fresh` s ago. Never because others begin to talk. */
   big: 5, times: 2, fresh: 20,
@@ -61,7 +64,11 @@ export class OneScene {
   private since = 0; private length = 0; private rank = 0; private several = false;
   private quietAt: number | null = null; private wish: { at: number; why: string } | null = null;
   private readonly shown = new Map<string, number>(); private readonly heard = new Map<string, number[]>();
-  reset(): void { this.on = null; this.leaving = false; this.quietAt = this.wish = null; this.shown.clear(); this.heard.clear(); this.steady.clear(); this.places = []; }
+  reset(): void { this.on = null; this.leaving = false; this.quietAt = this.wish = null; this.shown.clear(); this.heard.clear(); this.steady.clear(); this.barred.clear(); this.at = null; this.places = []; }
+  /** Whom no picture was found of, and until when they are not gone to; where the scene is, or was last. */
+  private readonly barred = new Map<string, number>(); private at: readonly number[] | null = null;
+  /** The scene followed could not be filmed: it is given up. */
+  giveUp(members: readonly string[], now: number): void { for (const id of members) this.barred.set(id, now + SCENE.barred); this.end(now, 'not to be filmed'); }
   /** These were on screen now, by whatever choice. */
   saw(ids: readonly string[], now: number): void { for (const id of ids) this.shown.set(id, now); }
   /** Since when each scene has somebody at something who does not only walk. */
@@ -92,17 +99,24 @@ export class OneScene {
    *  `first`: who is on screen as it begins. */
   pick(scenes: readonly Scene[], people: People, now: number, talking: (since: number) => boolean, first: string | null = null): string | null {
     const all = scenes.map(s => { const lines = this.lines(s.members, people, now); return { s, lines, e: eventOf(s, people, now, lines) }; });
-    const busy = all.filter(x => x.e.rank >= 1), choose = (busy.length ? busy : all.filter(x => x.e.rank > 0)).filter(x => now - x.s.born >= SCENE.settled);
+    for (const [id, until] of this.barred) if (until <= now) this.barred.delete(id);
+    const open = all.filter(x => x.s.id === this.on || !x.s.members.every(id => this.barred.has(id)));
+    const busy = open.filter(x => x.e.rank >= 1), choose = (busy.length ? busy : open.filter(x => x.e.rank > 0)).filter(x => this.on === null || now - x.s.born >= SCENE.settled);
     // (among equals the one where more is said)
     const worth = (x: typeof all[number]) => x.e.rank + x.e.heat - this.known(x.s, now);
     const best = (from: typeof all) => from.reduce<typeof all[number] | null>((a, b) => a && (worth(a) > worth(b) || worth(a) === worth(b) && a.s.born <= b.s.born) ? a : b, null);
     for (const x of all) if (x.e.rank < 1 || x.s.members.every(id => people(id)?.walks)) this.steady.delete(x.s.id); else if (!this.steady.has(x.s.id)) this.steady.set(x.s.id, now);
     for (const id of this.steady.keys()) if (!all.some(x => x.s.id === id)) this.steady.delete(id);
+    // (its people are in other scenes now and still beside each other: the one with most of them is it)
+    const of = this.log.at(-1)?.people ?? [], held = now - this.since < SCENE.least, by = (x: typeof all[number]) => x.s.members.filter(id => of.includes(id)).length;
+    if (this.on !== null && held && !all.some(x => x.s.id === this.on)) {
+      const at = this.at, to = all.filter(x => x.e.rank > 0 && by(x) && (!at || Math.hypot(x.s.place[0]! - at[0]!, x.s.place[2]! - at[2]!) < SCENE.beside)).sort((a, b) => by(b) - by(a))[0]; if (to) this.becomes(to.s.id);
+    }
     const cur = this.on === null ? null : all.find(x => x.s.id === this.on) ?? null, others = choose.filter(x => x.s.id !== this.on);
     const worthy = others.filter(x => x.e.rank >= 2 || busy.length === 0 || now - (this.steady.get(x.s.id) ?? now) >= SCENE.steady);
     if (this.on !== null) {
       if (cur) {
-        this.sawPlace(cur.s.place, now);
+        this.sawPlace(cur.s.place, now); this.at = [...cur.s.place];
         // (its length grows while it grows, and does not shrink in a pause)
         this.length = Math.max(this.length, lengthOf(cur.e, cur.lines)); this.rank = Math.max(this.rank, cur.e.rank); if (cur.s.members.length > 1) this.several = true;
         const on = this.log.at(-1); if (on) { on.rank = this.rank; on.others = Math.max(on.others, others.length); for (const id of cur.e.of) if (!on.people.includes(id)) on.people.push(id); }
@@ -110,11 +124,13 @@ export class OneScene {
       const age = now - this.since, near = !!cur && cur.s.members.length > 1;
       // (they go on together, on foot say: the same scene)
       // (nor have they parted who stand beside each other still, each for himself a moment: they fetch the rackets and go to the two ends of a court, say)
-      const of = this.log.at(-1)?.people ?? [], beside = this.several && age < SCENE.least && !!cur && !near && scenes.some(x => x.id !== this.on && x.members.some(id => of.includes(id)) && Math.hypot(x.place[0]! - cur.s.place[0]!, x.place[2]! - cur.s.place[2]!) < SCENE.beside);
-      const over = !beside && (!cur || !stillOn(cur.s, now) || this.several && !near || cur.e.rank < (this.rank < 1 ? .2 : near ? .5 : 1));
+      const beside = this.several && held && !!cur && !near && scenes.some(x => x.id !== this.on && x.members.some(id => of.includes(id)) && Math.hypot(x.place[0]! - cur.s.place[0]!, x.place[2]! - cur.s.place[2]!) < SCENE.beside);
+      // (a scene is its people and their place, not the last line: a pause ends it only after `least`)
+      const there = !!cur && stillOn(cur.s, now) && (!this.several || near || beside), awake = !!cur && cur.e.rank >= (near ? .3 : .2);
+      const over = !there || !(held ? awake : beside || cur!.e.rank >= (this.rank < 1 ? .2 : near ? .5 : 1));
       this.quietAt = over ? this.quietAt ?? now : null;
       const large = others.find(x => x.e.rank >= 3 && x.e.of.length >= SCENE.big && x.e.of.length >= SCENE.times * (cur?.e.of.length ?? 0) && now - x.s.born < SCENE.fresh);
-      const why = this.quietAt !== null && now - this.quietAt >= SCENE.after ? cur && near ? 'over' : 'gone' : large ? 'big' : age >= this.length * (worthy.length ? 1 : 2) ? 'time' : this.rank < 1 && busy.length && worthy.length ? 'somebody busy' : null;
+      const why = this.quietAt !== null && now - this.quietAt >= SCENE.after ? cur && near ? 'over' : 'gone' : large ? 'big' : age >= this.length * (worthy.length ? 1 : 2) ? 'time' : !held && this.rank < 1 && busy.length && worthy.length ? 'somebody busy' : null;
       // (nothing else goes on: it is followed on, and with nothing left of it the director has the camera)
       if (!why || !others.length && !(this.quietAt !== null && why !== 'time' && (!cur || cur.e.rank === 0))) { this.wish = null; this.leaving = false; if (cur) this.saw(cur.s.members, now); return this.on; }
       this.wish ??= { at: now, why }; this.leaving = true; if (cur) this.saw(cur.s.members, now);

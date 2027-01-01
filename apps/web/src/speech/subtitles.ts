@@ -146,7 +146,7 @@ export type Exchange=Map<string,{soul:string;at:number;shown:boolean;/** An answ
 export function addInExchange(last:Exchange,out:Timed[],line:Spoken,tickMs:number,cut:Cut=whole,since=-Infinity):boolean{
  const at=line.tick*tickMs,id=line.thread??'',b=last.get(id),to=b&&at-b.at<ANSWER_MS?b:null,same=to?.soul===line.soulId;
  const room=!out.length||Math.max(at,since)-out.at(-1)!.until>=ROOM_MS;
- const lost=!room&&!!to&&!to.shown&&(same||!to.answer),shown=!lost&&addLine(out,line,tickMs,cut,since,room||to?.shown?BEHIND_MS:WAIT_MS,room);
+ const lost=!!to&&!to.shown&&(same?!room:!to.answer),shown=!lost&&addLine(out,line,tickMs,cut,since,room||to?.shown?BEHIND_MS:WAIT_MS,room);
  last.set(id,{soul:line.soulId,at,shown,answer:!!to&&(same?to.answer:lost||to.shown&&shown)});return shown;
 }
 /** What stands at world time `now` (ms). */
