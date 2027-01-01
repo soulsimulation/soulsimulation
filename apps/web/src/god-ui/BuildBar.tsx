@@ -155,10 +155,10 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     /** #11249: where the pointer meets the water, for the kind to be placed or the thing dragged when it floats (on-water.ts); else `g`, the ground there. */
     const afloat = (g: THREE.Vector3): THREE.Vector3 => {
       const nodes = buildNodes(), { mode: m, kind: k, selected: s, entries: list } = live.current, kind = m === 'place' ? k : s && nodes?.get(s)?.kind;
-      if (!nodes || !kind || !floats(nodes, kind, list)) return g;
-      const level = restsAt(nodes, { x: g.x, z: g.z, ground: g.y }); if (level === g.y) return g;
+      const lies = nodes && kind && floats(nodes, kind, list); if (!nodes || !lies) return g;
+      const level = restsAt(nodes, { x: g.x, z: g.z, ground: g.y }, lies); if (level === g.y) return g;
       const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -level), new THREE.Vector3()) ?? g, ground = heightAt(p.x, p.z);
-      return ground === null ? g : p.setY(restsAt(nodes, { x: p.x, z: p.z, ground }));
+      return ground === null ? g : p.setY(restsAt(nodes, { x: p.x, z: p.z, ground }, lies));
     };
     /** The ground's height at (x, z), or null off it. */
     const heightAt = (x: number, z: number) => { ray.set(new THREE.Vector3(x, 1000, z), down); return ray.intersectObjects(terrain(), false)[0]?.point.y ?? null; };
@@ -194,7 +194,8 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       const p = buildNodes() && placedAt(buildNodes()!, id); if (!p) return null;
       if (boxes && buildNodes()!.get(buildNodes()!.get(id)!.parent!)?.outline?.length) return [x, p[1], z]; // in a room: its floor is level, whatever the ground below does
       const h0 = heightAt(p[0], p[2]), h1 = heightAt(x, z), nodes = buildNodes()!;
-      if (h0 !== null && h1 !== null && floats(nodes, nodes.get(id)!.kind, live.current.entries)) return [x, movedTo(nodes, p[1], { x: p[0], z: p[2], ground: h0 }, { x, z, ground: h1 }), z];
+      const lies = floats(nodes, nodes.get(id)!.kind, live.current.entries);
+      if (h0 !== null && h1 !== null && lies) return [x, movedTo(nodes, p[1], { x: p[0], z: p[2], ground: h0 }, { x, z, ground: h1 }, lies), z];
       return [x, h0 !== null && h1 !== null ? p[1] + h1 - h0 : p[1], z];
     };
     const move = (id: string, to: [number, number, number] | null) => {

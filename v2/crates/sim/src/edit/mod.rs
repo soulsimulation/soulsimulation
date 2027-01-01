@@ -1433,6 +1433,7 @@ mod doorway_lowering_tests {
             geometry: BTreeMap::new(),
             stood: None,
             through: None,
+            afloat: BTreeSet::new(),
         };
         let link = Id::new(Scope([0xee; 16]), 1).unwrap();
         let lowered = effects(
@@ -1534,6 +1535,7 @@ mod doorway_lowering_tests {
             geometry: BTreeMap::new(),
             stood: None,
             through: None,
+            afloat: BTreeSet::new(),
         };
         let lowered = effects(
             &im.tree,
@@ -1584,6 +1586,7 @@ mod doorway_lowering_tests {
             geometry: BTreeMap::new(),
             stood: None,
             through: None,
+            afloat: BTreeSet::new(),
         };
         let (names, timed) = (BTreeMap::new(), Defaults::default());
         let lowered = effects(tree, tree.next(), &checked, &names, 0, &timed).unwrap();
@@ -1744,6 +1747,7 @@ mod doorway_lowering_tests {
             )]),
             stood: None,
             through: None,
+            afloat: BTreeSet::new(),
         };
         let link = Id::new(Scope([0xee; 16]), 1).unwrap();
         let lowered = effects(
@@ -1946,6 +1950,7 @@ mod on_top_tests {
             geometry: BTreeMap::new(),
             stood: None,
             through: None,
+            afloat: BTreeSet::new(),
         };
         let made = Id::new(Scope([0xee; 16]), 1).unwrap();
         let mut names = BTreeMap::from([(1, made)]);

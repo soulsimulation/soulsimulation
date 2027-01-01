@@ -64,6 +64,11 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
                 super::crew::Crew::read(&e).map_err(|w| format!("entry-value: {w}"))?;
                 continue;
             }
+            // How it lies in a water (#12300): beside the meaning, read by the world where a thing of it is put.
+            super::in_water::SECTION => {
+                super::in_water::read(&e).map_err(|w| format!("entry-value: {w}"))?;
+                continue;
+            }
             "kind" => (1, quoted(v)?),
             "owner" => (2, quoted(v)?),
             "state" => (

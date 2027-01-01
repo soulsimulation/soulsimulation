@@ -378,28 +378,84 @@ pub fn rest_as_kinds(
 /// their own.
 const RESTS: i64 = 10_000;
 
-/// Whether an entry says that its things float: a vehicle on deep water, or a look tagged as a boat (#11249).
-fn floats(entry: &Json) -> bool {
-    let at = |path: &[&str]| path.iter().try_fold(entry, |v, k| v.get(k));
-    at(&["vehicle", "ground"]).and_then(Json::str) == Some("deep_water")
-        || at(&["looks", "shape", "tags"])
-            .and_then(Json::arr)
-            .is_some_and(|tags| tags.iter().any(|t| t.str() == Some("boat")))
+/// How the things of an entry lie on a water.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lies {
+    /// On the surface, where it is deep enough for a hull: a vehicle on deep water, or a look tagged as a boat (#11249).
+    Hull,
+    /// So far under the surface, µm, and never in the bed: what its entry says, `in_water` (#12300).
+    Under(i64),
 }
 
+impl Lies {
+    /// What `entry` says, none where its things don't float.
+    pub(crate) fn read(entry: &Json) -> Option<Lies> {
+        if let Ok(Some(under)) = replica::kinds::in_water::read(entry) {
+            return Some(Lies::Under(under * 1_000));
+        }
+        let at = |path: &[&str]| path.iter().try_fold(entry, |v, k| v.get(k));
+        let hull = at(&["vehicle", "ground"]).and_then(Json::str) == Some("deep_water")
+            || at(&["looks", "shape", "tags"])
+                .and_then(Json::arr)
+                .is_some_and(|tags| tags.iter().any(|t| t.str() == Some("boat")));
+        hull.then_some(Lies::Hull)
+    }
+
+    /// The same for a thing with these fields: one that is larger or smaller lies as much deeper or less deep.
+    pub(crate) fn of(self, fields: &BTreeMap<u64, replica::encode::Value>) -> Lies {
+        let scale = match fields.get(&import_eden::F_SCALE) {
+            Some(replica::encode::Value::Uint(ppm)) => i128::from(*ppm),
+            _ => 1_000_000,
+        };
+        match self {
+            Lies::Hull => Lies::Hull,
+            Lies::Under(um) => {
+                Lies::Under(i64::try_from(i128::from(um) * scale / 1_000_000).unwrap_or(um))
+            }
+        }
+    }
+}
+
+/// The waters of an open ground and its terrain, as [`sim::courses::punts::waters_of`] gives them.
+pub(crate) type Land = (Vec<sim::ground::Water>, Option<sim::ground::Terrain>);
+
 /// Where a thing that floats is, or is put, µm: its own height, the ground's there, and the level of the water that floats
-/// it there, if any ([`sim::courses::punts::level_at`]).
+/// it there, if any, or the height so far under it at which it lies ([`Lies`]).
 #[derive(Clone, Copy)]
-struct Afloat {
-    y: i64,
-    ground: i64,
+pub(crate) struct Afloat {
+    pub(crate) y: i64,
+    pub(crate) ground: i64,
     level: Option<i64>,
 }
 
 impl Afloat {
+    /// One that lies so, at `p`.
+    pub(crate) fn at((waters, terrain): &Land, lies: Lies, p: Vec3) -> Afloat {
+        use sim::courses::punts::{level_at, surface_at};
+        let terrain = terrain.as_ref();
+        let ground = terrain.and_then(|t| t.height_at(p.x, p.z)).unwrap_or(0);
+        let level = match lies {
+            Lies::Hull => level_at(waters, terrain, p.x, p.z),
+            Lies::Under(um) => {
+                surface_at(waters, terrain, (p.x, p.z), 1).map(|level| (level - um).max(ground))
+            }
+        };
+        Afloat {
+            y: p.y,
+            ground,
+            level,
+        }
+    }
+
     /// How high it rests there.
-    fn rests(self) -> i64 {
+    pub(crate) fn rests(self) -> i64 {
         self.level.unwrap_or(self.ground)
+    }
+
+    /// Whether it lies as it would rest there, or on the ground under the water.
+    pub(crate) fn at_rest(self) -> bool {
+        let near = |a: i64| (self.y - a).abs() <= RESTS;
+        near(self.rests()) || near(self.ground)
     }
 
     /// The height it gets where it is put as `self` says, moved there from `from` or new (#11249). Put at the ground's
@@ -423,7 +479,7 @@ impl Afloat {
 }
 
 /// What floats lies on the water (#11249). Whoever places a thing gives the height of the ground where nothing else is
-/// said; in a pond that is its bed. So a thing whose entry says that it [`floats`], placed or moved on the open ground
+/// said; in a pond that is its bed. So a thing whose entry says that it floats ([`Lies`]), placed or moved on the open ground
 /// `ground`, gets the height [`Afloat::put`] says. A page, a client and a program of a creator's own then need no rule of
 /// their own for it. Not asked of an edit that brings things in as they stood ([`replica::edit::Stood`]): a file's
 /// things are found again by the exact place it says.
@@ -440,9 +496,9 @@ pub fn float_as_kinds(
     use replica::edit::{Op, Ref};
     use replica::encode::Value;
     use replica::kinds::defined;
-    use sim::courses::punts::{level_at, waters_of};
+    use sim::courses::punts::waters_of;
     let Some(ground) = ground else { return };
-    let mut made: BTreeMap<String, bool> = BTreeMap::new();
+    let mut made: BTreeMap<String, Option<Lies>> = BTreeMap::new();
     for op in &edit.ops {
         if let Op::Place { kind, fields, .. } = op
             && defined::is_definition(kind.as_str())
@@ -454,29 +510,33 @@ pub fn float_as_kinds(
                 None => defined::read(b, &|_| false).ok().map(Arc::new),
             };
             if let Some(d) = d {
-                made.insert(d.full.clone(), floats(&d.entry));
+                made.insert(d.full.clone(), Lies::read(&d.entry));
             }
         }
     }
     let mut known = |kind: &str, fields: &BTreeMap<u64, Value>| {
         if let Some(entry) = entries.get(import_eden::entry_name(kind, fields)) {
-            return floats(entry);
+            return Lies::read(entry).map(|l| l.of(fields));
         }
-        *made
+        let own = made
             .entry(kind.to_owned())
-            .or_insert_with(|| defined::entry_named(tree, kind).is_some_and(|entry| floats(&entry)))
+            .or_insert_with(|| defined::entry_named(tree, kind).and_then(|e| Lies::read(&e)));
+        own.map(|l| l.of(fields))
     };
     // The ground is read once, and only for an edit that places or moves what floats.
     let mut land = None;
     for op in &mut edit.ops {
-        let (at, from) = match op {
+        let (at, from, lies) = match op {
             Op::Place {
                 kind,
                 parent,
                 at,
                 fields,
                 ..
-            } if *parent == Ref::Node(ground) && known(kind.as_str(), fields) => (at, None),
+            } if *parent == Ref::Node(ground) => match known(kind.as_str(), fields) {
+                Some(lies) => (at, None, lies),
+                None => continue,
+            },
             Op::Move {
                 node: Ref::Node(id),
                 at,
@@ -484,32 +544,27 @@ pub fn float_as_kinds(
                 let Some(n) = tree.handle(*id).and_then(|h| tree.node(h)) else {
                     continue;
                 };
-                if n.parent() != Some(ground) || !known(n.kind().as_str(), n.fields()) {
+                if n.parent() != Some(ground) {
                     continue;
                 }
-                (at, n.place().map(|p| p.position))
+                let Some(lies) = known(n.kind().as_str(), n.fields()) else {
+                    continue;
+                };
+                (at, n.place().map(|p| p.position), lies)
             }
             _ => continue,
         };
         if at.slot.is_some() {
             continue;
         }
-        let Some((waters, terrain)) = land.get_or_insert_with(|| waters_of(tree, ground).ok())
-        else {
+        let Some(land) = land.get_or_insert_with(|| waters_of(tree, ground).ok()) else {
             return;
-        };
-        let afloat = |p: Vec3| Afloat {
-            y: p.y,
-            ground: terrain
-                .as_ref()
-                .and_then(|t| t.height_at(p.x, p.z))
-                .unwrap_or(0),
-            level: level_at(waters, terrain.as_ref(), p.x, p.z),
         };
         let to = at.position;
         if from.is_some_and(|f| (f.x, f.z) == (to.x, to.z)) {
             continue;
         }
+        let afloat = |p: Vec3| Afloat::at(land, lies, p);
         at.position.y = afloat(to).put(from.map(afloat));
     }
 }

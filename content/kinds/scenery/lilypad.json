@@ -5,6 +5,7 @@
   "geometry": {"bounds_mm": [1500, 150, 1360]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "in_water": { "under_mm": 0 },
   "looks": {
     "model": "look:lilypad",
     "shape": {

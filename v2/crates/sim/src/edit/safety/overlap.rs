@@ -1295,6 +1295,7 @@ mod tests {
             geometry: BTreeMap::new(),
             stood: None,
             through: None,
+            afloat: BTreeSet::new(),
         }
     }
 

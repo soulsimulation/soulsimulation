@@ -231,7 +231,7 @@ fn odd(v: &Json, words: &[&str], at: &str) -> Option<String> {
     Some(format!("{at}.{word}"))
 }
 
-/// Takes out of `entry` each section that is none of `sections`, and `crew`, `roams` and `vehicle` when they have a key they
+/// Takes out of `entry` each section that is none of `sections`, and `crew`, `in_water`, `roams` and `vehicle` when they have a key they
 /// don't have here, and gives the words by where they stand.
 pub(super) fn sections_out(entry: &mut Json, sections: &[&str]) -> Vec<String> {
     let Json::Obj(all) = entry else {
@@ -242,6 +242,7 @@ pub(super) fn sections_out(entry: &mut Json, sections: &[&str]) -> Vec<String> {
         let word = match k.as_str() {
             k if !sections.contains(&k) => Some(k.to_owned()),
             "crew" => odd(v, &super::crew::KEYS, "crew"),
+            "in_water" => odd(v, &super::in_water::KEYS, "in_water"),
             "roams" => odd(v, &super::roams::KEYS, "roams"),
             "vehicle" => odd(v, &driven::KEYS, "vehicle").or_else(|| driven::other_ground(v)),
             _ => None,

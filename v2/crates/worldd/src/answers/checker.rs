@@ -1111,9 +1111,17 @@ pub(super) fn edit_checker(
                                         world,
                                         (&entries, ground),
                                     )?;
+                                    // What lies in a water goes with it (#12300).
+                                    let afloat = crate::afloat::with_water(
+                                        &mut e,
+                                        &copy,
+                                        world,
+                                        (&entries, ground),
+                                    );
                                     // What stands of a thing follows its state in the same edit (#11564).
                                     crate::follows::with_follows(&mut e, &entries, copy.tree())?;
-                                    let checked = edit::check(e, &copy, world)?;
+                                    let mut checked = edit::check(e, &copy, world)?;
+                                    checked.afloat = afloat;
                                     let checked = checked.with_stood(stood, c)?;
                                     let checked = checked.with_through(through, c)?;
                                     check_reservation(&checked.edit, &reserved, reserved_end)?;

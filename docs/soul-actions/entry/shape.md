@@ -165,6 +165,17 @@ wide as the gate, unless one is there; the opening stays when the gate goes. A g
 gets its doorway at the world's next start, and what it stands in its opening; one with a Soul in its way does at a
 start that finds nobody there. In a house, or in another thing, it is a thing with a box, open or shut.
 
+## What lies in a water (`in_water`)
+
+([#12300](https://github.com/soulsimulation/soulsimulation/issues/12300).) Section 29, beside `geometry`:
+`{"under_mm": 0 to 10000}` says that a thing of the kind belongs in water, and how far under the surface its lowest point
+lies: a water lily 0, a swan 145, a koi 140. The world gives it that height where it is placed or moved on the open ground
+at the height of the ground there, a row of them each by itself, and never puts it into the bed; one of another size lies as much
+deeper or less deep. An edit that digs, fills, raises, sinks, moves or takes away that water moves it with the water in
+the same edit, onto the ground where no water is left, and one undo takes back both. Put on dry land it stands there. A
+height given on purpose, over the water or under it, stays. Not for a boat, which says `deep_water` in its `vehicle` or
+`boat` among its look's tags: it lies on the surface where that is at least 120 mm over the bed, and stays as it is when the water changes.
+
 ## What is walked along its line (`deck`)
 
 ([#11070](https://github.com/soulsimulation/soulsimulation/issues/11070).)

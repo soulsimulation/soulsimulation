@@ -4,6 +4,7 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "in_water": { "under_mm": 106 },
   "looks": { "model": "look:duck" },
   "text": {
     "card": "A duck on the water.",

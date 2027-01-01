@@ -53,6 +53,8 @@ fn dug(tag: &str) -> Pond {
         "body/humanoid.json",
         "vehicles/rowing_boat.json",
         "seating/stool.json",
+        "scenery/lilypad.json",
+        "scenery/koi.json",
     ] {
         let name = Path::new(f).file_name().unwrap();
         std::fs::copy(root.join(f), entries.join(name)).expect("a shipped entry");
@@ -352,4 +354,131 @@ fn i11249_what_floats_lies_on_the_water_wherever_a_creator_puts_it_down() {
     assert_eq!(y.at(rowing), was, "nor does taking the water away");
     y.moved(rowing, [-20_000, LEVEL - BED, -110_000]);
     assert_eq!(up(rowing), mm(LEVEL - BED), "as far over the land");
+}
+
+/// #12300: what belongs in a water by its entry lies so far under its surface, each of a row by itself, and goes with the
+/// water.
+#[test]
+fn i12300_what_belongs_in_a_water_lies_in_it_and_goes_with_it() {
+    let y = dug("in-water");
+    let s = serve_clocked(&y.w, &y.socket);
+    s.line("listening ", 120);
+    pass(&y.w, Duration::from_millis(200));
+    let (_, rules) = served_copy(&y.w);
+    let full = |kind: &str| {
+        let is = |k: &&String| replica::world_model::plain(k) == kind;
+        rules.kinds.keys().find(is).expect("pinned").clone()
+    };
+    let (lily, koi) = (full("eden:lilypad"), full("eden:koi"));
+    let up = |thing: Id| y.at(thing).y / 1_000;
+
+    // A row of them in one edit, at the height of the ground under each.
+    let before = y.things();
+    let row: Vec<Op> = (0..3)
+        .map(|k| {
+            let mut op = y.placing(&lily, [20_000 + k * 3_000, BED, -110_000]);
+            if let Op::Place { name, .. } = &mut op {
+                *name = u64::try_from(k).unwrap() + 1;
+            }
+            op
+        })
+        .collect();
+    y.edit(&row);
+    let row: Vec<Id> = y.things().difference(&before).copied().collect();
+    let all = |want: i64, why: &str| {
+        let got: Vec<i64> = row.iter().map(|l| up(*l)).collect();
+        assert_eq!(got, [want; 3], "{why}");
+    };
+    all(LEVEL, "the row is on the water");
+    let fish = y.put(&[y.placing(&koi, [20_000, BED, -100_000])]);
+    assert_eq!(up(fish), LEVEL - 140, "a koi is under the surface");
+    // By the bank, 50 mm deep: a lily is on the surface there too, a koi on the bed and not in it.
+    let near = y.put(&[y.placing(&lily, [10_000, BANK, -100_000])]);
+    assert_eq!(up(near), LEVEL, "a lily in the shallows");
+    let shallow = y.put(&[y.placing(&koi, [10_000, BANK, -105_000])]);
+    assert_eq!(up(shallow), BANK, "a koi in the shallows");
+    // On dry land it stands, and moved it lies in the water; one held up on purpose stays so.
+    let dry = y.put(&[y.placing(&lily, [-20_000, 0, -110_000])]);
+    assert_eq!(up(dry), 0, "on dry land");
+    y.moved(dry, [30_000, BED, -95_000]);
+    assert_eq!(up(dry), LEVEL, "moved into the pond");
+    let held = y.put(&[y.placing(&lily, [40_000, 1_000, -95_000])]);
+    assert_eq!(up(held), 1_000, "held over the water");
+
+    // The water sinks by 300 mm, and all that lie in it with it; taken back, they are where they were.
+    let pond = y.pond();
+    let to = Value::Nint(u64::try_from(-1 - (LEVEL - 300)).unwrap());
+    y.edit(&[Op::Set {
+        node: Ref::Node(pond),
+        field: F_WATER_LEVEL,
+        to,
+    }]);
+    all(LEVEL - 300, "the row sinks with the water");
+    assert_eq!(up(fish), LEVEL - 440, "and the koi");
+    assert_eq!(up(near), BANK, "the bank is dry now");
+    assert_eq!(up(held), 1_000, "what is held up stays");
+    y.undo();
+    all(LEVEL, "taken back");
+    assert_eq!(up(near), LEVEL, "and by the bank");
+    // The water is taken away: they lie on its dry bed, and one undo brings back both.
+    y.edit(&[Op::Remove {
+        node: Ref::Node(pond),
+    }]);
+    all(BED, "on the dry bed");
+    assert_eq!(up(fish), BED, "and the koi");
+    y.undo();
+    all(LEVEL, "on the water again");
+
+    // The pond is filled in: no water, and its bed raised to the land about it, by an edit that lifts each thing with the
+    // ground, as a client sends it. They lie on the new ground.
+    let (copy, _) = served_copy(&y.w);
+    let t = copy.tree();
+    let n = t.node(t.handle(y.w.ground).unwrap()).unwrap();
+    let tiles = n.fields()[&sim::ground::scene::F_TILES].clone();
+    let flat = |v: &Value| match v {
+        Value::Array(row) => Value::Array(
+            row.iter()
+                .map(|cell| match cell {
+                    Value::Bytes(b) if b.len() > usize::try_from(SIDE * SIDE).unwrap() => {
+                        Value::Bytes(vec![0; b.len()])
+                    }
+                    other => other.clone(),
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    };
+    let Value::Array(rows) = tiles else {
+        panic!("tiles")
+    };
+    let mut ops = vec![
+        Op::Remove {
+            node: Ref::Node(pond),
+        },
+        Op::Set {
+            node: Ref::Node(y.w.ground),
+            field: sim::ground::scene::F_TILES,
+            to: Value::Array(rows.iter().map(flat).collect()),
+        },
+    ];
+    for &thing in row.iter().chain([&fish, &near, &shallow, &dry, &held]) {
+        let p = y.at(thing);
+        let rise = -ground_at([p.x, p.z].map(|v| i32::try_from(v / 1_000_000).unwrap()));
+        ops.push(Op::Move {
+            node: Ref::Node(thing),
+            at: y.spot([p.x / 1_000, p.y / 1_000 + rise, p.z / 1_000]),
+        });
+    }
+    y.edit(&ops);
+    all(0, "on the ground that fills the pond");
+    for thing in [fish, near, shallow, dry] {
+        assert_eq!(up(thing), 0, "each on the new ground");
+    }
+    assert_eq!(
+        up(held),
+        1_000 - BED,
+        "what is held up, as far over the ground"
+    );
+    y.undo();
+    all(LEVEL, "the pond is back, and they are on it");
 }

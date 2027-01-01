@@ -4,6 +4,7 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "in_water": { "under_mm": 140 },
   "looks": { "model": "look:koi" },
   "text": {
     "card": "A koi, a fish for a pond: place it in water; on land it lies on the grass.",
