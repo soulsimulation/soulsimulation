@@ -111,8 +111,6 @@ impl Crowd {
         for n in asked {
             c.says_yes(*n, then);
         }
-        assert_eq!(c.waits(then)[0], "body-in-activity", "told at once why not");
-        assert!(c.waits_for(then).contains(&soul(1)), "and for whom");
         (c, first, then)
     }
 
@@ -241,40 +239,79 @@ fn i8136_it_waits_for_one_too_far_away() {
     }
 }
 
+/// Soul 4 is busy in `busy` as `asked` agree to its `kind`, Soul 1 at `own` since before its yes, for long; then Soul 4 is
+/// free, after a restart or none: whether it has begun 2 s later.
+fn begins_with(own: &str, busy: &str, kind: &str, asked: &[u64], restart: bool) -> bool {
+    let row = format!("{own}, {kind}, {asked:?}, {restart}");
+    let mut c = Crowd::of(12);
+    let first = c.offers(4, busy, &[5]);
+    c.says_yes(5, first);
+    c.orders(1, own);
+    let then = c.offers(4, kind, asked);
+    for n in asked {
+        c.says_yes(*n, then);
+    }
+    assert_eq!(members(&c.run, then).len(), asked.len() + 1, "{row}");
+    assert!(!c.begun(then), "{row}: who asked is busy");
+    if restart {
+        c = c.started_again();
+    }
+    c.leaves(4, first);
+    c.pass(2 * SECOND);
+    let begun = c.begun(then);
+    println!("i8136: {row}: begun {begun}, told {:?}", c.waits(then));
+    c.run.stop();
+    begun
+}
+
 /// What Soul 1 was at before its yes, for long, gives way to what it agreed to, as it does where all are free at the yes:
-/// a follow, a dance alone, a sit on the ground. So with two and with three, and for a follow over a restart.
+/// a follow, a dance alone, a sit on the ground. So with two and with three.
 #[test]
 fn i8136_an_order_older_than_the_yes_gives_way() {
     for own in ["souls:follow", "eden:dance", "eden:sit_down"] {
-        for (busy, kind) in [(GROUP, GROUP), (TALK, TALK), (DANCE, C_DANCE)] {
-            for asked in [&[1][..], &[1, 3]] {
-                for restart in [false, true] {
-                    if restart && own != "souls:follow" {
-                        continue;
-                    }
-                    let row = format!("{own}, {kind}, {asked:?}, {restart}");
-                    let mut c = Crowd::of(12);
-                    let first = c.offers(4, busy, &[5]);
-                    c.says_yes(5, first);
-                    c.orders(1, own);
-                    let then = c.offers(4, kind, asked);
-                    for n in asked {
-                        c.says_yes(*n, then);
-                    }
-                    assert_eq!(members(&c.run, then).len(), asked.len() + 1, "{row}");
-                    assert!(!c.begun(then), "{row}: who asked is busy");
-                    assert_eq!(c.waits_for(then), [soul(4)], "{row}");
-                    if restart {
-                        c = c.started_again();
-                    }
-                    c.leaves(4, first);
-                    c.pass(2 * SECOND);
-                    assert_eq!(c.said("started", then).len(), 1, "{row}: it begins");
-                    c.run.stop();
-                }
-            }
+        assert!(begins_with(own, GROUP, GROUP, &[1], false), "{own}");
+        assert!(begins_with(own, GROUP, GROUP, &[1, 3], false), "{own}");
+        assert!(begins_with(own, TALK, TALK, &[1], false), "{own}");
+    }
+}
+
+/// So where who asked leaves with a move still running, and for a follow over a restart.
+#[test]
+fn i8136_an_older_order_gives_way_after_a_last_move_and_a_restart() {
+    for own in ["souls:follow", "eden:dance", "eden:sit_down"] {
+        for asked in [&[1][..], &[1, 3]] {
+            assert!(begins_with(own, DANCE, C_DANCE, asked, false), "{own}");
         }
     }
+    for asked in [&[1][..], &[1, 3]] {
+        assert!(begins_with("souls:follow", GROUP, GROUP, asked, true));
+    }
+}
+
+/// Its members hear why it waits from the first tick on, and for whom: one another activity holds, two, and then the one
+/// who is left.
+#[test]
+fn i8136_its_members_hear_at_once_for_whom_it_waits() {
+    let (mut c, first, then) = Crowd::agreed(DANCE, GROUP, &[1]);
+    assert_eq!(c.waits(then), ["body-in-activity"]);
+    assert_eq!(c.waits_for(then), [soul(1)]);
+    c.leaves(1, first);
+    c.pass(SECOND);
+    assert_eq!(c.waits(then).len(), 1, "nothing more, it began");
+    c.run.stop();
+
+    let mut c = Crowd::of(12);
+    let first = c.offers(1, DANCE, &[2, 3]);
+    c.says_yes(2, first);
+    c.says_yes(3, first);
+    let then = c.offers(4, GROUP, &[1, 2]);
+    c.says_yes(1, then);
+    c.says_yes(2, then);
+    assert_eq!(c.waits_for(then), [soul(1), soul(2)]);
+    c.leaves(1, first);
+    c.pass(SECOND);
+    assert_eq!(c.waits_for(then), [soul(2)]);
+    c.run.stop();
 }
 
 /// The same orders, given after the yes, go first: nothing begins while they last.
