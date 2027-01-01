@@ -9,6 +9,8 @@ use super::*;
 use replica::schedule::course::Course;
 use replica::schedule::{F_COURSE, F_STEER};
 
+#[path = "far_shore.rs"]
+mod far_shore;
 #[path = "own_driven.rs"]
 mod own;
 

@@ -239,6 +239,10 @@ fn a_cart_of_a_creators_own_kind_is_driven() {
     let got = steer(&mut ada, own, BEHIND);
     assert_eq!(got.kind, 1, "round the fold: {got:?}");
     y.comes_to(own, BEHIND);
+    // She gets out there, and in again.
+    y.gets_off(&mut ada, own);
+    let got = ada.act("eden:ride", own, BTreeMap::new());
+    assert_eq!(got.kind, 1, "into it again: {got:?}");
 
     // Through a gap that is too narrow for it, there is no way.
     let got = steer(&mut ada, own, FOLDED);
