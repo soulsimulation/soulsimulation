@@ -218,7 +218,7 @@ export class Builder {
         if (face) { const f = new Float32Array(b.p.length / 3); for (let i = 0; i < face.length; i += 2) f.fill(1, face[i], face[i + 1]); for (let i = 0; i < (b.foot?.length ?? 0); i += 2) f.fill(FOOT, b.foot![i], b.foot![i + 1]); g.setAttribute('edenFace', new THREE.Float32BufferAttribute(f, 1)); }
         if (pane) g.setAttribute('edenPane', new THREE.Float32BufferAttribute(pane, 4));
         g.computeBoundingBox(); g.computeBoundingSphere();
-        if (again) { const c = g.attributes.color; giveUp(g.attributes.normal as THREE.BufferAttribute, () => again().get(k)!.n); giveUp(isPackedColour(c) ? c.data : c as THREE.BufferAttribute, () => again().get(k)!.c); }
+        if (again) lightGivenUp(g, k, again);
         return g;
       });
       const mesh = new THREE.Mesh(g, materialFor(materials, layer, this.finish)); mesh.name = `${gname} ${layer}`;
@@ -262,6 +262,11 @@ function soupKey(b: Buf, small: Packed | null, face: number[] | null, pane: Floa
   if (face) for (const f of face) { h1 = Math.imul(h1 ^ f, 16777619) >>> 0; h2 = Math.imul(h2 ^ (f + 7), 16777619) >>> 0; }
   if (pane) { h1 = fnv(h1, pane); h2 = fnv(h2 ^ 0x9e3779b9, pane); }
   return `${p.length}|${face ? face.length : '-'}|${pane ? pane.length : '-'}|${h1.toString(16)}|${h2.toString(16)}`;
+}
+/** A shape's normals and colours go once the card has them. Out here on purpose: a function made inside `emit` keeps what stands round it there, and
+ *  that is the very numbers (#8120). */
+function lightGivenUp(g: THREE.BufferGeometry, k: string, again: () => ReadonlyMap<string, RawSoup>): void {
+  const c = g.attributes.color; giveUp(g.attributes.normal as THREE.BufferAttribute, () => again().get(k)!.n); giveUp(isPackedColour(c) ? c.data : c as THREE.BufferAttribute, () => again().get(k)!.c);
 }
 function sharedGeometry(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
   let g = sharedGeometries.get(key);

@@ -1,6 +1,8 @@
 // #8120: what the card alone holds is given up once the card has it, and made again, the same to the byte, for whoever asks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import * as THREE from 'three';
 import { GENERATORS } from '@souls/generators';
 import { CORE_KIT, WorldModel, type Entity } from '@souls/world-compiler';
@@ -54,4 +56,14 @@ test('a ray of the camera or the pointer meets a house as before, and brings not
   const def = houses[0]!; keepFewBuildings(true); capSharedGeometries(0); house(def, { trim: '#12345b' });
   try { const o = house(def, { trim: '#12345c' }), all = rays(o); assert.ok(all.length > 24); upload(o); const { holders: held, again } = cardAloneStats; assert.ok(held > 0); assert.deepEqual(rays(o), all); assert.deepEqual([cardAloneStats.holders, cardAloneStats.again], [held, again]); }
   finally { keepFewBuildings(false); capSharedGeometries(); }
+});
+test('what is given up dies: nothing in the page holds on to it', async () => {
+  const gc = (() => { setFlagsFromString('--expose-gc'); return runInNewContext('gc') as () => void; })();
+  keepFewBuildings(true); capSharedGeometries(0); house(houses[0]!, { trim: '#12345e' });
+  try {
+    const standing: THREE.Object3D[] = [], refs: [string, WeakRef<object>][] = [];
+    (() => { for (const def of houses.slice(0, 30)) { const o = house(def); standing.push(o); const all = holders(o), arrays = [...all].map(([k, h]) => [k, h, new WeakRef(h.array.buffer as object)] as const); upload(o); for (const [k, h, r] of arrays) if (!kept(h)) refs.push([`${def.ref} ${k}`, r]); } })();
+    for (let i = 0; i < 4; i++) { await new Promise((r) => setTimeout(r, 60)); gc(); }
+    assert.ok(refs.length > 200, `${refs.length}`); assert.deepEqual(refs.filter(([, r]) => r.deref()).map(([k]) => k), []); assert.equal(standing.length, 30);
+  } finally { keepFewBuildings(false); capSharedGeometries(); }
 });

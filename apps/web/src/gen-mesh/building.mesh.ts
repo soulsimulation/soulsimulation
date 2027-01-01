@@ -211,9 +211,11 @@ function soupsAgain(job: BuildingJob): Map<string, RawSoup> {
   if (again?.job !== job) { const mine = again = { job, soups: new Map(packRaw(buildingBuffers(job).raw).map((r) => [r.k, r])) }; setTimeout(() => { if (again === mine) again = null; }, 100); }
   return again!.soups;
 }
+/** Out here, so that it holds the house's plan and nothing else. */
+const againOf = (job: BuildingJob) => () => soupsAgain(job);
 function emitBuilding(L: BuildingLayout, made: BuildingBuffers, materials: MeshCtx['materials'], finish: Finish | null, job: BuildingJob): { group: THREE.Group; tris: number } {
   const b = Builder.fromRaw(made.raw); b.finish = finish; // W2b: the building's surface finish (materials only)
-  const { groups, tris } = b.emit(materials, () => soupsAgain(job));
+  const { groups, tris } = b.emit(materials, againOf(job));
   const root = new THREE.Group(); root.name = 'building';
   const inner = new THREE.Group(); inner.name = 'building-canonical'; inner.rotation.y = L.yaw;
   // the space inside its outer walls in this group's own measure: least x, y, z, most x, y, z (rendering/look/groups/volume.ts)
