@@ -185,7 +185,9 @@ What a reviewer checks:
 2. **Proof matches the tier.** The PR's tier comes from [PROOF-POLICY.yml](PROOF-POLICY.yml). A T2 change without a
    clip, or a T3 change without its playtest, is not ready. Does the evidence support each acceptance claim?
 3. **Invariants.** Engine determinism, no second movement path, BUILDSAFE refusal of unsafe edits, seat heights from
-   geometry, the model budget, fake minds in tests ([AGENTS.md](../../AGENTS.md)).
+   geometry ([build safety and seats](../architecture/engine-contract.md#god-mode-build-safety-and-seats)), joining and leaving
+   ([joined work](../architecture/group-builds.md#rules-that-bind-joined-work)), the model budget, fake minds in tests
+   ([AGENTS.md](../../AGENTS.md)).
 4. **Baselines and pins.** A walk or bundle baseline change, or a conformance supplement, is its own commit with a
    stated reason. Read the numbers: a worse line needs an explanation, not just a re-pin.
 5. **Docs and changelog.** Changed behaviour updates its doc; a user-visible change has a fragment in `changes/`.

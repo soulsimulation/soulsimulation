@@ -34,7 +34,7 @@ How the version lines relate: [versioning](process/versioning.md).
   agent that knows nothing of this repository takes a new person from New Soul to a named Soul they can see and
   instruct, approved on the page. Judge by the screen, never by a client's or another agent's report.
 - No freeze and no required gate receipt: a release pins a commit. How a release runs, job by job:
-  [docs/release.md]().
+  [jobs](release/jobs.md).
 - **When to release.** Batch changes under #6385. At most one release a day, plus an urgent mend. A broken live core path
   warrants an urgent release decision after proof. Switch back a broken release and fix it the same hour.
   [Release cadence](process/development-coordinator.md#release)

@@ -458,7 +458,7 @@ export function renderComment(result, { required = [], files = [], raisedByLabel
   return comment;
 }
 
-/** A proof.json skeleton from an issue's checklist, for the journal skill. */
+/** A proof.json skeleton from an issue's checklist, for docs/process/milestone.md. */
 export function skeleton({ issueBody = '', pr = null, issue = null, tier = 'T1', commit = null }) {
   const items = parseChecklist(sections(issueBody).acceptance ?? '');
   return {

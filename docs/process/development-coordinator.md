@@ -5,7 +5,7 @@ One coordinator turns the owner's priorities into a route, keeps lanes on it and
 
 ## In short
 
-- **One coordinator** follows the [contract](). The owner sets the priorities; the coordinator decides
+- **One coordinator** follows the contract on this page. The owner sets the priorities; the coordinator decides
   the route, changes it when it does not work, and says so in one line.
 - **Finished work never waits.** Read and green lands. Main does not close for a release or an unanswered question.
 

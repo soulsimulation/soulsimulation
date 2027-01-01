@@ -17,21 +17,23 @@ launcher (`tools/world-launcher`). The page and its renderer are `apps/web` (its
 
 ## Open this page when
 
-The rules on these pages bind like the ones here. All other questions: [docs/README.md](docs/README.md).
+The sections linked here bind like the rules on this page, for whoever does the work and whoever reads it. All other questions: [docs/README.md](docs/README.md).
 
-| You are about to | Read first |
+| You are about to do, or to review | Read first |
 |---|---|
-| start a task in a fresh worktree, or run one test | [A worktree for one task](docs/development.md#a-worktree-for-one-task), [One test](docs/development.md#one-test) |
-| work on something Souls do, build or carry together, or on joining and leaving | [Rules that bind joined work](docs/architecture/group-builds.md#rules-that-bind-joined-work) |
-| change what a god edit may do to a Soul, or a seat, a hold or a reach | [build safety and seats](docs/architecture/engine-contract.md#god-mode-build-safety-and-seats) |
-| make Souls carry more Souls, agents, viewers or worlds | [scaling](docs/architecture/scaling.md#in-short) |
-| run a playtest or direct a cast of Souls | [playtests](docs/testing/playtests.md#rules) |
-| ask why a check is red or required, or add a kind's case files | [rules for checks](docs/testing.md#rules-for-checks) |
-| release, switch a release back, or mend a live world | [rules for every release](docs/release.md#rules-for-every-release), then [operations](docs/operations.md) |
-| touch the visitor counter or the page's CSP | [analytics](docs/operations/analytics.md#the-rule) |
-| choose or name a task, its part, its tranche | [the plan and the parts](docs/process/agent-workflow.md#the-plan-and-the-parts-of-the-project) |
-| hand out work or land it as the coordinator | [the coordinator's contract](docs/process/development-coordinator.md) |
-| use a word such as intent, receipt, event or kind in code or text | [the terms](docs/glossary.md#the-terms-the-rules-use) |
+| a task in a fresh worktree; running one test | [A worktree for one task](docs/development.md#a-worktree-for-one-task), [One test](docs/development.md#one-test) |
+| something Souls do, build or carry together; joining and leaving | [Rules that bind joined work](docs/architecture/group-builds.md#rules-that-bind-joined-work) |
+| what a god edit may do to a Soul; a seat, a hold or a reach | [build safety and seats](docs/architecture/engine-contract.md#god-mode-build-safety-and-seats) |
+| more Souls, agents, viewers or worlds at once; any cap, queue or redirect | [scaling](docs/architecture/scaling.md#in-short) |
+| a playtest, or directing a cast of Souls | [playtests](docs/testing/playtests.md#rules) |
+| a red check; which checks are required; a kind's case files | [what CI runs, and why it is red](docs/testing/ci.md), [rules for checks](docs/testing.md#rules-for-checks) |
+| **switching a broken release back** | [rollback](docs/release/rollback.md) |
+| a release; mending a live world | [rules for every release](docs/release.md#rules-for-every-release), then [operations](docs/operations.md) |
+| the visitor counter or the page's CSP | [analytics](docs/operations/analytics.md#the-rule) |
+| choosing or naming a task, its part, its tranche | [the plan and the parts](docs/process/agent-workflow.md#the-plan-and-the-parts-of-the-project) |
+| sorting new issues; a goal of several pull requests | [triage](docs/process/triage.md), [tranche](docs/process/tranche.md) |
+| handing out work, or landing it | [the coordinator's contract](docs/process/development-coordinator.md) |
+| a word such as intent, receipt, event or kind, in code or text | [the terms](docs/glossary.md#the-terms-the-rules-use) |
 
 ## Where the project is
 

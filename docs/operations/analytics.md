@@ -8,7 +8,6 @@ Counting is cookieless and sends nothing personal.
 
 - `apps/web/src/start/visitor-counts.ts` is cookieless and never sends a query string, hash, Soul id or token. Automation
   is excluded (`navigator.webdriver`, `?shot`, `skipgc`). A CSP fetch directive must allow the counter origin.
-  [docs/operations/analytics.md]()
 
 ## What is counted
 

@@ -7,7 +7,7 @@ watching, more worlds. It states the goal and the rules. It is not a plan; the c
 ## In short
 
 - Work whose point is that Souls carries more Souls, agents, viewers or worlds starts from
-  [docs/architecture/scaling.md](): the goal, and the rules that bind it. Never meet a
+  this page: the goal, and the rules that bind it. Never meet a
   number with a cap, a queue or a redirect. Keep one concern to one thread or process with its own limit and gauge.
   Measure in even and uneven load, and state the expected and the measured effect.
 

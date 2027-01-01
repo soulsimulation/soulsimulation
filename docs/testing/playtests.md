@@ -13,7 +13,7 @@ shows. It is never part of CI.
 ## Rules
 
 - Batteries, personas and casts live in `tools/playtest/`. Measure on a quiet machine only, two repeats per arm.
-  Seats use one relative command per call. [docs/testing/playtests.md]()
+  Seats use one relative command per call.
 - Directed live casts: `node tools/playtest/playtest.mjs direct <cast>`, or the `souls-director` skill from a chat
   session. [docs/testing/swarm-director.md](swarm-director.md)
 
