@@ -2898,9 +2898,12 @@ impl Ladder {
                     (from, fp)
                 }
                 // One beside the walker's next stretch of way can stand off the straight line to its end, or behind it
-                // (#9142): where a way goes round a corner, that line is not where it walks.
+                // (#9142): where a way goes round a corner, that line is not where it walks. One on that line too is
+                // led clear of all of it: clear of the next stretch alone, it can stand on the one after.
                 _ => (turns.map(|to| (p, to)))
-                    .filter(|&next| on_the_way(sp, next).is_some())
+                    .filter(|&next| {
+                        on_the_way(sp, line).is_none() && on_the_way(sp, next).is_some()
+                    })
                     .unwrap_or(line),
             };
             let placed = reads.placed.get_or_insert_with(|| {
