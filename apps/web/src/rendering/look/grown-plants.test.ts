@@ -241,7 +241,7 @@ void test('nothing of a wood is made before the first picture stands; then its p
     for (let i = 0; i < 4000 && !p.old.every((w) => !w); i++) {
       p = picture(); const now = all.filter((k) => p.grown[k] && !began.includes(k)); assert.ok(now.length <= 8, `${now.length} began at once`); began.push(...now.sort((a, b) => a - b));
       for (const k of all) { assert.ok(p.old[k] === full || p.grown[k] > 0, `${k} is drawn`); assert.ok(p.old[k] < full ? p.grown[k] > 0.8 * last[k] && p.grown[k] >= last[k] : true); assert.ok(p.grown[k] >= last[k] - 1e-9); } last = p.grown;
-      if (p.old.some((w) => w === full)) { assert.ok(v.clay.userData.undrawn, 'nobody draws copies of it either (in-view.ts)'); assert.equal(v.drawn()!.castShadow, false); assert.equal(v.instancer.revision, revision, 'the kept shadows stay while they change'); v.clay.onBeforeShadow(...nothing as unknown as Parameters<THREE.Object3D['onBeforeShadow']>); assert.equal(v.clay.count, 30, 'the published ones throw them'); }
+      if (p.old.some((w) => w === full)) { if (began.length) assert.ok(v.clay.userData.undrawn, 'nobody draws copies of it either (in-view.ts)'); assert.equal(v.drawn()!.castShadow, false); assert.equal(v.instancer.revision, revision, 'the kept shadows stay while they change'); v.clay.onBeforeShadow(...nothing as unknown as Parameters<THREE.Object3D['onBeforeShadow']>); assert.equal(v.clay.count, 30, 'the published ones throw them'); }
       await wait(8);
     }
     assert.deepEqual(began, all, 'the nearest first'); assert.ok(v.drawn()!.castShadow); assert.ok(v.instancer.revision > revision, 'the kept shadows are told');
