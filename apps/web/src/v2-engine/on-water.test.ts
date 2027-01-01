@@ -42,3 +42,12 @@ test('moved, it rests again: from the bed or the water onto land, and back; one 
   assert.equal(movedTo(nodes, -.6, pond, bank), .3, 'one the water has risen over since comes up');
   assert.equal(movedTo(nodes, -.2, { ...pond, ground: .4 }, bank), .3, 'and one the ground was filled up round');
 });
+
+test('what lies in a water by its entry (#12300) lies so far under the surface, in the shallows on the bed, and on dry land on the ground', () => {
+  for (const [k, under] of [['lilypad', 0], ['duck', .106], ['swan', .145], ['koi', .14]] as const) {
+    const e = entry(`scenery/${k}`), lies = floats(nodes, `${String(e.kind)}@1220ff`, [e]); assert.equal(lies?.under, under, k);
+    assert.ok(Math.abs(restsAt(nodes, { x: 0, z: 0, ground: -1.4 }, lies!) - (-.2 - under)) < 1e-9, k);
+    assert.equal(restsAt(nodes, { x: 9.5, z: 0, ground: -.21 }, lies!), under ? -.21 : -.2, k); assert.equal(restsAt(nodes, { x: 30, z: 0, ground: .3 }, lies!), .3);
+    assert.ok(Math.abs(movedTo(nodes, -.2 - under, { x: 0, z: 0, ground: -1.4 }, { x: 30, z: 0, ground: .3 }, lies!) - .3) < 1e-9, k);
+  }
+});

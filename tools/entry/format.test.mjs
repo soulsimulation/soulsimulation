@@ -619,3 +619,10 @@ test('#10440: a length, a speed, a wait and a time have a most each, the world\'
   assert.deepEqual(moved(e => { e.slots.red_cabin.at_mm[2] = -117_500; }), ['car.slots.red_cabin.at_mm.2 -117500'], 'a seat as far out is too far');
   assert.deepEqual(moved(e => { e.geometry.solids_mm[0][3] = 117_500; }), ['car.geometry.solids_mm.0.3 117500'], 'a part as large is too large');
 });
+
+test('#12300: a thing says how far under the surface of a water it lies, and no more', () => {
+  const swan = load('content/kinds/scenery/swan.json');
+  assert.deepEqual(F.validateEntry(swan), []); assert.equal(swan.in_water.under_mm, 145);
+  for (const under_mm of [-1, 10001, 1.5, '9', null, undefined]) { const bad = copy(swan); bad.in_water = {under_mm}; refused(bad, 'in_water.under_mm', 'surface'); }
+  const bad = copy(swan); bad.in_water.over_mm = 1; refused(bad, 'in_water.over_mm');
+});

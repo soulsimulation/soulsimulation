@@ -46,6 +46,7 @@ pub mod defined;
 pub mod entry;
 pub mod follows;
 pub mod handed;
+pub mod in_water;
 pub mod never;
 pub mod newer;
 pub mod own_moves;

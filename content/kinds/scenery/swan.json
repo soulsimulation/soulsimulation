@@ -4,6 +4,7 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "in_water": { "under_mm": 145 },
   "looks": { "model": "look:swan" },
   "text": {
     "card": "A swan on the water.",

@@ -19,7 +19,7 @@ export const FORMAT = 'souls-entry/1';
  *  meaning and are covered by its hash; sections 20 and up sit beside it under their own hash (contract T3, #2640).
  *  Section 10 is Engine v2 T3's table of referenced kinds, written by the encoder, never in a file. */
 export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, roams: 12, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
-  looks: 20, text: 21, card: 22, howtos: 23, building: 24, ground: 25, crew: 26, moves: 27, reactions: 28});
+  looks: 20, text: 21, card: 22, howtos: 23, building: 24, ground: 25, crew: 26, moves: 27, reactions: 28, in_water: 29});
 export const BESIDE_FROM = 20;
 /** The key naming the short file an entry is written from (#6478): no section, never hashed. */
 export const FROM = 'from';
@@ -440,6 +440,7 @@ export function validateEntry(entry) {
   motion(entry, err);
   ground(entry, err);
   roams(entry, err);
+  inWater(entry, err);
   nowLine(entry, err);
   if (entry.vehicle !== undefined) vehicle(entry, err);
   if (entry.ride !== undefined) ride(entry, err);
@@ -1071,6 +1072,17 @@ function ground(entry, err) {
  *  of somebody's way (left out: twice as fast), `rest_us` its shortest and its longest rest, and `body` the released body
  *  it is drawn with (left out: its own look). It is a thing: it has no mind and nobody can tell it what to do. */
 export const ROAMS = Object.freeze({within_mm: [1_000, 30_000], speed_mm_s: [50, 1_200], hurry_mm_s: [50, 2_400], rest_us: [2_000_000, 120_000_000]});
+/** How a thing lies in a water it is put into (#12300): so far under the surface, never in the bed (replica::kinds::in_water). */
+function inWater(entry, err) {
+  const w = entry.in_water;
+  if (w === undefined) return;
+  if (!isObj(w)) { err('in_water', 'an object: {"under_mm": how far under the surface it lies}'); return; }
+  only(w, ['under_mm'], 'in_water', err);
+  if (!(isInt(w.under_mm) && w.under_mm >= 0 && w.under_mm <= 10000)) err('in_water.under_mm', 'how far under the surface it lies, a whole number of mm, 0 to 10000');
+  if (entry.owner !== 'thing') err('owner', 'what lies in a water is a thing');
+  for (const word of ['vehicle', 'ride', 'roams', 'building']) if (entry[word] !== undefined) err('in_water', `not together with a ${word} section`);
+}
+
 /** The longest side such a thing may have: it walks where a grown body may, and is no wider. */
 export const ROAMS_SIDE_MOST_MM = 1_500;
 function roams(entry, err) {

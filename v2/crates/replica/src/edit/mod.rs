@@ -764,6 +764,9 @@ pub struct Checked {
     pub stood: Option<Stood>,
     /// What it puts through other things on purpose (#11654); none of one whose sender may not say so.
     pub through: Option<Through>,
+    /// The things that lie in a water and that the world itself moves with it (#12300): ground that is raised or lowered
+    /// under one does not carry it.
+    pub afloat: BTreeSet<Id>,
 }
 
 /// What an edit of the world's own creator puts through other things on purpose ([`wire::THROUGH`], #11654): these of its
@@ -2086,6 +2089,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
         geometry,
         stood: None,
         through: None,
+        afloat: BTreeSet::new(),
     })
 }
 

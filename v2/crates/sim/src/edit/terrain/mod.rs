@@ -19,7 +19,8 @@
 //!   - [`STANDS_ON`]: a thing stands on a tile that a rows-out operation takes away, by the rule an undo keeps to
 //!     (`crate::ground::open::standing_on`), and stays there. Each such thing is named with its tiles.
 //!   - [`UNSETTLED`]: a thing resting on the open ground whose origin's ground the edit raises or lowers, and which the
-//!     batch does not move by exactly that change (a pose change written in the batch, never a silent move).
+//!     batch does not move by exactly that change (a pose change written in the batch, never a silent move). One that
+//!     lies in a water goes with the water instead (`worldd::afloat`, #12300).
 //!   - [`MALFORMED`]: the tiles cannot be read, their size changes, or their sample counts differ.
 //! - **The heights compared** are N1's samples: a cell changes when one of its four corners does.
 //! - **An undo and a redo are asked the same** ([`undone`], #10541), of what stands there by now: a Soul's body refuses
@@ -508,6 +509,8 @@ pub fn guard(
             }
             // A Soul moves by itself: where it stands is the judge's to say ([`UNDER_SOUL`]), with everybody there named.
             Stands::Rests(_) if super::is_body(before, id) => {}
+            // One that lies in a water goes with the water, as the world has put it (#12300).
+            Stands::Rests(_) if checked.afloat.contains(&id) => {}
             Stands::Rests(want) => unsettled.push((id, want)),
         }
     }

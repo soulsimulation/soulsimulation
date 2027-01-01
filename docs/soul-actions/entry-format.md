@@ -112,6 +112,7 @@ to 19 are the kind's meaning and are covered by its hash; 20 and up sit beside i
 | 26 | `crew` | Where a load's crew stands | [carrying](entry/carrying.md#where-a-loads-crew-stands-crew) |
 | 27 | `moves` | Movements of the kind's own | [moves](entry/moves.md#a-movement-of-a-kinds-own-moves) |
 | 28 | `reactions` | What it begins by itself | [reactions](entry/reactions.md) |
+| 29 | `in_water` | It belongs in water, so far under the surface | [shape](entry/shape.md#what-lies-in-a-water-in_water) |
 
 ## Its words (`text`, `card`, `howtos`)
 

@@ -483,10 +483,20 @@ pub fn floating(waters: &[Water], terrain: Option<&Terrain>, x: i64, z: i64) -> 
 /// The level of the water that floats a hull with its middle at (x, z) ([`floating`]), the highest of them: standing
 /// water, or running water within its width.
 pub fn floats_at(waters: &[Water], terrain: Option<&Terrain>, x: i64, z: i64) -> Option<i64> {
+    surface_at(waters, terrain, (x, z), FLOAT_DEPTH)
+}
+
+/// The level, µm, of the highest water at (x, z) that is at least `deep` there, µm.
+pub fn surface_at(
+    waters: &[Water],
+    terrain: Option<&Terrain>,
+    (x, z): (i64, i64),
+    deep: i64,
+) -> Option<i64> {
     let ground = terrain.and_then(|t| t.height_at(x, z)).unwrap_or(0);
     waters
         .iter()
-        .filter(|w| w.level - ground >= FLOAT_DEPTH && wet([*w], [x, z]))
+        .filter(|w| w.level - ground >= deep && wet([*w], [x, z]))
         .map(|w| w.level)
         .max()
 }
