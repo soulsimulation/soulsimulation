@@ -88,7 +88,7 @@ impl Acts {
         now: Micros,
     ) -> Option<Told> {
         crate::courses::boat_speed(entry)?;
-        let leads = Leads::of(tree, vehicle, now)?;
+        let leads = Leads::of(tree, &self.kinds, vehicle, now)?;
         let there = self.places_it_reaches(tree, body, (vehicle, entry), &leads, now);
         let none = format!(
             "no landing and no shore but where it lies is open to it over the water from here; next: name a thing on this \
@@ -290,7 +290,7 @@ mod tests {
             };
             boats += 1;
             let from = std::time::Instant::now();
-            let leads = Leads::lying(tree, id, here);
+            let leads = Leads::lying(tree, &acts.kinds, id, here);
             let read = from.elapsed();
             let there = acts.places_it_reaches(tree, body, (id, &entry), &leads, 0);
             let all = from.elapsed();

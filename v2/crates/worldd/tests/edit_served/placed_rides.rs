@@ -9,6 +9,9 @@ use super::*;
 use replica::schedule::course::Course;
 use replica::schedule::{F_COURSE, F_STEER};
 
+#[path = "own_driven.rs"]
+mod own;
+
 /// The edges of two waters, least and most x and z, mm.
 const POND: [i64; 4] = [8_000, 48_000, -125_000, -80_000];
 const OTHER: [i64; 4] = [-60_000, -30_000, -125_000, -80_000];

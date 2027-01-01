@@ -8,8 +8,8 @@
 //!   world or a restart, and a rider refused on the way is told when it is back there (`sim::slots`).
 //! - **`carrier:steer`**, parameter 1 a point `[x, z]` (or `[x, y, z]`) µm in the thing's parent's frame: one straight
 //!   leg from where it is now, over water deep enough to float it, ending 3 m short of the first shore on the way
-//!   (`sim::courses::punts::reach`); it holds there [`HOLD`] (today's 120 s), then goes back along its wake and round
-//!   the rest of the lap it left, to its home.
+//!   (`sim::courses::punts::reach`), a boat's whole width and length clear of what is about ([`crate::hulls`]); it holds
+//!   there [`HOLD`] (today's 120 s), then goes back along its wake and round the rest of the lap it left, to its home.
 //! - **`carrier:stop`**: holds it where it is for [`HOLD`], then on home as the course it was on goes (back along its
 //!   wake and round the rest of its lap when that one did not end at home). Refused `not-aloft` while it still stands
 //!   at its own loop's boarding stop.
@@ -201,13 +201,16 @@ pub struct Leads {
     pub here: Vec3,
     home: Vec3,
     punt: Id,
+    ground: Option<Id>,
     /// The waters of its ground; none where it has no ground or they cannot be read.
-    water: Option<(Vec<sim::ground::Water>, Option<sim::ground::Terrain>)>,
+    water: Option<crate::courses::Waters>,
+    /// How large it is, a boat; none for anything else on a course, which goes as a point.
+    hull: Option<punts::Hull>,
 }
 
 impl Leads {
     /// Of `punt` at `now`; none for a thing on no course, and for one that goes from stop to stop, which nobody steers.
-    pub fn of(live: &Tree, punt: Id, now: Micros) -> Option<Leads> {
+    pub fn of(live: &Tree, entries: &Json, punt: Id, now: Micros) -> Option<Leads> {
         let node = live.node(live.handle(punt)?)?;
         let fields = node.fields();
         if fields.get(&F_CALLS).and_then(Calls::read).is_some() {
@@ -219,6 +222,7 @@ impl Leads {
         let (here, _) = place_at(fields, placed, now);
         Some(Leads::from(
             live,
+            entries,
             punt,
             here,
             home(&course, steering.as_ref()),
@@ -227,48 +231,85 @@ impl Leads {
 
     /// As [`Leads::of`] gives them for one that lies at `here`, its home, for a test on a tree with no courses.
     #[cfg(test)]
-    pub(crate) fn lying(live: &Tree, punt: Id, here: Vec3) -> Leads {
-        Leads::from(live, punt, here, here)
+    pub(crate) fn lying(live: &Tree, entries: &Json, punt: Id, here: Vec3) -> Leads {
+        Leads::from(live, entries, punt, here, here)
     }
 
-    fn from(live: &Tree, punt: Id, here: Vec3, home: Vec3) -> Leads {
+    fn from(live: &Tree, entries: &Json, punt: Id, here: Vec3, home: Vec3) -> Leads {
         let ground = (live.handle(punt).and_then(|h| live.node(h))).and_then(|n| n.parent());
         Leads {
             here,
             home,
             punt,
+            ground,
+            hull: crate::hulls::hull(live, entries, punt),
             water: ground.and_then(|g| punts::waters_of(live, g).ok()),
         }
     }
 
-    /// Where a steer toward `to` ends: there, or short of the first shore on the way; or why it goes nowhere.
+    /// Where a steer toward `to` ends as far as the water alone says, all of a boat on it: there, or short of the first
+    /// shore on the way; or why it goes nowhere. What stands in the way is told when it is steered ([`Leads::steer`]).
     pub fn to(&self, to: [i64; 2]) -> R<Vec3> {
-        let m = |v: i64| v as f64 / 1e6;
-        let far = |d: i64| i128::from(d) * i128::from(d);
-        if far(to[0] - self.home.x) + far(to[1] - self.home.z) > far(STEER_RANGE) {
-            return Err(refusal(
-                "out-of-bounds",
-                format!(
-                    "({:.0}, {:.0}) m is outside the world {} can travel",
-                    m(to[0]),
-                    m(to[1]),
-                    show(self.punt)
-                ),
-            ));
-        }
-        (self.water.as_ref())
-            .and_then(|(waters, terrain)| punts::reach(waters, terrain.as_ref(), self.here, to))
-            .ok_or_else(|| {
-                refusal(
-                    "no-water-route",
-                    format!(
-                        "there is no open water from here toward ({:.0}, {:.0}) m",
-                        m(to[0]),
-                        m(to[1])
-                    ),
-                )
-            })
+        self.in_range(to)?;
+        let end = self.water.as_ref().and_then(|(waters, terrain)| {
+            let terrain = terrain.as_ref();
+            match self.hull {
+                Some(hull) => {
+                    punts::reach_whole((waters, terrain, terrain), self.here, to, hull, &[]).ok()
+                }
+                None => punts::reach(waters, terrain, self.here, to),
+            }
+        });
+        end.ok_or_else(|| no_water(to))
     }
+
+    /// Where `rider`'s steer toward `to` at `now` ends, a boat's whole width and length clear of all that is `about`; or
+    /// why it goes nowhere.
+    fn steer(
+        &self,
+        live: &Tree,
+        about: crate::hulls::About<'_>,
+        rider: Id,
+        to: [i64; 2],
+        now: Micros,
+    ) -> R<Vec3> {
+        self.in_range(to)?;
+        let (Some(ground), Some(waters)) = (self.ground, &self.water) else {
+            return Err(no_water(to));
+        };
+        let on = (self.punt, ground);
+        crate::hulls::way(live, about, rider, on, waters, (self.here, to), now)
+            .map_err(|why| why.unwrap_or_else(|| no_water(to)))
+    }
+
+    /// Refused when `to` is further from home than it can travel.
+    fn in_range(&self, to: [i64; 2]) -> R<()> {
+        let far = |d: i64| i128::from(d) * i128::from(d);
+        if far(to[0] - self.home.x) + far(to[1] - self.home.z) <= far(STEER_RANGE) {
+            return Ok(());
+        }
+        Err(refusal(
+            "out-of-bounds",
+            format!(
+                "({:.0}, {:.0}) m is outside the world {} can travel",
+                to[0] as f64 / 1e6,
+                to[1] as f64 / 1e6,
+                show(self.punt)
+            ),
+        ))
+    }
+}
+
+/// Refused: no water leads toward `to`.
+fn no_water(to: [i64; 2]) -> Refusal {
+    refusal(
+        "no-water-route",
+        format!(
+            "there is no open water from here toward ({:.0}, {:.0}) m",
+            to[0] as f64 / 1e6,
+            to[1] as f64 / 1e6
+        ),
+    )
 }
 
 /// The stop a thing on `course`, steered by `steering` when it is, goes back to.
@@ -287,10 +328,12 @@ fn under_way_until(course: &Course) -> R<Option<Micros>> {
 }
 
 /// `body` steers or lands `punt` at `now` on `live`, the seats in `slots`: the punt's entry, its new course handed to
-/// the slots. `None` for `punt` is refused `steer-needs-a-boat`.
+/// the slots. `None` for `punt` is refused `steer-needs-a-boat`. A steer of a boat keeps all of it clear of what is
+/// `about` ([`crate::hulls`]).
 #[allow(clippy::too_many_arguments)]
 pub fn act(
     live: &Tree,
+    about: crate::hulls::About<'_>,
     slots: &mut Slots,
     ask: Ask,
     body: Id,
@@ -358,7 +401,10 @@ pub fn act(
     let home = home(&course, steering.as_ref());
     let far = |d: i64| i128::from(d) * i128::from(d);
     let reached = match ask {
-        Ask::Steer => Some(Leads::from(live, punt, here, home).to(point(params)?)?),
+        Ask::Steer => {
+            let leads = Leads::from(live, about.entries, punt, here, home);
+            Some(leads.steer(live, about, body, point(params)?, now)?)
+        }
         Ask::Land => {
             if params.contains_key(&1) {
                 let to = point(params)?;
@@ -498,18 +544,20 @@ pub fn home_of(fields: &BTreeMap<u64, Value>) -> Option<Vec3> {
     steer.map(|s| s.home()).or_else(first)
 }
 
-/// `r`, the refusal of an act on `thing` ([`act`]), in words of its own for a boat on no course: it lies where nothing
-/// floats it.
+/// `r`, the refusal of an act on `thing` ([`act`]), in words of its own for what is on no course: a boat, which lies where
+/// nothing floats it, and a thing whose kind says of no way to be driven (a chair, whatever it rolls on).
 pub fn aground(live: &Tree, entries: &Json, thing: Option<Id>, r: Refusal) -> Refusal {
     let node = thing.and_then(|t| live.node(live.handle(t)?));
-    let boat = |n: &replica::tree::NodeRef<'_>| {
-        let entry = crate::edit_places::entry_of(live, entries, n.kind().as_str(), n.fields());
-        home_of(n.fields()).is_none()
-            && entry.is_some_and(|e| crate::courses::boat_speed(&e).is_some())
+    let still = |n: &replica::tree::NodeRef<'_>| home_of(n.fields()).is_none();
+    let Some(n) = node.filter(|n| r.name == "not-a-carrier" && still(n)) else {
+        return r;
     };
-    match node.filter(|n| r.name == "not-a-carrier" && boat(n)) {
-        None => r,
-        Some(n) => refusal(
+    let kind = n.kind().as_str();
+    let Some(entry) = crate::edit_places::entry_of(live, entries, kind, n.fields()) else {
+        return r;
+    };
+    if crate::courses::boat_speed(&entry).is_some() {
+        return refusal(
             "not-a-carrier",
             format!(
                 "{} lies on no open water that is {} mm deep or more, so it does not float and goes nowhere; next: whoever \
@@ -517,8 +565,24 @@ pub fn aground(live: &Tree, entries: &Json, thing: Option<Id>, r: Refusal) -> Re
                 show(n.id()),
                 sim::courses::punts::FLOAT_DEPTH / 1_000
             ),
-        ),
+        );
     }
+    if entry.get("vehicle").is_some() {
+        return r;
+    }
+    let own = match replica::kinds::defined::entry_named(live, kind) {
+        Some(_) => {
+            "; whoever made its kind can give it a vehicle section, which says how it is driven"
+        }
+        None => "",
+    };
+    refusal(
+        "not-a-carrier",
+        format!(
+            "{} is not a thing one drives: it stays where it is put; next: rise, then walk or take one that is driven{own}",
+            show(n.id())
+        ),
+    )
 }
 
 /// Whether `a` and `b` are one place on the ground, whatever their heights: a boat's home lies on the water, and it is put
