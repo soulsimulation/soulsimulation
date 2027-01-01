@@ -7,7 +7,7 @@ import { headComment } from './help.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 // The tools AGENTS.md and the first pages of the documents tell one to start.
-const TOOLS = ['tools/proof/publication.mjs', 'tools/proof/tier.mjs', 'tools/test-harness/bundle-budget/budget.mjs', 'tools/entry/check.mjs',
+const TOOLS = ['tools/proof/publication.mjs', 'tools/test-harness/bundle-budget/budget.mjs', 'tools/entry/check.mjs',
   'tools/entry/prove.mjs', 'tools/check/docs/lint.mjs', 'tools/playtest/arena/new-engine/old-page.mjs', 'v2/tools/dev/engine-build.mjs',
   'v2/tools/walk-gate/walk.mjs', 'v2/tools/check/no-dead-paths.mjs'];
 
