@@ -224,6 +224,23 @@ test('first-day 27 Nov: Thinking… lasts only while connected and a few minutes
   assert.match(box(at + 16 * 60_000), />Read 14:02, no answer yet</);
 });
 
+test('#2753: a message given to a client that lets one go after 15 minutes is never said to wait longer; past its end, unread, the card says to send it again', () => {
+  const at = new Date(2026, 10, 27, 14, 2).getTime(), ends = at + 15 * 60_000, link = (state, reason) => ({state, reason, since: null, holder: null});
+  const box = (now, l, latest = {}, more = {}) => render(h(AgentMessageBoxView, {...props, kind: 'soul', name: 'Juniper', now,
+    inbox: {connected: true, lastSeenAt: null, queued: 1, latest: {id: 'm', text: 'wave', state: 'sent', sentAt: at, endsAt: ends, ...latest}, link: l, ...more}}));
+  const listening = link('connected', 'listening'), asleep = link('connected', 'asleep'), away = link('disconnected', 'stopped-listening');
+  assert.match(box(at + 90_000, asleep), /not listening now \(asleep\)\. Your message waits for it until 14:17\./);
+  for (const l of [listening, asleep, away]) for (const now of [at + 90_000, ends + 60_000])
+    for (const missed of [{}, {missed: true}]) assert.doesNotMatch(box(now, l, missed), /until Juniper can answer/);
+  const over = box(ends + 60_000, listening);
+  assert.match(over, /data-not-reading="expired"/); assert.match(over, />Expired</);
+  assert.match(over, /Your message was not read in the 15 minutes until 14:17: send it again\./);
+  for (const l of [asleep, away]) assert.match(box(ends, l), /was not read in the 15 minutes until 14:17: send it again when your agent is back\./);
+  assert.match(box(at + 90_000, away, {missed: true}), /If not, it waits until 14:17\./);
+  assert.match(box(ends, away, {missed: true}), /See what your Soul did before you send it again\./);
+  assert.match(box(ends, listening, {state: 'delivered', readAt: at + 1000}, {doing: {phase: 'thinking'}}), />Expired 14:17, not answered</);
+});
+
 test('#2753: a message nobody works on can be taken back, and one taken back says so', () => {
   const at = new Date(2026, 10, 27, 14, 2).getTime(), link = (state, reason) => ({state, reason, since: null, holder: null});
   const box = (latest, more = {}, now = at + 60_000) => render(h(AgentMessageBoxView, {...props, kind: 'soul', name: 'Juniper', now, onTakeBack() {},

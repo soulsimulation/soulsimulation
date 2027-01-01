@@ -9,8 +9,9 @@
 // and one message from the owner answered. Then words for an away Soul (#6535): the gateway runs with its kept inbox,
 // as every placed world's does, and a whisper to a Soul whose client is stopped reaches that client when it starts
 // again. And an owner's messages left at night (#2753), for a client from before the directory kept one longer than 15
-// minutes: none is lost, each comes with the time it was written, and none comes again once it was read and its time is
-// over. Never an older copy of the client source.
+// minutes: none is lost, each comes with the time it was written, and none comes again once it was given and its time is
+// over; one given while nobody reads is over after 15 minutes, and the owner's page is told so. Never
+// an older copy of the client source.
 //
 // Run from v2/ after `cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked` (v2/tools/ci.sh's client
 // leg does it; WORLDD, GATEWAYD, DIRECTORYD and TESTWORLD name other builds). Fetching the release needs gh's sign-in
@@ -82,10 +83,11 @@ async function theWorld() {
   await start(bin('worldd'), ['serve', '--dir', folder], /listening /);
   const key = join(dir, 'mailbox.key');
   writeFileSync(key, sha(dir), { mode: 0o600 });
-  const store = join(dir, 'accounts.sqlite');
+  const store = join(dir, 'accounts.sqlite'), viewKey = join(dir, 'view.key');
+  writeFileSync(viewKey, sha(key), { mode: 0o600 });
   const serveDirectory = async (listen) => (await start(bin('directoryd'), ['--listen', listen, '--public-url', 'http://127.0.0.1:1',
     '--store', store, '--test-sign-in', '--pairing', join(dir, 'pairing.sqlite'),
-    '--gateway-tokens', join(folder, 'tokens'), '--mailbox-key', key], /listening on (\S+)\n/))[1];
+    '--gateway-tokens', join(folder, 'tokens'), '--mailbox-key', key, '--view-key', viewKey], /listening on (\S+)\n/))[1];
   const directory = await serveDirectory('127.0.0.1:0');
   let running = procs.at(-1);
   /** What `f` does with the directory's store, which is one program's alone: the directory is killed for it and starts again. */
@@ -98,9 +100,21 @@ async function theWorld() {
   };
   const [, gateway] = await start(bin('gatewayd'), ['--listen', '127.0.0.1:0', '--world', join(folder, 'gateway.sock'),
     '--tokens', join(folder, 'tokens'), '--build', `1220${'ab'.repeat(32)}`, '--entries', join(folder, 'entries'),
-    '--mailbox', directory, '--mailbox-key', key, '--inbox-dir', join(folder, 'inbox')], /listening (\S+)\n/);
+    '--mailbox', directory, '--mailbox-key', key, '--view-key', viewKey, '--inbox-dir', join(folder, 'inbox')], /listening (\S+)\n/);
   world = { directory: `http://${directory}`, gateway: `ws://${gateway}/v2/ws`, inbox: join(folder, 'inbox'), withStore };
   return world;
+}
+
+/** A page of the owner's that holds the view token `token`: the text frames the gateway tells it, as they come. */
+async function ownersPage(w, token, t) {
+  const page = new WebSocket(w.gateway), told = [], n = Buffer.byteLength(token);
+  t.after(() => page.close());
+  page.addEventListener('message', (m) => { if (typeof m.data === 'string') told.push(JSON.parse(m.data)); });
+  await new Promise((ok, no) => { page.addEventListener('open', ok); page.addEventListener('error', no); });
+  page.send(Buffer.from([0xa2, 1, 2, 2, 0x40])); // CBOR: {1: the protocol, 2: no build}, then {1: the token}
+  page.send(Buffer.concat([Buffer.from([0xa1, 1, ...(n < 256 ? [0x78, n] : [0x79, n >> 8, n & 255])]), Buffer.from(token)]));
+  await waitFor('the page signed in', () => told.some((f) => f.agent));
+  return told;
 }
 
 /** The world's origin as a site answers it: the served set at its addresses, everything else from the directory. */
@@ -373,5 +387,18 @@ for (const r of [pin, ...pin.supported].filter((_, i) => i % parts === part)) {
     await new Promise((ok) => setTimeout(ok, 3000)); // the gateway reads the open messages each second
     assert.equal(entry((await run(['pending'])).d, older.id), undefined, 'over: not handed out again');
     assert.equal((await row(older.id)).outcome, 'expired');
+
+    // The client left running with the owner's chat closed: nobody reads what it is given. The directory has it end 15
+    // minutes after that, as this client does, and the owner's page is told when it ends (its card then says to send it
+    // again). The 15 minutes pass in the directory's store alone.
+    const told = await ownersPage(w, (await post('/v1/account/view-token', { test_person: owner })).token, t);
+    const { id } = await post('/v1/mailbox/put', { soul: grant, text: 'look at the moon' });
+    await waitFor('the page told when it ends', () => told.find((f) => f.mail?.id === id && f.mail.state === 'picked'));
+    assert.deepEqual(told.filter((f) => f.mail?.id === id), [{ mail: { id, state: 'picked', ends: 900 } }]);
+    const { at, ends } = await waitFor('its end', async () => { const r = await row(id); return r.ends && r; });
+    assert.ok(ends - at >= 900 && ends - at < 930, `15 minutes after it was given: ${ends - at} s`);
+    await w.withStore((db) => db.prepare('UPDATE mailbox_v1 SET ends = ends - 960 WHERE id = ?').run(id));
+    await waitFor('it is over at the directory', async () => await state({ id }) === 'failed');
+    assert.equal((await row(id)).outcome, 'expired');
   });
 }

@@ -724,3 +724,33 @@ test('#2753: a message left at night is there after a reload in the morning, and
     if (was) Object.defineProperty(globalThis, 'sessionStorage', was); else delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
   }
 });
+
+test('#2753: the gateway says when a message given to an older client ends; a reload keeps that, and a client that knows waiting ends it', async () => {
+  const store = new Map<string, string>(), was = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) } });
+  try {
+    const open = () => { const sock = fakeSocket(() => ({ sent: { id: 'm1' } })); return { sock, mb: new V2OwnerMailbox(async (self) => self.attach(new OwnerBox(), sock, GRANT)) }; };
+    const picked = (more: object) => JSON.stringify({ mail: { id: 'm1', state: 'picked', ...more } });
+    let { sock, mb } = open();
+    await mb.read();
+    sock.onText!(picked({ ends: 900 })); // given before the put's answer came
+    const sent = await mb.send('wave');
+    const ends = sent.latest!.endsAt!;
+    assert.ok(Math.abs(ends - Date.now() - 900_000) < 5000, String(ends));
+    assert.equal(typeof sent.takeBack, 'function');
+    sock.onText!(picked({}));
+    assert.equal((await mb.read()).latest!.endsAt, ends, 'given again: its end stays');
+
+    ({ sock, mb } = open());
+    assert.equal((await mb.read()).latest!.endsAt, ends, 'after a reload');
+    sock.onText!(picked({ ends: -60 }));
+    const over = await mb.read();
+    assert.ok(over.latest!.endsAt! < Date.now());
+    assert.equal(over.queued, 0);
+    assert.equal(over.takeBack, undefined, 'it is over: nothing to take back');
+    sock.onText!(picked({ waits: true }));
+    const waits = await mb.read();
+    assert.equal(waits.latest!.endsAt, undefined);
+    assert.equal(typeof waits.takeBack, 'function');
+  } finally { if (was) Object.defineProperty(globalThis, 'sessionStorage', was); else delete (globalThis as { sessionStorage?: unknown }).sessionStorage; }
+});

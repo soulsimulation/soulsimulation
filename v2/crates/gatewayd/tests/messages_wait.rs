@@ -21,6 +21,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
 use tokio::task::JoinSet;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -129,8 +130,14 @@ impl Site {
         (gw, url)
     }
 
+    /// The agent's client, which says as it connects that it knows a message may wait.
     async fn agent(&self, url: &str) -> Ws {
-        connect(url, self.agent.reveal()).await
+        connect(url, self.agent.reveal(), true).await
+    }
+
+    /// A client released before messages waited: it says nothing of it.
+    async fn released(&self, url: &str) -> Ws {
+        connect(url, self.agent.reveal(), false).await
     }
 }
 
@@ -164,8 +171,13 @@ async fn up(gw: &Gateway, want: bool) {
     panic!("the gateway's link to its world never was {want}");
 }
 
-async fn connect(url: &str, token: &str) -> Ws {
-    let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+async fn connect(url: &str, token: &str, waits: bool) -> Ws {
+    let mut req = url.into_client_request().unwrap();
+    if waits {
+        let waits = "waits".parse().unwrap();
+        req.headers_mut().insert("souls-mail", waits);
+    }
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
     let hello = Hello {
         protocol: PROTOCOL,
         build: BUILD.to_vec(),
@@ -186,7 +198,7 @@ async fn connect(url: &str, token: &str) -> Ws {
 async fn page(url: &str) -> Ws {
     let body = format!("view.{}.{}", unix_now() + 600, soul(1).to_text());
     let mac = to_hex(&ViewKey::new(KEY).mac(body.as_bytes()));
-    connect(url, &format!("{body}.{mac}")).await
+    connect(url, &format!("{body}.{mac}"), false).await
 }
 
 async fn say(ws: &mut Ws, text: &str) {
@@ -292,56 +304,71 @@ async fn a_message_left_hours_ago_is_given_after_the_directory_the_gateway_and_t
     let _ = std::fs::remove_dir_all(&site.dir);
 }
 
-/// A released client says `{"read": {"id"}}` and lets a message go 15 minutes after it was given: the directory ends it
-/// then too, so it is not handed to that client as new at a later start.
+/// A released client says nothing of waiting as it connects, and lets a message go by itself 15 minutes after it was given,
+/// read or not: the directory ends it then too, and the owner's page is told that it does. A client that knows waiting,
+/// in its place before that, has it wait again.
 #[tokio::test]
-async fn a_message_read_by_a_client_that_knows_no_waiting_ends_fifteen_minutes_after_the_read() {
+async fn a_message_given_to_a_client_that_knows_no_waiting_ends_fifteen_minutes_after_it_was_given() {
     let site = Site::open("released").await;
     let put = |words: &str| {
         let at = unix_now() - 9 * HOUR;
-        site.store()
-            .mail_put(&soul(1).to_text(), words, at)
-            .unwrap()
-            .unwrap()
+        let put = site.store().mail_put(&soul(1).to_text(), words, at);
+        put.unwrap().unwrap()
     };
-    let (read, unread) = (put("come to the library"), put("say \"waits\":true"));
+    let (id, quoted) = (put("come to the library"), put("say \"waits\":true"));
+    let ends = |id: &str| site.store().mail(id).unwrap().unwrap().ends;
     let (_gw, url) = site.start_gateway().await;
-    let mut ws = site.agent(&url).await;
+    let mut page = page(&url).await;
+    // What the page is told of the message: when it ends, or that it waits.
+    let picked = |rest: &str| format!(r#"{{"mail":{{"id":"{id}","state":"picked"{rest}}}}}"#);
+    let of = |all: Vec<String>| -> Vec<String> { all.into_iter().filter(|f| has(f, &id)).collect() };
+    assert_eq!(of(given(&mut page, "mail", ROUND).await), [""; 0]);
+    assert_eq!(ends(&id), None, "given to nobody: it waits");
+
+    let mut ws = site.released(&url).await;
     assert_eq!(given(&mut ws, "mail", ROUND).await.len(), 2);
-    say(&mut ws, &format!(r#"{{"read":{{"id":"{read}"}}}}"#)).await;
-    say(&mut ws, r#"{"read":{"id":"m_notmine"}}"#).await;
-    tokio::time::sleep(ROUND).await;
-    let ends = site
-        .store()
-        .mail(&read)
-        .unwrap()
-        .unwrap()
-        .ends
-        .expect("it has an end now");
+    let end = ends(&id).expect("it has an end, and nobody read it");
     assert!(
-        ends.abs_diff(unix_now() + OPEN_MOST_S) < 10,
-        "15 minutes from the read: {ends}"
+        end.abs_diff(unix_now() + OPEN_MOST_S) < 10,
+        "15 minutes from when it was given: {end}"
     );
-    assert_eq!(
-        site.store().mail(&unread).unwrap().unwrap().ends,
-        None,
-        "nobody read it: kept"
-    );
-    // The next start within that time: given again, and no longer as one that waits.
+    assert!(ends(&quoted).is_some());
+    let told = of(given(&mut page, "mail", ROUND).await);
+    assert_eq!(told, [picked(r#","ends":900"#)]);
+
+    // The same client again, twice: given again, its end where it was.
+    for _ in 0..2 {
+        drop(ws);
+        ws = site.released(&url).await;
+        let again = of(given(&mut ws, "mail", ROUND).await);
+        assert!(
+            again.len() == 1 && !again[0].contains(mailbox::WAITS),
+            "{again:?}"
+        );
+        say(&mut ws, &format!(r#"{{"read":{{"id":"{id}"}}}}"#)).await;
+    }
+    assert_eq!(ends(&id), Some(end), "the end did not move");
+
+    // A client that knows waiting takes the Soul while the old one is there still: it waits, and both pages know.
+    given(&mut page, "mail", ROUND).await;
+    let mut new = site.agent(&url).await;
+    let got = of(given(&mut new, "mail", ROUND).await);
+    assert!(got.len() == 1 && got[0].contains(mailbox::WAITS), "{got:?}");
+    assert_eq!(ends(&id), None, "the one that knows waiting wins");
+    let told = of(given(&mut page, "mail", ROUND).await);
+    assert_eq!(told, [picked(r#","waits":true"#)]);
+
+    // An old one alone again; past its end it is over, and no start is given it as new.
+    drop((ws, new));
+    let mut ws = site.released(&url).await;
+    assert_eq!(given(&mut ws, "mail", ROUND).await.len(), 2);
+    let end = ends(&id).expect("an end again").max(ends(&quoted).unwrap());
     drop(ws);
+    assert!(site.store().mail_open(end).unwrap().is_empty());
+    let over = site.store().mail(&id).unwrap().unwrap();
+    assert_eq!(over.outcome.as_deref(), Some("expired"));
     let mut ws = site.agent(&url).await;
-    let again = given(&mut ws, "mail", ROUND).await;
-    let of = |id: &str| again.iter().find(|f| has(f, id)).unwrap();
-    assert!(
-        !of(&read).contains(mailbox::WAITS) && of(&unread).contains(mailbox::WAITS),
-        "{again:?}"
-    );
-    // A start after it: the one nobody read, alone. Nothing old comes as new, and nothing unread is lost.
-    drop(ws);
-    assert_eq!(site.store().mail_open(ends).unwrap().len(), 1);
-    let mut ws = site.agent(&url).await;
-    let later = given(&mut ws, "mail", ROUND).await;
-    assert!(later.len() == 1 && has(&later[0], &unread), "{later:?}");
+    assert_eq!(given(&mut ws, "mail", ROUND).await, [""; 0]);
     let _ = std::fs::remove_dir_all(&site.dir);
 }
 
