@@ -5,8 +5,9 @@
 // throws as it starts, one chunk it needs, a style sheet or the stream reader's worker cannot be fetched; each on a world page and the homepage, on a desktop
 // and on a phone (a world page there loads in two phases, phased-entry.ts). For each: the message is up within
 // FAIL_WITHIN_MS, it is a labelled dialog whose Try again button has the focus, the error is in the console, and
-// Try again (pressed with the keyboard) opens the page once the fault is gone. A file that hangs (LATE_MS) brings the
-// message too, which goes by itself when the file comes. A slow load (both entries and each chunk
+// Try again (pressed with the keyboard) opens the page once the fault is gone. A file that only takes long never brings
+// that message: one that comes after 9 s brings nothing, after 11, 14 or 60 s the line "Still loading" (SLOW_FROM_MS),
+// which goes by itself when the file comes; its Try again asks for no file again that had come. A slow load (both entries and each chunk
 // the faults name, held longer than FAIL_WITHIN_MS) and a CDN entry that fails over to the host open with no message
 // ever shown, and so does a page where another module script fails, or an unrelated error comes before another module
 // script loads, while the main entry is still on its way. A part that fails after the start (the homepage's launcher
@@ -32,7 +33,7 @@ const WORLD = '/w/boot-test/';                     // a new world's address: the
 const FAIL_WITHIN_MS = 5_000;                      // a start failure shows its message within this
 const HOLD_MS = 6_000;                             // a slow load holds every script longer than that
 const LATE_MS = 14_000;                            // a file that hangs comes this late after all
-const HUNG_WITHIN_MS = 12_500;                     // one that hangs shows the message within this, from the page's first byte
+const SLOW_FROM_MS = 9_500, SLOW_WITHIN_MS = 12_500;   // "Still loading" comes between these, from the page's first byte
 const OPEN_WITHIN_MS = 45_000;                     // a slow load still opens within this (two phases of held files)
 const DEVICES = {
   desktop: { viewport: { width: 1280, height: 720 } },
@@ -84,10 +85,20 @@ const FAULTS = {
   'reader-missing': (f) => ({ stream: true, origin: { [f.reader]: 'missing' } }),
   // refused once: asked for again, and no message
   'main-css-missing-once': (f) => ({ opens: true, origin: { [f.mainCss]: 'missing-once' } }),
-  // nothing comes for LATE_MS: the message, and it goes by itself when the file comes after all
-  'chunk-late': (f) => ({ comes: true, origin: { [f.chunk]: 'late' } }),
-  'main-css-late': (f) => ({ comes: true, origin: { [f.mainCss]: 'late' } }),
-  'reader-late': (f) => ({ comes: true, stream: true, origin: { [f.reader]: 'late' } }),
+  // answered with a page, as a host does that knows no such file (an old release's page after a switch)
+  'main-css-html': (f) => ({ origin: { [f.mainCss]: 'html' } }),
+  // on its way for long, never failed
+  ...Object.fromEntries([['main-late', 'main'], ['chunk-late', 'chunk'], ['main-css-late', 'mainCss'], ['shared-css-late', 'sharedCss'], ['reader-late', 'reader']]
+    .map(([name, file]) => [name, (f) => ({ comes: LATE_MS, stream: file === 'reader', origin: { [f[file]]: 'late' } })])),
+  'main-css-late-9': (f) => ({ opens: true, comes: 9_000, origin: { [f.mainCss]: 'late' } }),
+  'chunk-late-9': (f) => ({ opens: true, comes: 9_000, origin: { [f.chunk]: 'late' } }),
+  'main-css-late-11': (f) => ({ comes: 11_500, origin: { [f.mainCss]: 'late' } }),
+  'chunk-late-60': (f) => ({ comes: 60_000, origin: { [f.chunk]: 'late' } }),
+  'main-css-late-60': (f) => ({ comes: 60_000, origin: { [f.mainCss]: 'late' } }),
+  'chunk-late-again': (f) => ({ comes: 60_000, again: true, origin: { [f.chunk]: 'late' } }),
+  'chunk-late-hidden': (f) => ({ opens: true, hidden: true, comes: LATE_MS, origin: { [f.chunk]: 'late' } }),
+  // the style sheet comes byte by byte: what has come is kept when the line shows
+  'main-css-trickles': (f) => ({ comes: LATE_MS, once: f.mainCss, origin: { [f.mainCss]: 'trickle' } }),
   slow: (f) => ({ opens: true, origin: { [f.early]: 'hold', [f.main]: 'hold', [f.chunk]: 'hold', [f.launcher]: 'hold' } }),
   'cdn-falls-back': (f) => ({ opens: true, cdn: true, cdnFiles: { [f.main]: 'missing' } }),
   // not the page's start: another module script fails, or an error and then another module script, while main is held
@@ -109,14 +120,22 @@ function serve(dist, state) {
     if (req.method === 'POST' && url.pathname === '/__sim/client-errors') { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { try { state.beacons.push(JSON.parse(b)); } catch { /* not a report */ } res.end(); }); return; }
     if (url.pathname === '/__test/ok.js') { res.setHeader('content-type', 'text/javascript'); res.end('export {};\n'); return; }
     if (url.pathname === '/__sim/worlds.json') { res.setHeader('content-type', 'application/json'); res.end(list); return; }
+    if (state.fault?.stream && state.fault.comes && url.pathname.endsWith('/v1/config')) { setTimeout(() => { res.statusCode = 404; res.end(); }, state.since + state.fault.comes - Date.now()); return; }   // the app waits as well, and draws no answer of its own
     if (url.pathname.startsWith('/assets/')) {
       const file = basename(url.pathname), path = join(dist, 'assets', file);
       if (!existsSync(path)) { res.statusCode = 404; res.end(); return; }
       const rule = state.fault?.origin?.[file];
+      state.asked[file] = (state.asked[file] ?? 0) + 1; res.setHeader('cache-control', 'public, max-age=31536000, immutable');   // as the site serves them
+      if (rule === 'html') { res.setHeader('content-type', 'text/html'); res.end('<!doctype html><title>Souls</title>'); return; }
       if (rule === 'missing-once') state.fault.origin[file] = 'here';
-      if (rule === 'missing' || rule === 'missing-once') { res.statusCode = 404; res.end(); return; }
+      if (rule === 'missing' || rule === 'missing-once') { res.statusCode = 404; res.setHeader('cache-control', 'no-store'); res.end(); return; }
       const send = () => { res.setHeader('content-type', type(file)); res.end(rule === 'throw' ? THROW + readFileSync(path, 'utf8') : readFileSync(path)); };
-      if (rule === 'hold') setTimeout(send, HOLD_MS); else if (rule === 'late') setTimeout(send, state.since + LATE_MS - Date.now()); else send();   // late: whenever it was asked for
+      if (rule === 'hold') setTimeout(send, HOLD_MS); else if (rule === 'late') setTimeout(send, state.since + state.fault.comes - Date.now());   // whenever it was asked for
+      else if (rule === 'trickle') {
+        const body = readFileSync(path), end = Date.now() + state.fault.comes; let sent = 0; res.setHeader('content-type', type(file));
+        const iv = setInterval(() => { const to = Date.now() >= end ? body.length : Math.floor(body.length * (1 - (end - Date.now()) / state.fault.comes)); res.write(body.subarray(sent, to)); sent = to; if (to === body.length) { clearInterval(iv); res.end(); } }, 250);
+        res.on('close', () => clearInterval(iv));
+      } else send();
       return;
     }
     if (url.pathname === '/' || /^\/w\/[a-z][a-z0-9-]*\/?$/.test(url.pathname)) {
@@ -147,20 +166,21 @@ async function route(context, dist, state, origin) {
 
 /** In every document: a record of whether the message was ever shown (it must never flash on a page that opens). */
 const WATCH = () => {
-  new MutationObserver(() => { if (document.getElementById('boot-failed') && !window.__bootFailedSeen) { window.__bootFailedSeen = true; console.log('boot-failure-test: message shown'); } })
+  new MutationObserver(() => { if (document.getElementById('boot-slow')) window.__bootSlowSeen = true; if (document.getElementById('boot-failed') && !window.__bootFailedSeen) { window.__bootFailedSeen = true; console.log('boot-failure-test: message shown'); } })
     .observe(document, { childList: true, subtree: true });
 };
-const opened = () => !document.getElementById('boot-failed') && !!document.getElementById('root')?.firstElementChild;
+const opened = () => !document.getElementById('boot-failed') && !document.getElementById('boot-slow') && !!document.getElementById('root')?.firstElementChild;
 
 async function runCase(browser, origin, dist, state, c, out, shots) {
   const context = await browser.newContext({ ...DEVICES[c.device] });
-  await route(context, dist, state, origin);
+  if (!FAULTS[c.fault](state.files).again) await route(context, dist, state, origin);   // (a routed page has no cache; the browser's own rule keeps this one in)
   await context.addInitScript(WATCH);
   const page = await context.newPage(), consoleErrors = [], shown = [];
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 300)); if (m.text() === 'boot-failure-test: message shown') shown.push(page.url()); });
   page.on('pageerror', (e) => consoleErrors.push(`pageerror: ${String(e.message).slice(0, 300)}`));
   const r = { name: c.name, page: c.page, device: c.device, fault: c.fault, pass: false, checks: {} };
-  state.fault = FAULTS[c.fault](state.files); state.beacons = [];
+  state.fault = FAULTS[c.fault](state.files); state.beacons = []; state.asked = {};
+  if (state.fault.hidden) await page.addInitScript(() => Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' }));
   const late = !!state.fault.late;
   // `?errors=1`: client-errors.ts reports from a build without a BUILD_ID (a release build reports without it)
   const url = origin + (c.page === 'world' ? WORLD : '/') + (late ? '?errors=1' : '');
@@ -173,29 +193,43 @@ async function runCase(browser, origin, dist, state, c, out, shots) {
       await page.waitForTimeout(1500);   // the message would have had its chance
       r.checks.opened = true;
       r.checks.neverShown = shown.length === 0;
+      if (c.fault !== 'slow') r.checks.neverSlow = await page.evaluate(() => !window.__bootSlowSeen);   // (a phone's two phases of held files take longer than 10 s)
       r.checks.notFailed = await page.evaluate(opened);
       if (c.fault === 'main-css-missing-once') r.checks.looksIn = await page.evaluate(() => [...document.querySelectorAll('link[rel=stylesheet]')].every((l) => l.sheet));
       if (c.fault === 'cdn-falls-back') r.checks.fellBackToHost = /[?&]appcdn=0/.test(page.url());
+    } else if (state.fault.comes) {
+      const line = page.locator('#boot-slow'), again = line.getByRole('button', { name: /try again/i });
+      await line.waitFor({ state: 'visible', timeout: SLOW_WITHIN_MS });
+      r.slowMs = Date.now() - t0;
+      r.checks.slowInTime = r.slowMs >= SLOW_FROM_MS && r.slowMs <= SLOW_WITHIN_MS;
+      r.checks.saysSlow = (await line.getByRole('status').textContent()) === 'Still loading. Your connection is slow.';
+      r.checks.takesNoFocus = await page.evaluate(() => document.activeElement === document.body);
+      if (shots) await page.screenshot({ path: join(out, `${c.name}.png`) });
+      if (state.fault.again) {   // by keyboard: the files that had come are not asked for again
+        const had = { ...state.asked }, held = Object.keys(state.fault.origin)[0]; state.fault = null;
+        await again.press('Enter');
+        await page.waitForFunction(opened, null, { timeout: OPEN_WITHIN_MS, polling: 200 });
+        r.checks.keepsWhatCame = had[held] === 1 && state.asked[held] === 2 && Object.keys(had).every((f) => f === held || state.asked[f] === had[f]);
+      } else {   // nobody presses anything: the same page opens
+        await page.evaluate(() => { window.__samePage = true; });
+        await page.waitForFunction(opened, null, { timeout: 75_000, polling: 200 });
+        r.checks.opensByItself = await page.evaluate(() => window.__samePage === true && [...document.querySelectorAll('link[rel=stylesheet]')].every((l) => l.sheet));
+        r.checks.notBeforeItCame = Date.now() - t0 >= state.fault.comes;
+        if (state.fault.once) r.checks.askedOnce = state.asked[state.fault.once] === 1;
+      }
+      r.openedMs = Date.now() - t0;
+      r.checks.neverFailed = shown.length === 0;
     } else {
       const dialog = page.getByRole('alertdialog');
-      await dialog.waitFor({ state: 'visible', timeout: state.fault.comes ? HUNG_WITHIN_MS : FAIL_WITHIN_MS });
+      await dialog.waitFor({ state: 'visible', timeout: FAIL_WITHIN_MS });
       r.shownMs = Date.now() - t0;
-      r.checks.withinTime = r.shownMs <= (state.fault.comes ? HUNG_WITHIN_MS : FAIL_WITHIN_MS);
+      r.checks.withinTime = r.shownMs <= FAIL_WITHIN_MS;
       r.checks.dialogNamed = (await dialog.getAttribute('aria-labelledby')) !== null && (await page.getByRole('alertdialog', { name: late ? /something went wrong/i : /could not start/i }).count()) === 1;
       r.checks.saysWhatToDo = /try again/i.test(await dialog.innerText());
       r.checks.buttonFocused = await page.evaluate(() => document.activeElement?.tagName === 'BUTTON' && /try again/i.test(document.activeElement.textContent ?? ''));
       r.checks.errorInConsole = consoleErrors.length > 0;
       if (c.device === 'phone' && c.page === 'world') r.checks.twoPhase = await page.evaluate(() => window.__soulsPhased === true);
       if (shots) await page.screenshot({ path: join(out, `${c.name}.png`) });
-      if (state.fault.comes) {   // nobody presses anything: the same page opens
-        await page.evaluate(() => { window.__samePage = true; });
-        await page.waitForFunction(opened, null, { timeout: OPEN_WITHIN_MS, polling: 200 });
-        r.openedMs = Date.now() - t0;
-        r.checks.opensByItself = await page.evaluate(() => window.__samePage === true && !document.getElementById('root').inert && [...document.querySelectorAll('link[rel=stylesheet]')].every((l) => l.sheet));
-        state.fault = null; await context.close();
-        r.pass = Object.values(r.checks).every((v) => v === true);
-        return r;
-      }
       state.fault = null;   // the cause is gone: Try again, by keyboard, opens the page
       await page.keyboard.press('Enter');
       await page.waitForFunction(opened, null, { timeout: OPEN_WITHIN_MS, polling: 200 });
@@ -217,7 +251,7 @@ async function runCase(browser, origin, dist, state, c, out, shots) {
 async function main() {
   const a = args(process.argv.slice(2));
   if (!existsSync(join(a.dist, 'index.html')) || !existsSync(join(a.dist, '.vite/manifest.json'))) { console.error(`no built app in ${a.dist}: pnpm --filter @souls/web build`); process.exit(2); }
-  const state = { fault: null, beacons: [], files: files(a.dist) };
+  const state = { fault: null, beacons: [], asked: {}, files: files(a.dist) };
   const server = serve(a.dist, state);
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -235,17 +269,17 @@ async function main() {
   mkdirSync(out, { recursive: true });
   const cases = [];
   for (const page of ['world', 'home']) for (const device of ['desktop', 'phone']) {
-    for (const fault of ['entry-missing', 'entry-missing-cdn', 'entry-throws', 'chunk-missing', 'main-css-missing', 'shared-css-missing', ...(page === 'world' ? ['reader-missing'] : []), ...(page === 'world' && device === 'desktop' ? ['main-css-missing-once', 'chunk-late', 'main-css-late', 'reader-late'] : []), ...(page === 'home' ? ['launcher-chunk-missing'] : []), 'slow', 'cdn-falls-back', 'other-module-missing', 'error-then-other-module'])
+    for (const fault of ['entry-missing', 'entry-missing-cdn', 'entry-throws', 'chunk-missing', 'main-css-missing', 'shared-css-missing', ...(page === 'world' ? ['reader-missing'] : []), ...(page === 'world' && device === 'desktop' ? ['main-css-missing-once', 'main-css-html', 'main-late', 'chunk-late', 'main-css-late', 'shared-css-late', 'reader-late', 'main-css-late-9', 'chunk-late-9', 'main-css-late-11', 'chunk-late-60', 'main-css-late-60', 'chunk-late-again', 'chunk-late-hidden', 'main-css-trickles'] : []), ...(page === 'home' && device === 'desktop' || page === 'world' && device === 'phone' ? ['chunk-late', 'main-css-late'] : []), ...(page === 'home' ? ['launcher-chunk-missing'] : []), 'slow', 'cdn-falls-back', 'other-module-missing', 'error-then-other-module'])
       cases.push({ name: `${page}-${device}-${fault}`, page, device, fault });
   }
-  const browser = await pw.chromium.launch({ headless: true, args: launchArgs({ gpu: 'swiftshader' }).args });
+  const browser = await pw.chromium.launch({ headless: true, args: [...launchArgs({ gpu: 'swiftshader' }).args, '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] });
   const results = [];
   try {
     for (const c of cases) {
       if (a.only && !c.name.includes(a.only)) continue;
       const r = await runCase(browser, origin, a.dist, state, c, out, a.shots);
       results.push(r);
-      console.log(`${r.pass ? 'PASS' : 'FAIL'} ${r.name}${r.shownMs != null ? ` message at ${r.shownMs} ms` : ''}${r.openedMs != null ? ` opened at ${r.openedMs} ms` : ''}${r.pass ? '' : ` ${r.error ?? JSON.stringify(r.checks)}`}`);
+      console.log(`${r.pass ? 'PASS' : 'FAIL'} ${r.name}${r.shownMs != null ? ` message at ${r.shownMs} ms` : ''}${r.slowMs != null ? ` still loading at ${r.slowMs} ms` : ''}${r.openedMs != null ? ` opened at ${r.openedMs} ms` : ''}${r.pass ? '' : ` ${r.error ?? JSON.stringify(r.checks)}`}`);
     }
   } finally {
     await browser.close();
