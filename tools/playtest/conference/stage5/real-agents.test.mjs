@@ -1,6 +1,6 @@
 // Conference stage 5 (#5710): what a seat is told and what the run reads back. No world, no model.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
@@ -71,9 +71,11 @@ test('a usage limit is seen in the words or the CLI\'s error', () => {
 });
 
 test('a seat is given none of the checkout\'s skills or agents; each Soul dresses on its own spot', () => {
-  const names = checkoutNames();
-  assert(names.has('journal') && names.has('lane'), 'the checkout\'s skills and agents are read');
-  assert.deepEqual(fromCheckout({ skills: ['journal', 'debug'], agents: ['lane', 'Explore'] }, names), ['journal', 'lane']);
+  // whatever the checkout holds today: its skills and agents come and go, and a seat must get none of them
+  const there = (kind) => readdirSync(join(REPO_ROOT, '.claude', kind)).filter((f) => !f.startsWith('.')).map((f) => f.replace(/\.md$/, '')).sort();
+  const skills = there('skills'), agents = there('agents'), names = checkoutNames();
+  assert(skills.length && agents.length, 'the checkout has skills and agents to keep out');
+  assert.deepEqual(fromCheckout({ skills: [...skills, 'debug'], agents: [...agents, 'Explore'] }, names).sort(), [...skills, ...agents].sort(), 'each is known as the checkout\'s');
   assert.deepEqual(fromCheckout({ skills: ['debug'], agents: ['Explore'] }, names), []);
   assert.equal(new Set(DRESSING.map((p) => p.join())).size, readCast().seats.length, 'a spot for each seat');
 });
