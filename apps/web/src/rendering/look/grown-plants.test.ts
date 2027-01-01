@@ -215,32 +215,42 @@ void test('of the far ones the page draws those it can see, and every other eye 
   v.undo();
 });
 
-void test('the published plants stand until the program is linked; the far ones become copies only after the arrival card, and no picture lacks a plant', async () => {
-  const asked: string[] = [], v = view(30), linked = new Set<string>(), wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms)), second = { ...def, name: 'later one' }; (v.ctx as { shot: boolean }).shot = false;
-  (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, woods: true }, { ...kind, of: 'later*', woods: true }];
-  const release = setTextureRenderer({ compile: (o: THREE.Object3D) => { o.traverse((x) => { const m = x as unknown as THREE.BatchedMesh & { _colorsTexture: unknown }; if (m.isBatchedMesh) assert.ok(m._colorsTexture, 'its shades are there when its program is asked for'); if (x.name) asked.push(x.name); }); return new Set(); }, properties: { get: (m: THREE.Material) => ({ currentProgram: { isReady: () => linked.has(m.name) } }) } } as unknown as THREE.WebGLRenderer, v.scene, v.ctx.camera);
-  /** One picture: how many of each kind are drawn, by the published part, near, and as copies. */
-  const picture = (published: THREE.InstancedMesh) => {
-    v.run(0); const own = v.instancer.group.children.filter((o) => o.name.startsWith('grown forms') && o.visible), at = published === v.clay ? 0 : 1, near = own.filter((o) => o.name === 'grown forms')[at] as THREE.BatchedMesh | undefined;
-    const far = own.filter((o): o is THREE.InstancedMesh => o.name === 'grown forms, far').slice(at * 2, at * 2 + 2).reduce((n, m) => n + m.count, 0), many = near?.instanceCount ?? 0; let here = 0; for (let i = 0; i < many; i++) if (near!.getVisibleAt(i)) here++;
-    return [copies(published), many && here / (many / (at ? 20 : 30)), far];
-  };
-  const whole = (p: readonly number[], n: number) => assert.equal(p[0] + p[1] + p[2], n, `each plant once: ${p}`);
-  /** The pictures until one of them is so, two seconds of them at least. */
-  const until = async (published: THREE.InstancedMesh, n: number, so: (p: readonly number[]) => boolean) => { let p = picture(published); for (let i = 0; i < 2000 && !so(p); i++) { whole(p, n); await wait(1); p = picture(published); } whole(p, n); return p; };
+void test('nothing of a wood is made before the first picture stands; then its plants change a few a picture, the nearest first, and no picture lacks one', async () => {
+  const asked: string[] = [], v = view(30), linked = new Set<string>(), wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms)); (v.ctx as { shot: boolean }).shot = false;
+  (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, part: '*', woods: true }];
+  const release = setTextureRenderer({ compile: (o: THREE.Object3D) => { o.traverse((x) => { const m = x as unknown as THREE.BatchedMesh & { _colorsTexture: unknown }; if (m.isBatchedMesh) assert.ok(m._colorsTexture, 'its shades are there when its program is asked for'); if (x.name) asked.push(x.name); }); return new Set(); }, properties: { get: (m: THREE.Material) => ({ currentProgram: { isReady: () => linked.has(m.name) } }) } } as never, v.scene, v.ctx.camera as THREE.Camera) as () => void;
+  const at = new THREE.Matrix4(), wide = (m: THREE.InstancedMesh | THREE.BatchedMesh, i: number) => { m.getMatrixAt(i, at); return [Math.round(at.elements[12] / 10), Math.hypot(at.elements[0], at.elements[1], at.elements[2])] as const; };
+  /** One picture: how wide each plant is drawn, as published and as grown, and as a copy. */
+  const picture = () => {
+    v.run(0); const old = Array<number>(30).fill(0), grown = Array<number>(30).fill(0), far = Array<number>(30).fill(0);
+    for (const o of v.instancer.group.children) {
+      if (!o.visible) continue; const m = o as THREE.InstancedMesh;
+      if (o === v.clay || o.name === 'published plants, leaving' && m.material === v.clay.material) { const n = copies(m); for (let i = 0; i < n; i++) { const [who, w] = wide(m, i); if (w) old[who] = w; } }
+      if (o.name === 'grown forms') { const b = o as THREE.BatchedMesh; for (let i = 0; i < b.instanceCount; i++) if (b.getVisibleAt(i)) { const [who, w] = wide(b, i); grown[who] = Math.max(grown[who], w); } }
+      if (o.name === 'grown forms, far') for (let i = 0; i < m.count; i++) { const [who, w] = wide(m, i); far[who] = w; }
+    }
+    return { old, grown, far };
+  }, all = [...Array(30).keys()];
   try {
-    for (let i = 0; i < 2000 && !asked.length; i++) { await wait(0); assert.deepEqual(picture(v.clay), [30, 0, 0]); }
-    await wait(60); assert.deepEqual(picture(v.clay), [30, 0, 0], 'not linked yet');
-    const kept = v.instancer.revision; linked.add('grown, plain'); assert.deepEqual(await until(v.clay, 30, (p) => !p[0]), [0, 30, 0], 'all in the one draw'); assert.ok(v.instancer.revision > kept, 'the kept shadows are told');
-    picture(v.clay); const calm = v.instancer.revision; for (let i = 0; i < 30; i++) whole(picture(v.clay), 30); assert.equal(v.instancer.revision, calm); assert.deepEqual([...new Set(asked)], ['grown forms'], 'behind the card no program is asked for but this one');
-    arrivalMark('first-live-frame'); for (let i = 0; i < 5; i++) { assert.deepEqual(picture(v.clay), [0, 30, 0], 'the program for copies is not linked'); await wait(10); } assert.ok(asked.includes('grown forms, far'));
-    linked.add('grown, far'); assert.ok((await until(v.clay, 30, (p) => p[2] > 0))[2] > 0, 'far ones are copies now');
-    // a kind that comes later
-    const proto = new THREE.Group(), m = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshStandardMaterial()); m.name = 'kit:ceramic:0 foliage'; proto.add(m); const had = new Set(v.instancer.group.children);
-    v.instancer.ensure('l', proto, second); for (let i = 0; i < 20; i++) v.instancer.set('l', `l_${i}`, new THREE.Vector3(i * 10, 0, 30), 0.3, 1);
-    const clay = v.instancer.group.children.find((o) => !had.has(o)) as THREE.InstancedMesh; whole(picture(clay), 20);
-    for (let i = 0; i < 2000 && copies(clay); i++) { whole(picture(clay), 20); whole(picture(v.clay), 30); await wait(1); } assert.ok((await until(clay, 20, (p) => p[2] > 0))[2] > 0);
+    for (let i = 0; i < 20; i++) { const p = picture(); assert.ok(p.old.every((w) => w === p.old[0] && w > 0)); await wait(5); }
+    assert.equal(v.drawn(), undefined, 'nothing is grown behind the card'); assert.deepEqual(asked, []);
+    arrivalMark('first-live-frame');
+    for (let i = 0; i < 4000 && !asked.length; i++) { await wait(1); assert.ok(picture().old.every((w) => w > 0)); }
+    await wait(60); assert.ok(picture().grown.every((w) => !w), 'not linked yet'); assert.equal(copies(v.clay), 30);
+    linked.add('grown, plain'); const revision = v.instancer.revision, began: number[] = [], full = picture().old[0]; let last = all.map(() => 0), p = picture();
+    for (let i = 0; i < 4000 && !p.old.every((w) => !w); i++) {
+      p = picture(); const now = all.filter((k) => p.grown[k] && !began.includes(k)); assert.ok(now.length <= 4, `${now.length} began at once`); began.push(...now.sort((a, b) => a - b));
+      for (const k of all) { assert.ok(p.old[k] === full || p.grown[k] > 0, `${k} is drawn`); assert.ok(p.old[k] < full ? p.grown[k] > 0.8 * last[k] && p.grown[k] >= last[k] : true); assert.ok(p.grown[k] >= last[k] - 1e-9); } last = p.grown;
+      if (p.old.some((w) => w === full)) { assert.equal(v.drawn()!.castShadow, false); assert.equal(v.instancer.revision, revision, 'the kept shadows stay while they change'); v.clay.onBeforeShadow(...nothing as unknown as Parameters<THREE.Object3D['onBeforeShadow']>); assert.equal(v.clay.count, 30, 'the published ones throw them'); }
+      await wait(8);
+    }
+    assert.deepEqual(began, all, 'the nearest first'); assert.ok(v.drawn()!.castShadow); assert.ok(v.instancer.revision > revision, 'the kept shadows are told');
+    for (let i = 0; i < 4000 && !(asked as string[]).includes('grown forms, far'); i++) { await wait(5); assert.ok(picture().grown.every((w) => w > 0)); }
+    assert.ok(v.clay.userData.undrawn); assert.ok(!v.instancer.group.children.some((o) => o.name === 'published plants, leaving'));
+    linked.add('grown, far'); for (let i = 0; i < 4000; i++) { p = picture(); assert.ok(all.every((k) => !!p.grown[k] !== !!p.far[k]), 'each once'); if (p.far.some((w) => w > 0)) break; await wait(1); }
+    assert.ok(p.far[29] > 0 && p.grown[0] > 0);
   } finally { release(); v.undo(); }
+  assert.equal(copies(v.clay), 30); assert.ok(!v.clay.userData.undrawn);
 });
 
 void test('a draw that broke off half way leaves no old count of the far ones behind', () => {
