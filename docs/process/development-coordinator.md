@@ -57,7 +57,7 @@ Main does not close. A release pins its commit; landing pauses at most until the
 ## Release
 
 One release a day at most under the owner's standing approval, and only when all of this holds: every check is green; a
-fresh agent has tried for up to an hour to break what changed, with late, slow, lost and restarted parts forced; the page was looked at from a running large
+fresh agent has tried for up to an hour to break what changed, with late, slow, lost and restarted parts forced, only on an isolated world; the page was looked at from a running large
 world; the owner is not showing Souls. Otherwise ask. A broken core path is switched back and mended the same hour. Afterwards a
 short note. [Release procedure](../release.md)
 
