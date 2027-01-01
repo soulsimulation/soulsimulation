@@ -144,18 +144,26 @@ test('nobody who is neither in the picture nor followed; a speaker outside it on
 });
 test('with a scene that Broadcast follows: only its people, whatever conversation they are in, seen or not; nothing outlives it, and while it is left nothing new begins', () => {
   const scene = (id: string, people: string[], leaving = false) => ({ scene: { id, leaving, has: (x: string) => people.includes(x) } }), here = places({ ...CAR, ...PAIRS }), on = new SubtitleStage();
-  const t = store(say('ada', 10, 'The bread is out of the oven.'), say('kit', 10.2, 'All aboard, off we go!'), say('bram', 11, 'Ready when you are.'), say('juno', 14, 'Did you water the beans?'), say('oona', 15, 'Left at the sign.'), say('kit', 21, 'Here we are.'));
+  const t = store(say('ada', 10, 'The bread is out of the oven.'), say('kit', 10.2, 'All aboard, off we go!'), say('bram', 11, 'Ready when you are.'), say('juno', 12.5, 'Did you water the beans?'), say('oona', 15, 'Left at the sign.'), say('kit', 21, 'Here we are.'));
   const car = scene('1', ['kit', 'oona', 'bram']), at = (s: number, more: object = car) => who(show(t, here, s, on, more));
   assert.deepEqual([at(10), at(11), at(12.9), at(14), at(16.5)], [[], ['kit'], [], ['bram'], []]); assert.deepEqual(at(17.6), ['oona']);
   assert.deepEqual(at(21, scene('1', ['kit', 'oona', 'bram'], true)), []);
-  assert.deepEqual(at(21.25, scene('2', ['ada', 'juno'])), [], 'what was said before the picture came here is not shown');
+  assert.deepEqual(at(21.25, scene('2', ['ada', 'juno'])), [], 'what was said long before the picture came here is not shown');
+});
+test('where a scene has room every line is shown: one that began before the picture came, one that stands as the scene begins, an answer after a pause', () => {
+  const scene = (id: string, people: string[]) => ({ scene: { id, leaving: false, has: (x: string) => people.includes(x) } }), here = places({ ...CAR, ...PAIRS });
+  const t = store(say('kit', 10, 'A heron took my seat once. I rowed him over, no fare.')), late = new SubtitleStage(); show(store(), here, 16, late, scene('2', ['ada', 'juno'])); show(store(), here, 17, late, scene('2', ['ada', 'juno']));
+  assert.deepEqual(who(show(t, here, 17.25, late, scene('1', ['kit', 'oona', 'bram']))), ['kit'], '7 s late');
+  const on = new SubtitleStage(); show(t, here, 10, on); assert.deepEqual(who(show(t, here, 11, on)), ['kit']); const was = show(t, here, 12, on)!.up[0]!;
+  const now = show(t, here, 12.25, on, scene('1', ['kit', 'oona', 'bram']))!.up[0]!; assert.deepEqual([now.key, now.from], [was.key, was.from], 'it goes on');
+  assert.deepEqual(who(show(t, here, 12.5, on, scene('2', ['ada', 'juno']))), [], 'not with others on screen');
 });
 test('whole exchanges are left out: no answer without its question, and after it another exchange begins', () => {
   const out: Timed[] = [], last: Exchange = new Map(), says = (soul: string, s: number, text: string) => addInExchange(last, out, { ...line(soul, s, text), thread: 't' }, TICK);
   const long = 'Shall we all go down to the lake before it gets dark tonight, all of us?';
   assert.equal(says('a', 10, long), true); assert.equal(says('b', 12, 'Yes, let me fetch my coat first.'), true, 'an answer is waited for');
-  assert.equal(says('c', 13, 'Which way is the lake from here?'), false); assert.equal(says('a', 19, 'Past the mill.'), false, 'there was time for it, but its question was left out');
-  assert.equal(says('b', 22, 'Look, the lamps are on.'), true);
+  assert.equal(says('c', 13, 'Which way is the lake from here?'), false); assert.equal(says('a', out.at(-1)!.until / 1000 + .5, 'Past the mill.'), false, 'there was time for it, but its question was left out');
+  assert.equal(says('b', out.at(-1)!.until / 1000 + 4, 'Look, the lamps are on.'), true);
   // (however they talk, whoever answers a line left out as the first of an exchange is left out too, and nothing is far behind)
   let seed = 3; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648; let t = 100;
   for (let i = 0; i < 300; i++) says('abcde'[Math.floor(rnd() * 5)], t += rnd() * 7, 'word '.repeat(2 + Math.floor(rnd() * 16)).trim());

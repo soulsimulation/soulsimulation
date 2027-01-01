@@ -36,6 +36,8 @@ const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
 /** The activity of one asleep on the ground (people/asleep-pose.ts), and how much lower than one who stands it is measured (m). */
 const ASLEEP = 'sleep', HUDDLED = .6;
 /** #11216: acts of the whole body: a picture wider than a close shows the feet too. */
+/** Who does this goes down to the ground and up again: a near picture of where the head was is empty then. */
+const LOW = /^(mars:|clip:)*(stretch|yoga|pushups|situps)/;
 const WHOLE = /^(mars:|clip:)*(dance|jump|stretch|yoga|pushups|situps|pull-ups|dips|lift-weights|play-)/;
 /** Told or listened to: a talk goes on. */
 const TALKS = /^(talk|tell|listen)/;
@@ -218,6 +220,7 @@ export class BroadcastStage {
     }
     const b = this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn, big, talk);
     if (!('kind' in b)) { this.leave(); return 'reject'; }
+    if ('scale' in b && b.scale === 'C' && b !== this.beat && LOW.test(String(f.entities[b.lead]?.activity ?? ''))) Object.assign(b, { scale: 'M', move: 'still' });
     if (!route(b.kind === 'soul' ? 'soul' : 'scene')) { this.leave(); return null; }
     const scene = b.scene ? this.groups.find((x) => x.id === b.scene) ?? null : null;
     if ('move' in b && b.move === 'round' && scene) {

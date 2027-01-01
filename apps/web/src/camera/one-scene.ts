@@ -45,7 +45,7 @@ export function eventOf(s: Pick<Scene, 'key' | 'members'>, people: People, now: 
   const joint = together(s) ? who.length > 1 : did.length > 1, talks = said.length > 0 && who.length > 1;
   const of = (together(s) ? who : who.filter(p => said.includes(p) || did.includes(p))).map(p => p.id);
   const rank = joint ? talks ? 4 : 3 : talks ? 2 : of.length ? 1 : walk.length ? .5 : who.length > 1 ? .3 : who.length ? .2 : 0;
-  return { rank, of: of.length ? of : (walk.length ? walk : who).map(p => p.id), talks, heat: Math.min(.95, .15 * Math.max(0, who.length - 1) + .08 * lines) };
+  return { rank, of: of.length ? of : (walk.length ? walk : who).map(p => p.id), talks, heat: .6 * Math.min(1, lines / 6) + .35 * Math.min(1, Math.max(0, who.length - 1) / 5) };
 }
 /** How long a scene is followed: the more who take part, talk and do, the longer (s). */
 export const lengthOf = (e: Event, lines: number): number =>
@@ -93,6 +93,7 @@ export class OneScene {
   pick(scenes: readonly Scene[], people: People, now: number, talking: (since: number) => boolean, first: string | null = null): string | null {
     const all = scenes.map(s => { const lines = this.lines(s.members, people, now); return { s, lines, e: eventOf(s, people, now, lines) }; });
     const busy = all.filter(x => x.e.rank >= 1), choose = (busy.length ? busy : all.filter(x => x.e.rank > 0)).filter(x => now - x.s.born >= SCENE.settled);
+    // (among equals the one where more is said)
     const worth = (x: typeof all[number]) => x.e.rank + x.e.heat - this.known(x.s, now);
     const best = (from: typeof all) => from.reduce<typeof all[number] | null>((a, b) => a && (worth(a) > worth(b) || worth(a) === worth(b) && a.s.born <= b.s.born) ? a : b, null);
     for (const x of all) if (x.e.rank < 1 || x.s.members.every(id => people(id)?.walks)) this.steady.delete(x.s.id); else if (!this.steady.has(x.s.id)) this.steady.set(x.s.id, now);
