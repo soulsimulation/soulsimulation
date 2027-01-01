@@ -103,6 +103,11 @@ part of its shape with the role `lever` and a `pivot`. The stand-in: the world s
 when, not how it is rowed, so the stroke is the page's own, one in 2 s by the world's clock. It moves nothing in the
 world; replay and a page opened late draw the same instant alike.
 
+**Who holds on in a place** (a merry-go-round's pole, a see-saw's handle) has both hands there from when they sit until they get
+up, unless a hand does something else (`apps/web/src/v2-engine/seat-holds.ts`). The entry says where: two `contact` points, one to each side of
+the sitter's middle as they face out of that place, over the seat and within an arm of it, each on something round that its shape draws. The
+hands go with the body, so they stay there while the thing goes round or tilts.
+
 **A hand round a thing.** Where a hand steers or pulls something round (a wheel's rim, a handlebar, an oar),
 `round-thing.ts` reads from the shape the entry draws which way it runs there and how thick it is, and `hand-round.ts`
 lays the hand across it and closes the fingers until they touch it. The stand-in: the world names the point, not the

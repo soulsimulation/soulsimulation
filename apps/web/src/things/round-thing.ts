@@ -30,10 +30,13 @@ export function roundAt(shapes: unknown, at: readonly number[]): Round | null {
     let on: P3, along: P3;
     if (rim) {
       // a torus stands as it is built, a ring lies flat
-      const [A, B] = s.kind === 'torus' ? [X, Y] : [X, Z], u = dot(A), v = dot(B); if (Math.hypot(u, v) < 1) continue;
-      // part of a rim (a handle's loop) is round as far as it is drawn: from its first end, `arc` on
-      const arc = s.arc === undefined ? 2 * Math.PI : num(s.arc) / 180_000 * Math.PI, a = (Math.atan2(v, u) + 2 * Math.PI) % (2 * Math.PI), by = a <= arc ? a : a - arc < 2 * Math.PI - a ? arc : 0;
-      on = mix(A, Math.cos(by) * s.r, B, Math.sin(by) * s.r); along = mix(A, -Math.sin(by), B, Math.cos(by));
+      const [A, B] = s.kind === 'torus' ? [X, Y] : s.arc === undefined ? [Z, X] : [X, Z], u = dot(A), v = dot(B), n = Math.hypot(u, v); if (n < 1) continue;
+      let [c, t] = [u / n, v / n];
+      if (s.arc !== undefined) { // #12300: part of a rim (a handle's loop) is round as far as it is drawn: from its first end, `arc` on
+        const arc = num(s.arc) / 180_000 * Math.PI, a = (Math.atan2(v, u) + 2 * Math.PI) % (2 * Math.PI), by = a <= arc ? a : a - arc < 2 * Math.PI - a ? arc : 0;
+        c = Math.cos(by); t = Math.sin(by);
+      }
+      on = mix(A, c * s.r, B, t * s.r); along = mix(A, -t, B, c);
     } else { const h = num(s.h) / 2; along = Y; on = mix(Y, Math.max(-h, Math.min(h, dot(Y))), Y, 0); }
     const off = Math.hypot(...on.map((v, i) => v - d[i])); if (off >= far) continue;
     far = off; best = { at: on.map((v, i) => v + (s.at as P3)[i]) as P3, along, r };
