@@ -645,7 +645,9 @@ fn i12168_killed_at_any_write_no_later_start_tells_of_a_moment_wrongly() {
             break;
         }
     }
-    assert!(shown.len() > 5, "{shown:?}");
+    // Some were killed before an edge had told of anything, and some after.
+    let most = shown.last().copied();
+    assert!(most > shown.first().map(|n| n + 20), "{shown:?}");
 }
 
 /// An edge that ends, or panics: what it made stays, as good as what the last run left, and the day says again that it may
