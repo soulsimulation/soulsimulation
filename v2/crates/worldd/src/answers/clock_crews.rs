@@ -641,8 +641,12 @@ impl Clock {
             return;
         };
         let now: Vec<sim::slots::PlaceAt> = b.slots.every_place().cloned().collect();
-        // #9046: until it is back, the acts do not refuse a thing of `touched` on its listing.
-        let sent = touched.clone();
+        // #9046: until it is back, the acts do not refuse a thing it judges on its listing: one of `touched`, and
+        // (#12300) one only whose floor's ground was cut, as a boat whose shore is free again.
+        let cut = self.ground_due.take_cut();
+        let on_cut = now.iter().filter(|p| cut.contains(&p.floor));
+        let mut sent = touched.clone();
+        sent.extend(on_cut.map(|p| p.thing));
         if q.send(CheckJob::PlaceClasses(Box::new((now, touched))))
             .is_ok()
         {
