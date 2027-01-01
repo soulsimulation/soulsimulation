@@ -1,4 +1,4 @@
-// #1114: the committed kit files are what the authoring modules produce, and --check says so when one is not.
+// #1114: the committed kit files and recipes are what the authoring modules produce, and --check says so when one is not.
 import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs';
