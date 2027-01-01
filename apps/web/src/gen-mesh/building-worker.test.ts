@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import { GENERATORS } from '@souls/generators';
 import { CORE_KIT, WorldModel } from '@souls/world-compiler';
 import type { BuildingLayout } from '../../../../packages/generators/src/building.ts';
+import * as THREE from 'three';
 import { buildingBuffers, buildingJob } from './building.mesh.ts';
+import { Builder } from './building-kit.ts';
 
 test('worker round trip: identical soups (keys, order, float bytes), triangles and smoke anchors for all library buildings', () => {
   const w = new WorldModel({ constants: { extent: 1000, ground: 'land' }, seed: 'bw' });
@@ -18,7 +20,9 @@ test('worker round trip: identical soups (keys, order, float bytes), triangles a
     const params = Object.fromEntries(Object.entries({ ...GENERATORS['building/1'].params, ...def.params }).filter(([, f]) => f.default !== undefined).map(([k, f]) => [k, f.default]));
     const args = (def.make.kind === 'gen' ? def.make.args ?? {} : {}) as Record<string, unknown>;
     const job = buildingJob({ def, params: params as never, args }, gen.layout(params, args), '#f1e7d2');
-    const here = buildingBuffers(job), there = structuredClone(buildingBuffers(structuredClone(job)));
+    const here = buildingBuffers(job);
+    for (const r of here.raw) for (const a of ['p', 'n', 'c'] as const) assert.equal(r[a].buffer.byteLength, r.p.byteLength, `${def.ref} ${r.k} ${a}: made once, as long as it is (#8120)`);
+    const there = structuredClone(buildingBuffers(structuredClone(job)));
     assert.deepEqual(there.raw.map((r) => r.k), here.raw.map((r) => r.k), def.ref);
     for (let i = 0; i < here.raw.length; i++) {
       for (const a of ['p', 'n', 'c'] as const) assert.deepEqual(Buffer.from(there.raw[i][a].buffer), Buffer.from(here.raw[i][a].buffer), `${def.ref} ${here.raw[i].k} ${a}`);
@@ -29,4 +33,13 @@ test('worker round trip: identical soups (keys, order, float bytes), triangles a
     soups += here.raw.length;
   }
   assert.ok(soups > 100);
+});
+
+test('a builder that counts ends at the corners the drawing has, and a loose triangle is lit as three.js lights it', () => {
+  const draw = (b: Builder) => { b.push(3, 1, -2, 0.7); b.wallSlab(0, 3, 0, 2, -0.1, 0.1, '#aa5544', '#eeeeee', { top: '#ffffff', ends: '#ffffff', endL: true }); b.tri([0.1, 0.2, 0.3], [4.7, 0.9, 1.1], [1.3, 5.1, 2.9], '#8a3b2a'); b.slab([[0, 0], [4, 0], [4, 3], [0, 3]], 1, 0.2, '#a77c52'); b.cyl(1, 0, 1, 0.2, 0.3, 2, '#5e412b'); b.pop(); b.box(0, 0, 0, 1, 1, 1, '#123456'); return b; };
+  const counted = draw(new Builder(true)), drawn = draw(new Builder(false, counted)), plain = draw(new Builder());
+  assert.equal(counted.tris(), plain.tris()); assert.deepEqual(drawn.raw(), plain.raw());
+  const one = new Builder().tri([0.1, 0.2, 0.3], [4.7, 0.9, 1.1], [1.3, 5.1, 2.9], '#8a3b2a').raw()[0]!;
+  const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0.1, 0.2, 0.3, 4.7, 0.9, 1.1, 1.3, 5.1, 2.9], 3)); g.computeVertexNormals();
+  const v = new THREE.Vector3().fromBufferAttribute(g.attributes.normal as THREE.BufferAttribute, 0).normalize(); assert.deepEqual([...one.n.slice(0, 3)], [...new Float32Array(v.toArray())]);
 });

@@ -37,12 +37,10 @@ export const HOUSE_PARTS = ['outer-walls', 'inner-walls', 'floor', 'roof', 'trim
 export type HouseColours = { [part in typeof HOUSE_PARTS[number]]?: string };
 export type BuildingBuffers = { raw: RawSoup[]; tris: number; anchors: [number, number, number][] };
 /** #12090: `job.over` on every vertex but those of a part named: they are the ones that change when only the named colours do. */
-function layOver(raw: RawSoup[], job: BuildingJob, drawn: Builder) {
+function layOver(raw: RawSoup[], job: BuildingJob) {
   const shift = (c: string) => '#' + (parseInt(c.slice(1), 16) ^ 0x808080).toString(16).padStart(6, '0');
   const other = Object.fromEntries(Object.entries(job.colours!).map(([k, c]) => [k, shift(c)])) as HouseColours;
-  let b = drawn;
-  for (const detail of [2, 1, 0]) { b = drawBuilding(job.L, job.params, job.presetTrim, job.paint, job.seed, detail, other); if (b.tris() <= 6000 || detail === 0) break; }
-  const as = b.raw();
+  const as = drawFinest(job, other).raw();
   for (const [i, { k: key, c }] of raw.entries()) {
     const over = ['*', key.split('|')[0]].flatMap((g) => (job.over![g] ? [new THREE.Color(job.over![g])] : []));
     if (!over.length) continue;
@@ -52,14 +50,19 @@ function layOver(raw: RawSoup[], job: BuildingJob, drawn: Builder) {
 }
 /** The geometry half of a building: the finest detail level within 6000 triangles. Pure; runs here or in a worker. */
 export function buildingBuffers(job: BuildingJob): BuildingBuffers {
-  let b: Builder | null = null;
-  for (const detail of [2, 1, 0]) { b = drawBuilding(job.L, job.params, job.presetTrim, job.paint, job.seed, detail, job.colours); if (b.tris() <= 6000 || detail === 0) break; }
-  const raw = b!.raw();
-  if (job.over && job.colours) layOver(raw, job, b!);
-  return { raw, tris: b!.tris(), anchors: b!.anchors };
+  const b = drawFinest(job, job.colours), raw = b.raw();
+  if (job.over && job.colours) layOver(raw, job);
+  return { raw, tris: b.tris(), anchors: b.anchors };
 }
-function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: unknown, wall: string, seed: number, detail: number, own: HouseColours = {}): Builder {
-  const b = new Builder(), r = rng(seed);
+/** A level of detail is counted before it is drawn, so that only the one that stays is drawn. */
+function drawFinest(job: BuildingJob, colours?: HouseColours): Builder {
+  const draw = (detail: number, b: Builder) => drawBuilding(job.L, job.params, job.presetTrim, job.paint, job.seed, detail, colours, b);
+  let counted: Builder | undefined;
+  for (const detail of [2, 1, 0]) { counted = draw(detail, new Builder(true, counted)); if (counted.tris() <= 6000 || detail === 0) return draw(detail, new Builder(false, counted)); }
+  return counted!;
+}
+function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: unknown, wall: string, seed: number, detail: number, own: HouseColours = {}, b = new Builder()): Builder {
+  const r = rng(seed);
   const mat = L.material in FACADE ? L.material : 'plaster', P0 = FACADE[mat];
   // `wear`: sun, sand and no upkeep. Sand lies on the floor, and paint and woodwork fade; the authored wall colour stays.
   const wear = Math.max(0, Math.min(1, Number(p.wear) || 0)), worn = (c: string, to = '#b5a996', by = 0.75) => (wear ? mix(c, to, wear * by) : c);
@@ -101,7 +104,7 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
   // roof: its plan's own walls are dressed first, unseen, for the chances each opening had; a new one comes plain.
   const wallOpts = (floor: number, chance: WallOpts['chance']): WallOpts => ({ ext: extOf(floor), trim, sillTrim, quoin: F.quoin, roomPaint, glassWalls, shutter, leaf: mix(wood, '#5e412b', 0.4), plant: (c) => worn(c, '#8f7f62', 1), chance, detail, mat, F, fy });
   const had = new Map<string, number[]>(), before = L.before;
-  if (before) before.walls.forEach((w, wi) => drawWall(new Builder(), { ...L, ...before }, w, before.openings.filter((o) => o.wall === wi), wallOpts(w.floor, (op) => (what) => {
+  if (before) before.walls.forEach((w, wi) => drawWall(new Builder(true), { ...L, ...before }, w, before.openings.filter((o) => o.wall === wi), wallOpts(w.floor, (op) => (what) => {
     const key = `${op.id} ${what}`, mine = had.get(key) ?? [], v = r(); had.set(key, mine); mine.push(v); return v;
   })));
   const chance: WallOpts['chance'] = before ? (op) => (what) => had.get(`${op.id} ${what}`)?.shift() ?? 1 : () => r;
