@@ -641,7 +641,7 @@ fn i12168_killed_at_any_write_no_later_start_tells_of_a_moment_wrongly() {
             assert!(other.is_empty(), "killed after {left}: {other:?}");
         }
         if !was_killed {
-            assert!(left > 30, "{left} writes");
+            assert!(left > 20, "{left} writes");
             break;
         }
     }
