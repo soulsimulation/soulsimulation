@@ -89,6 +89,23 @@ fn on_the_stair() -> Result<Bodies, replica::effects::Refusal> {
 /// A floor's height is met within this, µm.
 const STEP: i64 = 50_000;
 
+/// The bodies a tick's record moved, and whether each is on the stair: on a floor of the building, between the two
+/// floors' heights (its frame's y).
+fn stair_rows(rec: &[u8]) -> Vec<(Id, bool)> {
+    let s = stair();
+    let part = Part::read(rec).unwrap();
+    let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) else {
+        return Vec::new();
+    };
+    (rows.iter().filter_map(worldd::bodies::read_row))
+        .map(|(body, pose, _)| {
+            let (y, floor) = (pose.position.y, pose.frame.node);
+            let between = y > STEP && y < s.top.y - STEP;
+            (body, (floor == s.f0 || floor == s.f1) && between)
+        })
+        .collect()
+}
+
 /// One run: the second Soul walks up to its goal; the first walks down to the circle, by its own walk or by the
 /// circle's `play` form. The records in which each Soul is on the stair, and each final answer.
 fn run(form: bool) -> (BTreeMap<Id, Vec<usize>>, Answered, Answered) {
@@ -142,14 +159,9 @@ fn run(form: bool) -> (BTreeMap<Id, Vec<usize>>, Answered, Answered) {
         if sim::recorder::is_input(rec) {
             continue;
         }
-        let p = Part::read(rec).unwrap();
-        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
-            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                // On the stair: on a floor of the building, between the two floors' heights (its frame's y).
-                let (y, floor) = (pose.position.y, pose.frame.node);
-                if (floor == s.f0 || floor == s.f1) && y > STEP && y < s.top.y - STEP {
-                    carried.entry(body).or_default().push(k);
-                }
+        for (body, on) in stair_rows(rec) {
+            if on {
+                carried.entry(body).or_default().push(k);
             }
         }
     }
@@ -191,4 +203,63 @@ fn i7273_a_form_walk_takes_its_turn_on_a_narrow_stair_as_a_plain_walk_does() {
         orders[0], orders[1],
         "a form's walk takes its turn on the stair as a plain walk does"
     );
+}
+
+/// An act whose approach is asked for while the world carries the Soul down the stairs: how it ended, for the tick it
+/// was sent at, and whether its Soul was on the stair then.
+fn play_sent_at(tick: i64) -> (bool, Answered) {
+    let run = lockstep_with(on_the_stair);
+    let send = |tick, sequence, verb: &str, target, parameters, reply| {
+        let bytes = intent_bytes(w1(), sequence, verb, target, parameters);
+        let event = answers::Event::ArrivalAt { tick, bytes, reply };
+        run.world.events.send(event).unwrap();
+    };
+    let (walk, play) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+    let by = Vec3::new(circle_at().x, 0, circle_at().z - 600_000);
+    send(1, 1, "test:walk", Some(ground()), point(by), walk.0);
+    let place = p(&[(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"place".to_vec()),
+            Value::Bytes(b"circle".to_vec()),
+        ])]),
+    )]);
+    send(tick, 2, "test:play", Some(circle()), place, play.0);
+    let (done, ran) = std::sync::mpsc::channel();
+    let event = answers::Event::RunTo { tick: 1600, done };
+    run.world.events.send(event).unwrap();
+    ran.recv().unwrap();
+    let ends: Vec<_> = (play.1.try_iter())
+        .filter(|f| answers::progress_of(f).is_none())
+        .collect();
+    let log = run.store.0.lock().unwrap().bytes.clone();
+    run.stop();
+    assert_eq!(ends.len(), 1, "one final answer");
+    let mut on = false;
+    for rec in &recover(&log).unwrap().records {
+        if !sim::recorder::is_input(rec) {
+            let mine = stair_rows(rec).into_iter().find(|(b, _)| *b == w1());
+            on = mine.map_or(on, |(_, on)| on);
+        } else if rec.windows(9).any(|w| w == b"test:play") {
+            return (on, answer_in(&ends[0]));
+        }
+    }
+    panic!("the act is not in the log");
+}
+
+/// An act sent while its Soul is carried over the stairs, at any moment of them, is planned from where it lands: each
+/// one is done, as one sent on a floor is.
+#[test]
+fn an_act_sent_on_the_stairs_is_done() {
+    let (mut on_it, mut not_done) = (0, Vec::new());
+    for tick in (20..200).step_by(6) {
+        let (on, how) = play_sent_at(tick);
+        println!("sent at tick {tick}, on the stair {on}: {how:?}");
+        on_it += usize::from(on);
+        if how.1.is_err() {
+            not_done.push((tick, how));
+        }
+    }
+    assert!(not_done.is_empty(), "{not_done:#?}");
+    assert!(on_it >= 10, "{on_it} sent on the stair");
 }
