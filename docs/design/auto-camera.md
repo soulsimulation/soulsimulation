@@ -51,17 +51,18 @@ go on, the same as the channels' (`scene-channels.ts`: every Soul is in exactly 
 
 | | |
 |---|---|
-| Which | The most eventful: some do something together and talk (4), do something together (3), talk (2), one is busy or speaks (1); only with none of those one who walks (0.5), some who are awake (0.3), one (0.2). Among equals the one with more people and lines |
+| Which | The most eventful: some do something together and talk (4), do something together (3), talk (2), one is busy or speaks (1); only with none of those one who walks (0.5), some who are awake (0.3), one (0.2). Among equals first the one where more was said in the last half minute, then the one with more people |
 | Who takes part | Who did something in the last 10 s or began a line in the last 20 s (`did`, `said`); in a thing done together everybody in it |
 | How long | 45 s, and 15 s for each further one who takes part, 15 s for talk, 4 s for each line of the last half minute, up to 120 s in all. With nobody doing anything 75 s (`still`). With nothing else going on it goes on |
-| When it ends sooner | Nobody of it took part for 5 s more than that (`after`), or all but one have gone. Who goes on together, on foot or in a boat, is the same scene |
+| When it ends sooner | Its people have parted (25 m, `beside`), gone or fallen asleep, for 5 s (`after`). A pause, however long, ends it only after its 45 s. Not one good picture of it for 6 s, from whatever angle (`EMPTY.give`): it is given up, and its people are not gone to for 90 s (`barred`). Who goes on together, on foot or in a boat, is the same scene |
+| The 45 s are for a scene where something happens | Or did since it was gone to: two or more together who talk or do something, or one who is busy. A pause in it ends nothing. One where nobody has done anything gives way after 10 s (`idle`) to who talks or does something together, and to one alone once they have been at something for 15 s; among idle ones a calm look of 75 s stays. One alone who is busy gives way after 30 s (`alone`) to some who have begun something together since, and talk |
 | The one interruption | Five or more, twice as many as on screen, have just begun to do something together (`big`). Never because others begin to talk |
 | How it is left | After the line that is being said and read, at most 12 s (`finish`) |
 | What comes next | Whoever was shown in the last 3 minutes weighs less (`again`), and so does a place shown in the last 10 (`seen`); the same scene only when there is no other. One alone is gone to after 15 s at something (`steady`), not while it only walks by: what is on screen goes on, up to twice its time |
 
 A scene that begins somewhere else (20 m and more) opens on one wide picture (`opens`, 8 s). Then the sequences below cut between the group, who speaks and who listens, a little slower (`SEQUENCES.followed`), and a face comes back after
 14 s. Who has the floor of what they do is filmed as [such](#an-activity-that-one-has-the-floor-of). Who of the scene speaks beside them has the picture for a turn (`beside`). A scene that cannot be filmed as asked is tried with
-another of its people, then shown plainly (`plainShot`); it is not left for that. A page keeps what was followed, for how long, why it was left and
+another of its people, then shown plainly (`plainShot`); with no good picture from anywhere for 6 s it is given up. A page keeps what was followed, for how long, why it was left and
 how many others there were in `window.__soulsScenes`.
 
 With everybody asleep or nobody there, while the piece is still loading, and with `?director=stories`, the director's own rules hold:
@@ -171,7 +172,7 @@ Broadcast is on and somebody first has a floor; until it is there the table film
 | No framing past 25 s without a new beat; three or more Souls whole every 40 s | `SEQUENCES.hold`, `whole` |
 | In a room: at eye height (1.55 to 1.9 m), at most 5 m off, a lens of at most 58° | `INTERIOR.direct` in `camera/interior.ts` |
 | In a room several who are at something are also shown from another side, and a place where a face shows comes before one used just before | `camera/other-side.ts`, `camera/used-places.ts` |
-| Left as empty: nobody to be seen (4 s); something near fills the frame, the Soul is hidden, or a blank wall (2 s); a cover before the Soul (3 s). But for the first, not filmed from that place again for 60 s | `EMPTY` in `broadcast-empty.ts` |
+| Left as empty: none of the people filmed to be seen (0.5 s; at once when somebody on a stair is about to go out of sight; on a page too slow to look all the time up to 1.5 s, as it looks once a second (`SLOW_SCENE`); not on a ride or where a viewer stays with a Soul); nobody to be seen (4 s); something near fills the frame, the Soul is hidden, or a blank wall (2 s); a cover before the Soul (3 s). But for the first, not filmed from that place again for 60 s | `EMPTY` in `broadcast-empty.ts` |
 | That look costs rays, so it runs only while the page keeps time (95 % of its pictures within 33 ms) | `PACE` in `broadcast-empty.ts` |
 | A view's next move glides only where it begins under 40 m away and under 65 % of the way to its target; else a cut | `NEAR`, `NEAR_SHARE` in `WorldTour.ts` |
 | Nobody on screen is cut away from in the middle of a spoken line, but for something worth twice as much; a line begun after the cut was first wanted does not hold it | `camera/whole-line.ts` |
@@ -184,10 +185,11 @@ Broadcast is on and somebody first has a floor; until it is there the table film
   go to another scene (`scene-press.ts`, `SceneLine.tsx`), and Broadcast stays there (`scene-stay.ts`, `scene-hold.ts`)
   until "Back to automatic", or 8 s after the scene has ended (`BACK_AFTER_MS`). A shot is held 15 to 60 s there (`HOLD`).
   `channels.goTo(people)` goes to the scene with most of them and holds it past its end, until automatic.
-- **Subtitles** (`subtitles.ts`, `Subtitles.tsx`). One line at a time, 12 letters a second and 2.5 s at least, 1 s between two (`READ_PER_S`,
-  `PART_MIN_MS`, `REST_MS`). With a scene followed or stayed on, only its people's words, and none after it. What cannot begin within 5 s or be read
+- **Subtitles** (`subtitles.ts`, `scene-lines.ts`, `Subtitles.tsx`). In the scene Broadcast follows: one line at a time, 12 letters a second and 2.5 s at least, 1 s between two (`READ_PER_S`,
+  `READ_MIN_MS`, `REST_MS`). With a scene followed or stayed on, only its people's words, and none after it. What cannot begin within 5 s or be read
   within 8 s of being said is left out whole, and who answers it with it (`addInExchange`; an answer to a line shown is waited for longer). Where nothing has stood for 2 s (`ROOM_MS`) nothing is left out, also what begins 8 s late; the conversation's panel holds it. Automatic shows them while Broadcast or Follow has the camera and
   bubbles in the free one; the choice is in the camera menu.
+  In Follow, and wherever no scene is followed, every line has its place: two speakers at most, one above the other, 3 to 8 s a part.
 - **Taking over.** A drag, a zoom or any other move key gives the viewer the camera where it stands (`WorldRtsCamera.ts`).
   Its lens goes back to 45° in 0.8 s (`camera/free-lens.ts`). What a press meets is what a drag turns round; a double click
   goes there (`camera/landing.ts`) or into the building (`camera/enter-building.ts`).

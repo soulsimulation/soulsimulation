@@ -102,6 +102,11 @@ export class SceneStay {
   readonly one = new OneScene();
   /** Broadcast begins anew. (Whether the line is shown now or not: in Follow it is not, and what was stayed on is over all the same.) */
   reset(): void { this.staying = null; this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.sight = this.path = null; this.book.clear(); this.scenesAt = -Infinity; this.one.reset(); this.did.clear(); setSceneOnAir(null); if (channels.wanted) channels.automatic(); }
+  /** No picture of Broadcast's own scene was found for so long (EMPTY.give): it is given up, and its people are left alone for a while. */
+  giveUp(now: number): void {
+    const on = this.staying; if (!on?.auto) return;
+    this.one.giveUp(this.book.get(this.one.on)?.members ?? [on.focus], now); this.staying = null; this.onAir(null); this.scenesAt = -Infinity; this.b.stage?.leave(); this.b.blank = null; this.b.lastPick = -Infinity;
+  }
   /** Nobody is there. */
   nobody(now: number): void { this.one.end(now, 'gone'); setSceneOnAir(null); channels.hear(this.book.on(now).length ? this.rows(now) : [], null); this.staying = null; }
   /** Whether the plain view is due a try before the planner's; whether the planner is asked for another framing of the same
@@ -237,7 +242,7 @@ export class SceneStay {
     const people = (id: string): Part | null => { const b = bodies.get(id); if (!b) return null; const l = this.of.activityScore(b.activity).label;
       return { awake: !input.asleep?.has(id) && !/sleeping|swimming/.test(l) && !b.inWater, did: this.did.get(id) ?? -Infinity, said: this.said1.get(id) ?? -Infinity, walks: l === 'walking', p: b.p }; };
     const of = () => this.book.get(one.on)?.members ?? [];
-    one.pick(live, people, now, since => of().some(id => (input.saying?.get(id) ?? Infinity) <= since) || !!subtitlesOnAir()?.speaking.some(l => l.from <= tick - (now - since) / dt), was === null && !left ? this.b.subject : null);
+    one.pick(live, people, now, since => now - this.b.cutClock < SETTLED || of().some(id => (input.saying?.get(id) ?? Infinity) <= since) || !!subtitlesOnAir()?.speaking.some(l => l.from <= tick - (now - since) / dt), was === null && !left ? this.b.subject : null);
     (globalThis as unknown as { __soulsScenes?: readonly Followed[] }).__soulsScenes = one.log;
   }
   /** Tells the subtitles whose words belong to the picture. */
