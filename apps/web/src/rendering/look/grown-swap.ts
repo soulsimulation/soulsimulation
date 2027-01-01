@@ -5,6 +5,8 @@ import * as THREE from 'three';
 
 /** Seconds one plant takes; so many begin in a second, and with one picture at most. */
 const SECONDS = 1, A_SECOND = 240, A_PICTURE = 8;
+/** Between that first draw and the near crowns'; and no longer than this from when it was asked for, ms. */
+const AHEAD_MS = 400, AHEAD_MOST_MS = 4000;
 /** How narrow and how low the grown one is inside the published one, and how small that one is in the middle of the grown crown: nobody sees either there. */
 const THIN = 0.5, LOW = 0.9, SMALL = 0.3;
 const ease = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
@@ -44,6 +46,21 @@ export class Leaving {
   private static readonly at = new THREE.Matrix4();
   // not its shape nor its material: they are the published mesh's
   dispose() { this.mesh.removeFromParent(); this.mesh.instanceColor = null; this.mesh.dispose(); }
+}
+
+/** The driver finishes a program at its first draw, in one go, and the picture waits: for the near crowns' about 0.2 s. Most of that is the part that colours
+ *  a pixel, which the far crowns' program has as well. So one far crown of no size is drawn first, a few pictures ahead: the one long wait comes as two short ones. */
+export class Ahead {
+  private readonly mesh: THREE.InstancedMesh; private readonly since: number; private drawn = 0;
+  constructor(shape: THREE.BufferGeometry, material: THREE.Material, group: THREE.Object3D, link: (o: THREE.Object3D) => Promise<void>, now: number) {
+    const m = this.mesh = new THREE.InstancedMesh(shape, material, 1); this.since = now; m.name = 'grown forms, ahead'; m.setMatrixAt(0, new THREE.Matrix4().makeScale(1e-6, 1e-6, 1e-6)); m.setColorAt(0, new THREE.Color()); m.receiveShadow = true; m.frustumCulled = false; m.raycast = () => {};
+    Object.assign(m.userData, { keepDetail: true, cameraTransparent: true, levelCopies: true, lookGround: true });   // it is in no kept map
+    m.onAfterRender = () => { this.drawn ||= performance.now(); }; m.visible = false; group.add(m); void link(m).finally(() => { m.visible = true; });
+  }
+  /** It has been drawn, and the picture that waited for it is out; or it is not drawn here. */
+  over(now: number) { if (this.drawn) this.mesh.visible = false; return this.drawn > 0 && now - this.drawn > AHEAD_MS || now - this.since > AHEAD_MOST_MS; }
+  // not its shape nor its material: they are the far crowns'
+  dispose() { this.mesh.removeFromParent(); this.mesh.dispose(); }
 }
 
 /** One that changes: how far it is, and what to do with that. */

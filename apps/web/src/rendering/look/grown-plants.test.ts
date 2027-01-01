@@ -244,7 +244,11 @@ void test('nothing of a wood is made before the first picture stands; then its p
     for (let i = 0; i < 30; i++) { assert.ok(picture().old.every((w) => w > 0)); await wait(5); } assert.deepEqual(asked, [], 'nor while the page does its own first work'); arrivalMark('ground-light-whole');
     for (let i = 0; i < 4000 && !asked.length; i++) { await wait(1); assert.ok(picture().old.every((w) => w > 0)); }
     await wait(60); assert.ok(picture().grown.every((w) => !w), 'not linked yet'); assert.equal(copies(v.clay), 30);
-    linked.add('grown, plain'); const revision = v.instancer.revision, began: number[] = [], full = picture().old[0]; let last = all.map(() => 0), p = picture();
+    // one far crown of no size goes first: the driver finishes most of the near ones' program with it
+    linked.add('grown, plain'); const first = () => v.instancer.group.children.find((o) => o.name === 'grown forms, ahead') as THREE.InstancedMesh | undefined; for (let i = 0; i < 60; i++) { assert.ok(picture().grown.every((w) => !w)); await wait(5); }
+    assert.ok(first() && !first()!.visible); linked.add('grown, far'); for (let i = 0; i < 400 && !first()!.visible; i++) { assert.ok(picture().grown.every((w) => !w)); await wait(5); }
+    first()!.onAfterRender(...nothing as unknown as Parameters<THREE.Object3D['onAfterRender']>); assert.ok(picture().grown.every((w) => !w), 'not in the same picture'); assert.ok(!first()!.visible);
+    const revision = v.instancer.revision, began: number[] = [], full = picture().old[0]; let last = all.map(() => 0), p = picture();
     for (let i = 0; i < 4000 && !p.old.every((w) => !w); i++) {
       p = picture(); const now = all.filter((k) => p.grown[k] && !began.includes(k)); assert.ok(now.length <= 8, `${now.length} began at once`); began.push(...now.sort((a, b) => a - b));
       for (const k of all) { assert.ok(p.old[k] === full || p.grown[k] > 0, `${k} is drawn`); assert.ok(p.old[k] < full ? p.grown[k] > 0.8 * last[k] && p.grown[k] >= last[k] : true); assert.ok(p.grown[k] >= last[k] - 1e-9); } last = p.grown;
@@ -254,7 +258,7 @@ void test('nothing of a wood is made before the first picture stands; then its p
     assert.deepEqual(began, all, 'the nearest first'); assert.ok(v.drawn()!.castShadow); assert.ok(v.instancer.revision > revision, 'the kept shadows are told');
     for (let i = 0; i < 4000 && !(asked as string[]).includes('grown forms, far'); i++) { await wait(5); assert.ok(picture().grown.every((w) => w > 0)); }
     assert.ok(v.clay.userData.undrawn); assert.ok(!v.instancer.group.children.some((o) => o.name === 'published plants, leaving'));
-    linked.add('grown, far'); for (let i = 0; i < 4000; i++) { p = picture(); assert.ok(all.every((k) => !!p.grown[k] !== !!p.far[k]), 'each once'); if (p.far.some((w) => w > 0)) break; await wait(1); }
+    assert.equal(first(), undefined); for (let i = 0; i < 4000; i++) { p = picture(); assert.ok(all.every((k) => !!p.grown[k] !== !!p.far[k]), 'each once'); if (p.far.some((w) => w > 0)) break; await wait(1); }
     assert.ok(p.far[29] > 0 && p.grown[0] > 0);
     // their shade comes from the kept maps only when these hold them, and then bit by bit
     const shade = surfaceUniforms.uPlantNew; for (let i = 0; i < 30; i++) picture(); assert.equal(shade.value, 1, 'the town\'s map still has the published ones');

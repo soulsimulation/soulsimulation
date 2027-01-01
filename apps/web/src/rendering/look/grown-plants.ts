@@ -35,7 +35,7 @@ import { BEHIND_MS, behindCard } from './behind-card.ts';
 import { GrowAway } from './growth/away.ts';
 import type { GrownKind, Packed } from './growth/plan.ts';
 import { balls, dice, painted, shapesOf, unitOf, unpacked } from './growth/shapes.ts';
-import { grownAs, Leaving, shapedAbout, Turns, type Changing } from './grown-swap.ts';
+import { Ahead, grownAs, Leaving, shapedAbout, Turns, type Changing } from './grown-swap.ts';
 import { GROWN, GROWN_PLAIN, surfaceUniforms } from './plant-surface.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 
@@ -214,6 +214,8 @@ class Kind {
   private parts: THREE.BufferGeometry[] = [];
   /** A level is in the draw; the coarsest is wanted once more, for the far ones. */
   private last(g: THREE.BufferGeometry, n: number) { if (this.plain && n === LEVELS.length) this.parts.push(g); else g.dispose(); }
+  /** What a far one is drawn from, before there are any. */
+  get far(): THREE.BufferGeometry | undefined { return this.coarse[0]?.[0]; }
   private gathered() { if (this.plain) this.coarse.push(this.parts); this.parts = []; }
   /** The far ones' meshes, with room for all. Their places are filled in by `drawFar`. */
   private roomAfar(many: number) {
@@ -446,8 +448,8 @@ export function grownPlants(): LookFrame {
    *  next picture is drawn from a shared mesh, which is covered already. */
   let scattered: Scattered | null = null, due = 0, shared: THREE.Object3D | undefined;
   /** The change that is under way, the kinds in it, and since when their shadows are awaited. */
-  let turns: Turns | null = null, changing: Kind[] = [], shading = 0, settled = 0, began = false, /** One that came throws shadows at once. */ throws = false;
-  const clear = () => { turns = null; changing = []; shading = settled = 0; surfaceUniforms.uPlantNew.value = 0; began = false; away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); if (surfaces) for (const m of Object.values(surfaces)) m.dispose(); surfaces = null; seen = -1; wanted = null; foreseen = false; scattered?.dispose(); scattered = null; due = 0; shared = undefined; };
+  let ahead: Ahead | null = null, turns: Turns | null = null, changing: Kind[] = [], shading = 0, settled = 0, began = false, /** One that came throws shadows at once. */ throws = false;
+  const clear = () => { ahead?.dispose(); ahead = null; turns = null; changing = []; shading = settled = 0; surfaceUniforms.uPlantNew.value = 0; began = false; away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); if (surfaces) for (const m of Object.values(surfaces)) m.dispose(); surfaces = null; seen = -1; wanted = null; foreseen = false; scattered?.dispose(); scattered = null; due = 0; shared = undefined; };
   /** Looked for through the whole scene once, not in every frame; again when it has left the scene. */
   let pools: THREE.Object3D | undefined;
   const instancerIn = (scene: THREE.Scene) => { let top: THREE.Object3D | null = pools ?? null; while (top && top !== scene) top = top.parent; if (!top) pools = scene.getObjectByName('entity-instances'); return pools?.userData.instancer as EntityInstancer | undefined; };
@@ -487,6 +489,7 @@ export function grownPlants(): LookFrame {
       if (ctx.changed && wanted !== plants.kinds) { if (JSON.stringify(wanted) !== JSON.stringify(plants.kinds)) clear(); wanted = plants.kinds; }
       if (!plants.kinds.length) return;
       seer = camera;
+      if (!shot && !began && !calm() && plants.kinds.every((k) => k.woods)) return;   // it costs nothing until then
       const instancer = instancerIn(scene); if (!instancer) return;
       const fresh = tend(instancer, shot, performance.now() + (shot ? Infinity : arrivalOver() ? GROW_MS : BEHIND_MS));
       if (--due < 0 || fresh || seen !== instancer.revision || (scattered && !scattered.still)) {
@@ -505,7 +508,8 @@ export function grownPlants(): LookFrame {
       for (const k of kinds.values()) { if (arrivalOver()) k.letCopies(); k.levels(camera.position, ppu, plants.strayPx, within); k.look(); }
       if (!shot) {
         const now = performance.now();
-        if (!turns && !changing.length) { const before = [...kinds.values()].filter((k) => k.state === 'before'); if (before.length && before.every((k) => k.able)) { changing = before; surfaceUniforms.uPlantNew.value = 1; turns = new Turns(before.flatMap((k) => k.change(camera.position)).sort((a, b) => a.away - b.away).map((x) => x.one), now); for (const k of before) k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); } }
+        if (!turns && !changing.length) { const before = [...kinds.values()].filter((k) => k.state === 'before'); if (before.length && before.every((k) => k.ready) && !ahead) { const shape = before.find((k) => k.far)?.far; if (shape) ahead = new Ahead(shape, surfaces!.far, instancer.group, compileObject, now); }
+          if (before.length && before.every((k) => k.able) && (!ahead || ahead.over(now))) { ahead?.dispose(); ahead = null; changing = before; surfaceUniforms.uPlantNew.value = 1; turns = new Turns(before.flatMap((k) => k.change(camera.position)).sort((a, b) => a.away - b.away).map((x) => x.one), now); for (const k of before) k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); } }
         if (turns && !turns.step(now)) { turns = null; shading = now; for (const k of changing) k.shade(); instancer.revision++; }
         for (const k of changing) k.follow();
         if (shading && now - shading > SHADES_MS) { shading = 0; for (const k of changing) { k.settle(); k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); } changing = []; settled = now; instancer.revision++; }
