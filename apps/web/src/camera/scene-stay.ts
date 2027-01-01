@@ -192,7 +192,7 @@ export class SceneStay {
       // a press (or the scene its people joined): the picture goes there at once, whatever was cut to a moment ago
       if (came && !auto) { this.b.stage?.leave(); this.b.cutClock = -Infinity; this.b.blank = null; this.b.refused = null; this.b.round = null; this.b.tracker.reset(); }
       on = this.staying = { auto, id: 'scene:' + id, focus: auto && this.b.subject !== null && here.includes(this.b.subject) ? this.b.subject : here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, sought: -Infinity, again: false, badAt: null, room: null, search: null, roomless: -Infinity, seen: new Map(), anew: -Infinity,
-        opens: auto && !(this.place && off(this.place, scene.place as V3) < ELSEWHERE) ? now + OPENING : -Infinity };
+        opens: auto && !(this.place ? off(this.place, scene.place as V3) < ELSEWHERE : this.b.subject !== null && here.includes(this.b.subject)) ? now + OPENING : -Infinity };
     }
     this.place = [...scene.place] as unknown as V3;
     this.onAir(here, auto && this.one.leaving);
@@ -201,10 +201,10 @@ export class SceneStay {
     if (!here.includes(on.focus)) { on.focus = here[0]; on.since = now; }
     // (Souls the planner films one at a time take turns, as long as the director holds one)
     // (by itself Broadcast goes to who speaks or does something, not to one after another)
-    else if (auto) { const to = this.leader(here, on.focus, now); if (to !== on.focus && this.b.lastBeat?.kind !== 'scene' && this.b.lastBeat?.kind !== 'member' && now - on.since >= TURN && now - this.b.cutClock >= SETTLED) { on.focus = to; on.since = now; } }
+    else if (auto && !this.one.leaving) { const to = this.leader(here, on.focus, now); if (to !== on.focus && this.b.lastBeat?.kind !== 'scene' && this.b.lastBeat?.kind !== 'member' && now - on.since >= TURN && now - this.b.cutClock >= SETTLED) { on.focus = to; on.since = now; } }
     else if (!on.room && here.length > 1 && this.b.lastBeat?.kind === 'soul' && now - on.since >= this.of.maxHold) { on.focus = here[(here.indexOf(on.focus) + 1) % here.length]; on.since = now; }
     const c = scene.choice, members = [on.focus, ...here.filter(m => m !== on.focus).sort((a, b) => auto ? this.last(b) - this.last(a) : 0)].slice(0, 6);
-    return { kind: 'subjects', key: on.id, label: c.label, score: c.score, focus: on.focus, members, phase: c.phase, twoShot: c.twoShot && members.length === 2, tier: 1, why: 'stay', ...(auto ? { followed: true as const, ...(now < on.opens ? { opens: true as const } : {}) } : {}) };
+    return { kind: 'subjects', key: on.id, label: c.label, score: c.score, focus: on.focus, members, phase: c.phase, twoShot: c.twoShot && members.length === 2, tier: 1, why: 'stay', ...(auto ? { followed: true as const, ...(now < on.opens ? { opens: true as const } : {}), ...(this.one.leaving ? { leaving: true as const } : {}) } : {}) };
   }
   /** When each Soul last did something, and last began a line: what makes a scene eventful (one-scene.ts). Asked four times a second. */
   private readonly did = new Map<string, number>(); private said1 = new Map<string, number>();

@@ -39,7 +39,7 @@ import type { UsedPlaces } from './used-places.ts';
 /** `returning` (#6507): these Souls were on screen in the director's memory and are back. */
 export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true;
   /** One scene followed for a minute or two: `followed` below. */
-  followed?: true; opens?: true;
+  followed?: true; opens?: true; leaving?: true;
   /** 1: Souls together (a conversation, a pair, an activity): it is never spent (#6883). */
   tier?: number | null;
   /** #6510: the story it films; `things`, the things it is about (a Soul and a thing: tier 2). */
@@ -257,7 +257,7 @@ export class Sequences {
     if (this.roundKey !== null && this.roundKey !== choice.key) this.roundKey = null; // (another story: the visit is over)
     const cur = this.cur;
     if (this.hold && cur && cur.key === choice.key && drawn(cur.lead) && cur.move !== 'round' && (this.hold === 'going' || cur.kind === 'scene' || !group || choice.members.length < 2)) { cur.until += t - cur.at; cur.at = t; return this.shown(cur, t); }
-    if (t < this.stays && cur && cur.key === choice.key && drawn(cur.lead)) return this.shown(cur, t);
+    if ((t < this.stays || choice.leaving) && cur && cur.key === choice.key && drawn(cur.lead)) return this.shown(cur, t);
     // (#5708: the shot on screen runs from the last cut, or from when the programme started: a start is a cut too)
     if (!cur) this.startedAt = t;
     const last = Math.max(lastCutAt, this.startedAt);
@@ -405,8 +405,10 @@ export class Sequences {
     const isScene = !!group && choice.members.length > 1 && group.age >= SEQUENCES.age && choice.members.filter((id) => group.members.includes(id)).length >= 2;
     if (!isScene || !group) {
       if (choice.opens && cur?.key !== choice.key) return this.held(t, choice, SEQUENCES.followed.opening, 0, 0, 'soul', choice.focus, null, [], 'event');
-      // (the opening of a scene of one: then the Soul from near)
-      if (this.followed && cur?.key === choice.key && cur.kind === 'soul' && cur.why === 'establish' && !(t < cur.until && cur.lead === choice.focus)) return this.held(t, choice, SEQUENCES.event[0], 0, cur.n + 1, 'soul', choice.focus, null, [], 'event');
+      // (a scene of one: after its opening, and each time its steps are through, the Soul from near)
+      const opening = cur?.key === choice.key && cur.seq === 'event' && cur.why === 'establish', same = cur?.lead === choice.focus;
+      if (opening && same && t < cur.until) return cur;
+      if (this.followed && (opening || cur?.key === choice.key && cur.seq === 'event' && same && cur.step === 2 && t >= cur.until)) return this.held(t, choice, SEQUENCES.event[0], 0, cur.n + 1, 'soul', choice.focus, null, [], 'event');
       if (cur && cur.kind === 'soul' && cur.lead === choice.focus) { cur.key = choice.key; return this.event(t, cur, choice); }
       // (#7010, the bands: a Soul acting when it is chosen opens on its close where its medium would be the third in a
       // row (#6507 bound 3): each choice of one Soul began on a medium, six in a row on the reel)

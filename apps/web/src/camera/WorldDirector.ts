@@ -90,7 +90,9 @@ export type SubjectChoice = { kind: 'subjects'; key: string; label: string; scor
   /** Broadcast follows these for a whole scene (one-scene.ts): their faces come back within it (broadcast-sequences.ts). */
   followed?: true;
   /** That scene has just begun somewhere else: one wide picture first. */
-  opens?: true };
+  opens?: true;
+  /** It is being left as soon as a line is over: no other angle any more. */
+  leaving?: true };
 /** #6507: one shot as the rundown closed it, on the director's clock: its choice's key, its Souls (the subject first),
  *  start and end, scale (A/W/M/C), move, view id (a town view) and 20 m place, tier and whether a Soul of the viewer's
  *  was in it. */
