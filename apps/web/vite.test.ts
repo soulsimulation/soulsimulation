@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
+import ts from 'typescript';
 import { build } from 'vite';
 import { coreLibrary } from '@souls/world-compiler';
 import { checkPhaseOne, grownSinceMain, kindBounds, kindModels, kitWords, phaseOne, PHASE_ONE_CEILING, withoutDracoDefaults } from './vite.config.ts';
@@ -321,4 +322,38 @@ test('the page\'s core library is the worlds\' own but for the words no page rea
   const words = (lib: typeof own) => lib.all().reduce((n, d) => n + d.description.length, 0);
   assert.ok(words(page) < words(own) / 4, `${words(page)} of ${words(own)} letters of description are left`);
   assert.ok(gzipSync(code).length < gzipSync(whole).length * 0.95, 'a twentieth less to fetch');
+});
+
+// The build's kit has no words, development's has them: page code that read them would be right here and wrong in the live page.
+test('no page code reads a word the build leaves out of the kit', () => {
+  const root = new URL('../../', import.meta.url).pathname, config = `${root}apps/web/tsconfig.json`, asks = `${root}apps/web/src/asks-a-word.ts`;
+  const { options, fileNames } = ts.parseJsonConfigFileContent(ts.readConfigFile(config, ts.sys.readFile).config, ts.sys, `${root}apps/web`);
+  // a file that is not there, which reads each of them: the search must find it, or it finds nothing at all
+  const reads = `import { coreLibrary } from '@souls/world-compiler';
+const d = coreLibrary().get('core/bench@1')!, { synonyms } = d;
+export const words = [d.description, synonyms, d['description'], Object.values(d.params)[0].doc];`;
+  const host = ts.createCompilerHost(options), { fileExists, readFile, getSourceFile } = host;
+  host.fileExists = (f) => f === asks || fileExists(f); host.readFile = (f) => (f === asks ? reads : readFile(f));
+  host.getSourceFile = (f, v, ...more) => (f === asks ? ts.createSourceFile(f, reads, v, true) : getSourceFile(f, v, ...more));
+  const program = ts.createProgram([...fileNames, asks], { ...options, noEmit: true }, host), types = program.getTypeChecker();
+  const WORDS = new Set(['description', 'synonyms', 'doc']), said = [`${root}packages/world-compiler/src/`, `${root}packages/generators/src/fields.ts`], found: string[] = [];
+  for (const file of program.getSourceFiles()) {
+    // the kit makes its own families of other defs' words; the vocabulary is the tools' (the page does not import it, below)
+    if (!file.fileName.startsWith(root) || /\/node_modules\/|\.test\.|\.d\.ts$|\/world-compiler\/src\/(?:core-kit|vocab)\//.test(file.fileName)) continue;
+    const look = (node: ts.Node) => {
+      let name = '', of: ts.Node | null = null;
+      if (ts.isPropertyAccessExpression(node)) { name = node.name.text; of = node.expression; }
+      else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) { name = node.argumentExpression.text; of = node.expression; }
+      else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) { name = (node.propertyName ?? node.name).getText(file); of = node.parent; }
+      if (of && WORDS.has(name) && types.getPropertyOfType(types.getNonNullableType(types.getTypeAtLocation(of)), name)?.declarations?.some((d) => said.some((s) => d.getSourceFile().fileName.startsWith(s))))
+        found.push(`${file.fileName.slice(root.length)}:${file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1} ${name}`);
+      ts.forEachChild(node, look);
+    };
+    look(file);
+  }
+  const mine = 'apps/web/src/asks-a-word.ts';
+  assert.deepEqual(found.filter((f) => f.startsWith(mine)).sort(), [`${mine}:2 synonyms`, `${mine}:3 description`, `${mine}:3 description`, `${mine}:3 doc`]);
+  assert.deepEqual(found.filter((f) => !f.startsWith(mine)), [], 'the live page has no such word: leave it in (vite.config.ts kitWords), or read it elsewhere');
+  const names = program.getSourceFiles().filter((f) => f.fileName.startsWith(`${root}apps/web/`) && !/\.test\./.test(f.fileName) && /\b(?:vocab|signupNoun)\b/.test(f.text));
+  assert.deepEqual(names.map((f) => f.fileName), [], 'these read a def\'s words');
 });
