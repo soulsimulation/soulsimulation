@@ -16,9 +16,12 @@ const people=()=>picturePart('People',()=>import('./people.ts')),looks=()=>impor
 export const LOOKS_AT_ONCE=16;
 /** A look still not done after this long holds nobody back any more (a download that hangs), ms. */
 export const LOOK_HOLDS_MS=5000;
+/** The code that composes looks did not come, though asked for three times: everybody stays a simple figure, the page's own line has said so
+ *  (start/drawn-part.ts), and it is asked for again after this long, ms. */
+export const LOOKS_AGAIN_MS=60_000;
 /** Validated owner bodies remain separate from the stable built-in template choice. */
 export class WorldBodyModels{
- readonly templates=new Map<string,Template>();private pending=new Set<string>();private composing=new Map<string,number>();private tasks=new Map<string,Promise<void>>();private failed=new Set<string>();private disposed=false;
+ readonly templates=new Map<string,Template>();private pending=new Set<string>();private composing=new Map<string,number>();private tasks=new Map<string,Promise<void>>();private failed=new Set<string>();private looksFrom=0;private disposed=false;
  readonly unresolved=new Set<string>();
  /** P1 phones: while held, bodies stay unresolved (a simple figure stands in) and nothing is fetched; the next sync after
   *  release starts their loads. LiveWorld holds a new world's people on a phone until its arrival is over. */
@@ -43,9 +46,9 @@ export class WorldBodyModels{
   for(const [id,e] of Object.entries(entities)){const record=records[id];if(record?.kind!=='human')continue;const b=recordedBody(record.body,e.state);if(b?.family!=='humanoid')continue;
    // core/humanoid@2: a look composed from the shared kit, keyed by the record's model (the look key).
    const look=(b as {params?:unknown}).params;
-   if(look&&typeof b.model==='string'&&LOOK_MODEL.test(b.model)){const key=b.model;if(this.templates.has(key))continue;this.unresolved.add(id);if(this.viewer&&id===this.viewer.followed&&holds(key))alone=true;if(this.held||this.pending.has(key)||this.failed.has(key))continue;
+   if(look&&typeof b.model==='string'&&LOOK_MODEL.test(b.model)){const key=b.model;if(this.templates.has(key))continue;this.unresolved.add(id);if(this.viewer&&id===this.viewer.followed&&holds(key))alone=true;if(this.held||this.pending.has(key)||this.failed.has(key)||performance.now()<this.looksFrom)continue;
     looks.push({id,p:e.p,key,start:()=>{if(this.pending.has(key))return;this.pending.add(key);this.composing.set(key,performance.now());
-    void compose().then(m=>m.humanoidKit(this.loader).template(look)).then(t=>{if(!this.disposed)this.templates.set(key,t);},()=>{this.failed.add(key);if(!this.disposed)this.problem('A Soul’s chosen look could not be composed; a simple figure marks its position.');}).finally(()=>{this.pending.delete(key);this.composing.delete(key);});}});
+    void compose().catch(()=>{this.looksFrom=performance.now()+LOOKS_AGAIN_MS;return null;}).then(m=>m?.humanoidKit(this.loader).template(look)).then(t=>{if(t&&!this.disposed)this.templates.set(key,t);},()=>{this.failed.add(key);if(!this.disposed)this.problem('A Soul’s chosen look could not be composed; a simple figure marks its position.');}).finally(()=>{this.pending.delete(key);this.composing.delete(key);});}});
     continue;}
    if(!b.modelUrl)continue;
    const key=admittedBodyUrl(b.modelUrl);if(!key){this.unresolved.add(id);continue;}if(this.templates.has(key))continue;this.unresolved.add(id);if(this.held||this.pending.has(key)||this.failed.has(key))continue;this.pending.add(key);
