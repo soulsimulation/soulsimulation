@@ -12,13 +12,13 @@
 //              there is no next step to recover with. "{{prev.<path>}}" in an argument is replaced from the previous
 //              step's JSON output (a refusal's too), e.g. "{{prev.did_you_mean[0].id}}", reading own properties only; a
 //              placeholder that does not resolve fails its step without running it, and that skipped step leaves no JSON.
-//              A `resolve` step (run as the client's `find`, #1921) keeps its first row's act as "{resolved}" for the steps
-//              after it, as an agent reads an offered id off `find` and acts on it (#1192): `give:<soul>` and `accept:<invitation>` differ every run. One
+//              A `resolve` step (run as the client's `find`, #1921) keeps the act its first row offers (for "walk to …", the place)
+//              as "{resolved}" for the steps after it, as an agent reads an id off `find` and acts on it (#1192): `give:<soul>` and `accept:<invitation>` differ every run. One
 //              that reads nothing stops the rule, unless it says onRefused "continue", as a refused act can.
-//   close      "done" (default): `result <id> done|failed` from the steps' outcome. "open": leave the request open (the
-//              activity continues in the world) until a later rule supersedes it or the run ends.
-//   supersede  text for `result <old> failed "<text>"` on every request still open when this rule fires (owner redirection)
-//   unmatched  text for `result <id> failed` when no rule matches (default "no scripted response")
+//   close      "done" (default): `ack <id> … --close done|failed` from the steps' outcome. "open": leave the request open
+//              (the activity continues in the world) until a later rule supersedes it or the run ends; a failed step closes it.
+//   supersede  text for `ack <old> "<text>" --close failed` on every request still open when this rule fires (owner redirection)
+//   unmatched  text for `ack <id> … --close failed` when no rule matches (default "no scripted response")
 const CLOSES = ['done', 'open'];
 
 /** Every problem with a script, as strings (empty when valid). Used by run validation before anything starts. */
