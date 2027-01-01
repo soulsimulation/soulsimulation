@@ -4,9 +4,10 @@
 
 use std::collections::BTreeSet;
 
+use replica::activity::RoleLink;
 use replica::bodies::{Class, Want};
 
-use super::{World, moves, world};
+use super::{World, moves, n, world};
 use crate::activity::shape_of;
 
 /// Soul 2's offer to Soul 1, who says yes while something else holds it.
@@ -73,11 +74,20 @@ fn i8136_it_begins_when_the_last_move_is_over() {
 fn i8136_who_took_its_yes_back_is_not_waited_for() {
     let mut w = world(5, 0x83);
     let next = w.tree.to_state().next;
+    // The pair's second role taken by up to five.
+    let mut many = super::pair();
+    many.most = 6;
+    many.roles[1].link = Some(RoleLink {
+        ty: n("test:second"),
+        soul: false,
+        on: "test:book".into(),
+        most: Some(5),
+    });
     w.acts = crate::activity::Activities::new(
         super::header(w.root),
         super::rules(&w.souls),
         next,
-        vec![super::crew(6)],
+        vec![many],
     );
     let other = w.pair(1, 4, 500);
     let asked = BTreeSet::from([w.bodies[1], w.bodies[2], w.bodies[3]]);
