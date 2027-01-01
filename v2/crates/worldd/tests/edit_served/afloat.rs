@@ -375,23 +375,12 @@ fn i12300_what_belongs_in_a_water_lies_in_it_and_goes_with_it() {
     // A row of them in one edit, at the height of the ground under each.
     let before = y.things();
     let row: Vec<Op> = (0..3)
-        .map(|k| match y.placing(&lily, [20_000 + k * 3_000, BED, -110_000]) {
-            Op::Place {
-                kind,
-                parent,
-                at,
-                audience,
-                fields,
-                ..
-            } => Op::Place {
-                name: u64::try_from(k).unwrap() + 1,
-                kind,
-                parent,
-                at,
-                audience,
-                fields,
-            },
-            _ => unreachable!("a place"),
+        .map(|k| {
+            let mut op = y.placing(&lily, [20_000 + k * 3_000, BED, -110_000]);
+            if let Op::Place { name, .. } = &mut op {
+                *name = u64::try_from(k).unwrap() + 1;
+            }
+            op
         })
         .collect();
     y.edit(&row);

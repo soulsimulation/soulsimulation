@@ -46,9 +46,8 @@ mod tests {
 
     #[test]
     fn i12300_a_kind_says_how_far_under_the_surface_it_lies() {
-        let of = |more: &str| {
-            read(&parse(&format!(r#"{{"owner":"thing"{more}}}"#)).expect("an entry"))
-        };
+        let of =
+            |more: &str| read(&parse(&format!(r#"{{"owner":"thing"{more}}}"#)).expect("an entry"));
         assert_eq!(of(""), Ok(None));
         assert_eq!(of(r#","in_water":{"under_mm":0}"#), Ok(Some(0)));
         assert_eq!(of(r#","in_water":{"under_mm":140}"#), Ok(Some(140)));
@@ -57,7 +56,10 @@ mod tests {
             (r#","in_water":{}"#, "in_water.under_mm:"),
             (r#","in_water":{"under_mm":-1}"#, "in_water.under_mm:"),
             (r#","in_water":{"under_mm":10001}"#, "in_water.under_mm:"),
-            (r#","in_water":{"under_mm":1,"over_mm":2}"#, "in_water.over_mm:"),
+            (
+                r#","in_water":{"under_mm":1,"over_mm":2}"#,
+                "in_water.over_mm:",
+            ),
             (r#","in_water":{"under_mm":1},"vehicle":{}"#, "in_water:"),
         ] {
             let why = of(more).expect_err(more);
