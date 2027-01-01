@@ -530,7 +530,7 @@ impl Clock {
         let on = (&mut b.slots, &mut b.town, &b.runner.controller);
         let crate::ashore::Found { lies, again } = crate::ashore::look(on, tree, &self.boot, now);
         for (thing, at, course) in lies {
-            if let Err(r) = g.lies_at(tree, thing, at, &course, now) {
+            if let Err(r) = g.lies_ashore(tree, thing, at, &course, now) {
                 eprintln!("worldd: a boat is not put down at the shore: {r}");
             }
         }

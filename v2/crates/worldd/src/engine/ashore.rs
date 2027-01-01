@@ -5,7 +5,7 @@ use super::*;
 impl Engine {
     /// Boat `thing` is put down at `at`, where it stands on its course, turned as it is, whoever sits in it with it: it lies
     /// there on `course`, its own from now on, and nobody steers it any more.
-    pub(crate) fn lies_at(
+    pub(crate) fn lies_ashore(
         &mut self,
         live: &Tree,
         thing: Id,
