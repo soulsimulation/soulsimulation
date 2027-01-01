@@ -57,7 +57,7 @@ go on, the same as the channels' (`scene-channels.ts`: every Soul is in exactly 
 | When it ends sooner | Nobody of it took part for 5 s more than that (`after`), or all but one have gone. Who goes on together, on foot or in a boat, is the same scene |
 | The one interruption | Five or more, twice as many as on screen, have just begun to do something together (`big`). Never because others begin to talk |
 | How it is left | After the line that is being said and read, at most 12 s (`finish`) |
-| What comes next | Whoever was shown in the last 3 minutes weighs less (`again`); the same scene only when there is no other |
+| What comes next | Whoever was shown in the last 3 minutes weighs less (`again`), and so does a place shown in the last 10 (`seen`); the same scene only when there is no other |
 
 Inside it the sequences below cut between the group, who speaks and who listens, a little slower (`SEQUENCES.followed`), and a face comes back after
 14 s. Who has the floor of what they do is filmed as [such](#an-activity-that-one-has-the-floor-of). A scene that cannot be filmed as asked is tried with
