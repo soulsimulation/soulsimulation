@@ -7,6 +7,7 @@ import { CORE_KIT, WorldModel } from '@souls/world-compiler';
 import type { BuildingLayout } from '../../../../packages/generators/src/building.ts';
 import * as THREE from 'three';
 import { buildingBuffers, buildingJob } from './building.mesh.ts';
+import { drawFinest } from './building-buffers.ts';
 import { Builder } from './building-kit.ts';
 
 test('worker round trip: identical soups (keys, order, float bytes), triangles and smoke anchors for all library buildings', () => {
@@ -21,7 +22,9 @@ test('worker round trip: identical soups (keys, order, float bytes), triangles a
     const args = (def.make.kind === 'gen' ? def.make.args ?? {} : {}) as Record<string, unknown>;
     const job = buildingJob({ def, params: params as never, args }, gen.layout(params, args), '#f1e7d2');
     const here = buildingBuffers(job);
-    for (const r of here.raw) for (const a of ['p', 'n', 'c'] as const) assert.equal(r[a].buffer.byteLength, r.p.byteLength, `${def.ref} ${r.k} ${a}: made once, as long as it is (#8120)`);
+    // #8120: the level of detail is chosen by the count, so a part left out of it would change a house without a word
+    const drawn = drawFinest(job), corners = (b: Builder) => [...b.buf].map(([k, s]) => [k, s.p.length]);
+    assert.equal(drawn.like!.tris(), drawn.tris(), `${def.ref}: triangles counted, and drawn`); assert.deepEqual(corners(drawn.like!), corners(drawn), `${def.ref}: soup by soup`);
     const there = structuredClone(buildingBuffers(structuredClone(job)));
     assert.deepEqual(there.raw.map((r) => r.k), here.raw.map((r) => r.k), def.ref);
     for (let i = 0; i < here.raw.length; i++) {

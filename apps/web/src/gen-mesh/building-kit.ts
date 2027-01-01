@@ -81,7 +81,7 @@ export class Builder {
   /** `count`: nothing is drawn, only the corners of every soup are counted. `like`: a builder that counted the same drawing, so that
    *  every array is made once, as long as it will be (#8120: a house grown array by array left many times its own size behind). */
   constructor(count = false, like?: Builder) { this.count = count; this.like = like; this.slabs = like?.slabs ?? (count ? new Map() : undefined); }
-  private readonly count: boolean; private readonly like?: Builder;
+  private readonly count: boolean; readonly like?: Builder;
   /** The slabs cut so far for a house that is counted first: each is cut once. */
   private readonly slabs?: Map<string, THREE.BufferGeometry>;
   /** Consume the same seeded detail choices while omitting an optional ornament's geometry. */

@@ -55,13 +55,13 @@ export function buildingBuffers(job: BuildingJob): BuildingBuffers {
   return { raw, tris: b.tris(), anchors: b.anchors };
 }
 /** A level of detail is counted before it is drawn, so that only the one that stays is drawn. */
-function drawFinest(job: BuildingJob, colours?: HouseColours): Builder {
+export function drawFinest(job: BuildingJob, colours?: HouseColours): Builder {
   const draw = (detail: number, b: Builder) => drawBuilding(job.L, job.params, job.presetTrim, job.paint, job.seed, detail, colours, b);
   let counted: Builder | undefined;
   for (const detail of [2, 1, 0]) { counted = draw(detail, new Builder(true, counted)); if (counted.tris() <= 6000 || detail === 0) return draw(detail, new Builder(false, counted)); }
   return counted!;
 }
-function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: unknown, wall: string, seed: number, detail: number, own: HouseColours = {}, b = new Builder()): Builder {
+function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: unknown, wall: string, seed: number, detail: number, own: HouseColours = {}, b: Builder): Builder {
   const r = rng(seed);
   const mat = L.material in FACADE ? L.material : 'plaster', P0 = FACADE[mat];
   // `wear`: sun, sand and no upkeep. Sand lies on the floor, and paint and woodwork fade; the authored wall colour stays.
