@@ -29,7 +29,8 @@ Read this page, then only the page your question names; each is a few minutes' r
 | What did the check refuse? How do I write a case by hand? Which hash is this? | [checking](entry/checking.md) |
 
 `grep -n '^##' docs/soul-actions/entry/*.md` lists every heading. A refusal's code (`kind.slot-one-point`,
-`part.grip-out-of-reach`) or a key (`hold_crew`) is found with `grep -rn '<the word>' docs/soul-actions`.
+`part.grip-out-of-reach`) or a key (`hold_crew`) is found with `grep -rn '<the word>' docs/soul-actions`; a code that stands in no page, with
+`grep -rn '<the code>' v2/crates/*/src`: the rule is beside it.
 
 Start from one that exists: [the kettle](../../content/kinds/kitchen/kettle.json) (a thing with a switch and a timer),
 [a bench](../../content/kinds/seating/bench.json) (places to sit), [a lecture](../../content/kinds/gathering/lecture.json)

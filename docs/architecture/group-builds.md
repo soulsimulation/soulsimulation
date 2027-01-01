@@ -194,7 +194,7 @@ authored staging is legitimate. Arbitrary immediate departure and guaranteed aut
 
 A put the world refuses while its crew holds the part is a wait with an end. The build's own node says why, and what is
 in the way, as long as it lasts (field 162, `souls:member-waiting`; the record is in
-[entry-format.md](../soul-actions/entry-format.md), "What a member reads while a build waits"). After 10 s of world time
+[plans.md](../soul-actions/entry/plans.md#what-a-member-reads-while-a-build-waits)). After 10 s of world time
 for a thing nobody can carry away, or 60 s for a body, a loose thing or a reason that names neither, the world sets the
 part down by the ordinary lowering, says which place it passed over, and goes on to its next ready place. A lowering
 that is refused keeps the part held and is the wait until it is safe. A put that is let begin and turned back is

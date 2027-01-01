@@ -308,7 +308,7 @@ joined, refused when its place is taken or the role is full, and left; and for e
 a rule case with every need met, one per need unmet and an effect case doing it, in the same two files. It writes them
 for a form whose `who` is `anyone`, `world` or a role's `link` and whose needs are each a `state` need that a field
 `is` a value; any other form (a need of the hand, a field `at_least` a count) it names in its answer under
-`cases_not_written`, with why, and its cases are written by hand (the next section says how). A form that already has
+`cases_not_written`, with why, and its cases are written by hand ([how](checking.md#writing-a-case-by-hand)). A form that already has
 rule cases in another file there is left to them. `node tools/entry/activity.mjs --check` (run by
 the entry tests) fails when a written entry is not its short file's expansion. The party and hall lecture
 (the shared meal's entry is written from its short file since #8131), and two open-ground activities (group jumping jacks, nod to each other), have short files beside their
