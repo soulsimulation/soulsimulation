@@ -1184,6 +1184,8 @@ export async function openLauncher(cfg = {}) {
       if (/^\/w\/[^/]+\/mcp(?:\/|$)/.test(path)) { mcpNotHere(req, res); return; }
       const cutoverSlug = /^\/(?:w|__sim\/worlds)\/([^/]+)(?:\/|$)/.exec(path)?.[1];
       const cutoverWorld = cutoverSlug && cutover ? registry.get(registry.resolveSlug(cutoverSlug)) ?? routeOnlyWorld(cutoverSlug) : null;
+      // an unlisted world is noindex in every answer, also in those written by the fence (cutover.mjs `handle`), which knows no listing
+      if (cutoverWorld && isUnlisted(cutoverWorld)) res.setHeader('x-robots-tag', NOINDEX);
       // no table of the new engine's worlds was ever read here: which world this is cannot be told, so not "no such world"
       if (cutoverSlug && !cutoverWorld && cutover?.unread()) { json(res, 503, ...UNREAD); return; }
       // before the fence, which refuses a moved world's writes: its agents' revoke is the directory's, not the old world's
