@@ -9,6 +9,7 @@
 use super::*;
 use archive::live::{Edge, Found, Said};
 use replica::history::events::{ClosedKinds, KeptFields};
+use replica::views::Redactions;
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
 
