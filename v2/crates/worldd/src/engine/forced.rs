@@ -1002,12 +1002,14 @@ impl Engine {
     }
 
     /// Says how those whom the step for `build` would shut in go clear of it, `led`, each once as it begins. Why the step
-    /// waits for them, if it does: while one walks, and where one can't be moved yet. Who is carried is out of it.
+    /// waits for them, if it does: while one walks, and where one can't be moved yet. Who is carried is out of it, but for
+    /// one who stood where the part goes: with them there its ground could not be prepared (not `mapped`), and written so
+    /// people would walk through it until the next change.
     pub(crate) fn led_out(
         &mut self,
         build: Id,
         led: &[crate::answers::LedOut],
-        wait: Shut,
+        (wait, mapped): (Shut, bool),
         now: Micros,
     ) -> Option<String> {
         use crate::bodies::Out;
@@ -1043,7 +1045,7 @@ impl Engine {
         let said = said.join("; ");
         let waits = match wait {
             Shut::Walk => true,
-            Shut::Carry => led.iter().any(|l| l.how != Out::Carried),
+            Shut::Carry => !mapped || led.iter().any(|l| l.how != Out::Carried),
             Shut::Never => false,
         };
         if let Some(pace) = self.forcing.get_mut(&build) {

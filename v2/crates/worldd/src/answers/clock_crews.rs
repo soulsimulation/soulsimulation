@@ -264,7 +264,7 @@ impl Clock {
                 };
                 let late = wait != crate::engine::steps::Shut::Walk;
                 let led = pm.leads_out(b, &shut, late, &mut leave);
-                if let Some(why) = e.led_out(r.activity, &led, wait, now) {
+                if let Some(why) = e.led_out(r.activity, &led, (wait, pm.maps.is_some()), now) {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                     checked = Err(Refusal {
                         name: replica::edit::CUTS_OFF,
