@@ -53,7 +53,7 @@ test('#11100: every part the page fetches late has chosen whether its failure re
   const src = new URL('../', import.meta.url), found: Record<string, number[]> = {};
   for (const f of readdirSync(src, { recursive: true }) as string[]) { if (!/(?<!\.test)\.(tsx?|mjs)$/.test(f)) continue;
     const code = readFileSync(new URL(f, src), 'utf8').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
-    const all = code.match(/(?<!typeof )\bimport\((?:\/\*.*?\*\/ ?)?['"\w][^()]*\)(?!\.[A-Z])/g)?.length ?? 0, alone = code.match(/(?:loadAlone\(|lazyNamed\(|(?:drawnPart|picturePart|retryImport|lazyPart)\('[^']+', ?)\(\) ?=> ?import\(/g)?.length ?? 0;
+    const all = code.match(/(?<!typeof )\bimport\((?:\/\*.*?\*\/ ?)?['"\w][^()]*\)(?!\.[A-Z])/g)?.length ?? 0, alone = code.match(/(?:loadAlone\(|lazyNamed\(|(?:drawnPart|picturePart|sharedPart|retryImport|lazyPart)\('[^']+', ?)\(\) ?=> ?import\(/g)?.length ?? 0;
     if (all) found[f] = [alone, all - alone]; }
   assert.deepEqual(found, Object.fromEntries(Object.entries(LATE).map(([f, [alone, reloads]]) => [f, [alone, reloads]])), 'a new late part: loadAlone (quietly.ts), or a word here on why its failure reloads the page');
   for (const [f, [, reloads, why]] of Object.entries(LATE)) assert.equal(!!why, reloads > 0, f);
