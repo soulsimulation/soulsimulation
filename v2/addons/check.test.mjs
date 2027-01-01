@@ -2,7 +2,7 @@
 // build.sh are the real ones; the compiler and worldd stand in, so that no Rust is needed here.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -13,9 +13,9 @@ const WASM = '\0asm\x01\0\0\0';
 /** The module is a module's first bytes and its source in capitals; a rule that asks for a file is one with the word `open`. */
 const RUSTC = `#!/usr/bin/env node
 if (process.argv[2] === '--version') { console.log('rustc ' + (process.env.RUSTUP_TOOLCHAIN || '1.2.3') + ' (abc 2026-01-01)'); process.exit(0); }
-const { readFileSync, writeFileSync } = require('node:fs'), out = k => process.argv.find(a => a.startsWith('--emit=' + k + '=')).split('=')[2];
+const { chmodSync, readFileSync, writeFileSync } = require('node:fs'), out = k => process.argv.find(a => a.startsWith('--emit=' + k + '=')).split('=')[2];
 const rule = readFileSync('rule.rs', 'utf8'); if (rule.includes('no rust')) { console.error('error: expected item'); process.exit(1); }
-writeFileSync(out('link'), '\\0asm\\x01\\0\\0\\0' + rule.toUpperCase()); writeFileSync(out('dep-info'), 'rule.rs:\\n' + (rule.includes('include') ? '../other.rs:\\n' : ''));
+writeFileSync(out('link'), '\\0asm\\x01\\0\\0\\0' + rule.toUpperCase()); chmodSync(out('link'), 0o755); writeFileSync(out('dep-info'), 'rule.rs:\\n' + (rule.includes('include') ? '../other.rs:\\n' : ''));
 `;
 const WORLDD = `#!/usr/bin/env node
 const { readFileSync } = require('node:fs'), { basename, join } = require('node:path'), dir = process.argv[4];
@@ -48,10 +48,17 @@ test('one that is right: three times ok, and what follows on GitHub is said', (t
   assert.equal(c.git('status', '--porcelain'), '', 'it leaves nothing behind');
 });
 
+test('build.sh makes a file, not a program, though the compiler marks it as one', (t) => {
+  const c = checkout(t); c.addon('fog'); const module = join(c.root, 'v2/addons/late-fog/late_fog.wasm'); rmSync(module);
+  execFileSync(join(c.root, 'v2/addons/build.sh'), ['late-fog'], { env: c.env, stdio: 'pipe' });
+  assert.equal(statSync(module).mode & 0o777, 0o644);
+});
+
 test('one that is right gets the text of its pull request: its name, its own first lines, and the folder others find it by', (t) => {
   const c = checkout(t); c.addon('//! Late fog: fog from ten\n//! in the evening.\n//!\n//! How it is asked.\nfog'); c.commit();
   const text = c.ask().said.split('while it waits.\n\n')[1];
   assert.match(text, /^title: Add-on: late-fog\n\nLate fog: fog from ten in the evening\.\n\nIt changes only `v2\/addons\/late-fog`\. a world takes it\n/);
+  assert.match(c.ask().said, /Nothing is sent by this\. .*sent on their yes/);
   assert.match(text, /#<the issue it was claimed on>/); assert.doesNotMatch(text, /How it is asked/);
   c.put('v2/engine.rs', 'the engine, always foggy'); c.commit();
   assert.doesNotMatch(c.ask().said, /Add-on: late-fog/, 'one that is not right gets none');
