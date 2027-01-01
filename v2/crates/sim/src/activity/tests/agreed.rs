@@ -39,6 +39,19 @@ fn i8136_it_begins_when_an_act_of_ones_own_is_over() {
     assert!(!w.looks(51_000), "and is looked at no more");
 }
 
+/// What holds it is a game at a table, its seat there a role's link on the table.
+#[test]
+fn i8136_it_begins_after_a_game_at_a_table() {
+    let mut w = world(3, 0x84);
+    let table = super::roles::board(&mut w);
+    let game = w.pair_at(0, 1, table, 500);
+    let offer = agreed(&mut w, 1_000);
+    assert_eq!(super::roles::linked(&w, table, "test:second").len(), 1);
+    w.leave(1, game, 2_000);
+    assert!(super::roles::linked(&w, table, "test:second").is_empty());
+    assert!(w.acts.started(offer), "it begins");
+}
+
 /// It leaves the other activity with a move running: held till that ends, then the agreed one begins.
 #[test]
 fn i8136_it_begins_when_the_last_move_is_over() {
