@@ -86,6 +86,14 @@ pub(super) fn past(field: u64, node: Id, by: Option<i64>, most: bool) -> String 
 /// The refusal of an act whose transfers would all move nothing, its sources having none ([`Cx::nothing_to_move`]).
 pub const NOTHING_TO_MOVE: &str = "nothing-to-move";
 
+/// What an act is answered with that was to fill what is full already ([`Cx::already`]): it is done, and nothing of it was
+/// needed. Never a refusal: what its asker wanted is so.
+pub const NOTHING_NEEDED: &str = "nothing-needed";
+
+/// The words of [`NOTHING_NEEDED`], for its act's end. They go to everybody, and name no thing and no amount.
+pub const FULL_ALREADY: &str =
+    "nothing was needed: what it was to fill is full already, so nothing was moved";
+
 /// Whether `node` has any of its amount `field` to give: more than its least.
 pub(super) fn gives(view: &View<'_>, limits: &Limits, node: Id, field: &Name) -> bool {
     fields_of(view, limits, node).is_some_and(|fs| {
@@ -852,10 +860,54 @@ impl Cx<'_> {
             .is_ok_and(|l| l.per_s.is_some_and(|p| p != 0))
     }
 
-    /// What an act made of transfers alone is refused for when they would all move nothing though it asks for some
-    /// (#11753), with the first such transfer's number: a can filled at a dry barrel, a bed at its most watered. It would be
-    /// called done with nothing changed. None when any of them moves something, when it asks for none, and when it has
-    /// another effect, which stands by itself (a place left, a plant fed).
+    /// Whether transfer `e` asks for what its target has room for, and that is none: less than one of the source's unit.
+    fn full(&self, e: &Bound) -> bool {
+        let Bound::Transfer {
+            field,
+            from,
+            into,
+            into_field,
+            amount: Amount::Room,
+        } = e
+        else {
+            return false;
+        };
+        let (Ok((_, src)), Ok(dst)) = (
+            self.named(self.of(*from), field),
+            self.lands(self.of(*into), into_field.as_ref().unwrap_or(field)),
+        ) else {
+            return false;
+        };
+        unit_scale(src.unit.as_ref().map(Name::as_str), dst.unit.as_deref()).is_some_and(|scale| {
+            dst.max
+                .is_some_and(|m| m.saturating_sub(dst.has).max(0) < scale)
+        })
+    }
+
+    /// Whether what an act is for is so already (#11753): it only fills, and all it fills is full (a can, a bed at its most
+    /// watered), whether or not its source has any. Such an act is done, never refused. Timers it sets only where none
+    /// is pending follow from what it fills, and count for nothing here; any other effect stands by itself.
+    pub fn already(&self, effects: &[Bound]) -> bool {
+        let mut fills = false;
+        for e in effects {
+            match e {
+                Bound::Timer { keep: true, .. } => {}
+                Bound::Transfer {
+                    amount: Amount::Units(n),
+                    ..
+                } if *n <= 0 => {}
+                _ if self.full(e) => fills = true,
+                _ => return false,
+            }
+        }
+        fills
+    }
+
+    /// What an act made of transfers alone is refused for when they would all move nothing, though it asks for some,
+    /// because there is none to be had (#11753), with the first such transfer's number: a can filled at a dry barrel. It
+    /// would be called done with nothing changed. None when any of them moves something, when it asks for none, when what
+    /// it fills is full ([`Cx::already`]), and when it has another effect, which stands by itself (a place left, a plant
+    /// fed).
     pub fn nothing_to_move(&self, effects: &[Bound]) -> Option<(usize, Refusal)> {
         let mut found = None;
         for (i, e) in effects.iter().enumerate() {
@@ -869,34 +921,16 @@ impl Cx<'_> {
             else {
                 return None;
             };
-            if matches!(amount, Amount::Units(n) if *n <= 0) {
+            if matches!(amount, Amount::Units(n) if *n <= 0) || self.full(e) {
                 continue;
             }
             let (from, into) = (self.of(*from), self.of(*into));
             // One that cannot be worked out is refused by its own name, as it is written.
             let (nf, src) = self.named(from, field).ok()?;
-            let dst = self
-                .lands(into, into_field.as_ref().unwrap_or(field))
+            self.lands(into, into_field.as_ref().unwrap_or(field))
                 .ok()?;
-            let has = self.view.amount(from, nf).unwrap_or(src.default);
-            if has > src.min.unwrap_or(0) {
-                let scale = unit_scale(src.unit.as_ref().map(Name::as_str), dst.unit.as_deref())?;
-                let full = dst.max.is_some_and(|m| m.saturating_sub(dst.has) < scale);
-                // A count past the room is `no-room` already, by its own rule.
-                if !full || !matches!(amount, Amount::Room) {
-                    return None;
-                }
-                found.get_or_insert_with(|| {
-                    let detail = format!("{}; next: {MAKE_ROOM}", no_room(into, amount));
-                    (
-                        i,
-                        Refusal {
-                            name: "no-room",
-                            detail,
-                        },
-                    )
-                });
-                continue;
+            if self.view.amount(from, nf).unwrap_or(src.default) > src.min.unwrap_or(0) {
+                return None;
             }
             found.get_or_insert_with(|| {
                 let detail = format!("{}; next: use one that has some", none_to_give(from, field));

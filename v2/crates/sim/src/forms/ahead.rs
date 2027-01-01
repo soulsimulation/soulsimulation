@@ -41,7 +41,8 @@ pub struct Asking<'a> {
 
 impl Forms {
     /// The first of `act`'s effects the landing would refuse as the world stands, by its number, with the refusal
-    /// ([`KNOWN`]). None for a leave, which is always taken. It writes nothing and mints no id of the world's.
+    /// ([`KNOWN`]). None for a leave, which is always taken. It writes nothing and mints no id of the world's. An act whose
+    /// wish is true already gives [`amounts::NOTHING_NEEDED`], which is an end, not a refusal: the caller calls it done.
     pub fn refused_ahead(
         &mut self,
         tree: &Tree,
@@ -140,7 +141,18 @@ impl Forms {
                 kinds: &kinds,
                 rules: &self.hand_rules,
             };
-            // #11753: nothing of it would move, and nothing makes room by itself on the way.
+            // #11753: what it is for is so already; told as it starts, and no refusal to whoever reads the name.
+            if n == 0 && cx.already(act.effects) {
+                found = Some((
+                    0,
+                    Refusal {
+                        name: amounts::NOTHING_NEEDED,
+                        detail: amounts::FULL_ALREADY.to_owned(),
+                    },
+                ));
+                break;
+            }
+            // Nothing of it would move, and nothing makes room by itself on the way.
             if n == 0
                 && !act.effects.iter().any(|e| cx.changes_by_itself(e))
                 && let Some(none) = cx.nothing_to_move(act.effects)

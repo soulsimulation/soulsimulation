@@ -778,7 +778,8 @@ impl Clock {
             }
             match r {
                 Ok(sim::forms::Asked::Applied(_)) => {
-                    self.form_ended(id, "done".into(), None, None, Default::default(), now)
+                    let why = self.forms.needless(id);
+                    self.form_ended(id, "done".into(), why, None, Default::default(), now)
                 }
                 Ok(sim::forms::Asked::Started(run)) => self.form_started(id, run, now),
                 Ok(_) => {}

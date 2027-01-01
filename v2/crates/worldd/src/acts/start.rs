@@ -1246,9 +1246,8 @@ impl Acts {
                 }
             };
             // #9940: what the act's effects would be refused for as they land, whatever changes on the way, is told now.
-            if permitted
-                && let Some(b) = bodies.as_deref()
-                && let Some(e) = self.refused_ahead(
+            let ahead = bodies.as_deref().filter(|_| permitted).and_then(|b| {
+                self.refused_ahead(
                     tree,
                     b,
                     (body, *node),
@@ -1257,7 +1256,16 @@ impl Acts {
                     &intent,
                     now,
                 )
-            {
+            });
+            // #11753: one whose wish is true already is done below, where nobody is told a state they may not read.
+            let (needless, ahead) = match ahead {
+                Some(e) if e.refusal.name == sim::forms::amounts::NOTHING_NEEDED => {
+                    let open = !self.moves_kept(tree, *node, &entry, form, &all);
+                    (open.then_some(e.refusal.detail), None)
+                }
+                e => (None, e),
+            };
+            if let Some(e) = ahead {
                 if first.is_none() {
                     next = e.next;
                 }
@@ -1280,6 +1288,14 @@ impl Acts {
                 }
                 first.get_or_insert(e.refusal);
                 continue;
+            }
+            // Done where it stands, with nothing written: no walk, no move, and its end says why.
+            if let Some(words) = needless {
+                self.needless.insert(intent.id, words);
+                return Ok(Asked::Applied(sim::forms::Receipt {
+                    intent: intent.id,
+                    entries: Vec::new(),
+                }));
             }
             let was = match thing {
                 Some(t) => self.toward.insert(body, t),
@@ -1439,6 +1455,11 @@ impl Acts {
                             Some(t) => self.told.insert(intent.id, t),
                             None => self.told.remove(&intent.id),
                         };
+                        self.sources.remove(&intent.id);
+                        if moves_amounts(&entry, form) {
+                            let of = (*node, form.to_owned(), all.clone());
+                            self.sources.insert(intent.id, of);
+                        }
                         match evenly {
                             Some(place) => self.evenly.insert(intent.id, place),
                             None => self.evenly.remove(&intent.id),

@@ -70,7 +70,7 @@ fn grow(keep: &str) -> (Option<Value>, Option<Value>) {
                     acts.forms.logged(e);
                 }
             }
-            let _ = acts.ended(r.tree(), now);
+            let _ = acts.ended(r.tree(), None, now);
             acts.fired.clear();
         }
         let Some(form) = form else {
