@@ -118,19 +118,20 @@ for (const [what, e, goes, slots] of [['a merry-go-round over a whole turn', car
   test(`#12300: bodies of several sizes have both hands on what they hold: ${what}`, async (t) => {
     setHumanGround(() => 0); const free = structuredClone(e) as Entry; for (const k of Object.keys(free.points)) if (free.points[k].role === 'contact') delete free.points[k];
     try { for (const [name, height] of BODIES) {
-      const far = { before: [] as number[], now: [] as number[] };
+      const far = { before: [] as number[], now: [] as number[] }; let high = -Infinity;
       for (const [when, entry] of [['before', free], ['now', e]] as const) for (const slot of slots) {
         const see = sitting(entry, slot, goes, goes ? TURN + 1 : 4), c = contacts(e, Object.keys(e.slots)[slot - 1]), views = new HumanViews(); views.setTemplates([await template(name, height)]);
         try { for (let s = .6, n = 0; s < (goes ? TURN + .6 : 2); s += 1 / 15, n++) {
           const { who, at, on } = see(s);
           views.setFrame([{ id: 'rider', p: who.p, yaw: who.yaw, walk: 0, walkDist: 0, activity: 'sit', baseActivity: 'sit', seatHeight: who.state.seatHeight, activityAge: 9 + s, ...on } as unknown as SampledHuman], 9 + s); views.render(1);
           if (n < 15) continue; // the first second: the hands are on their way
-          for (const arm of views.bones('rider').rider.arms) far[when].push(new THREE.Vector3(...arm.palm as P3).distanceTo(at(c[arm.side])));
+          for (const arm of views.bones('rider').rider.arms) { far[when].push(new THREE.Vector3(...arm.palm as P3).distanceTo(at(c[arm.side]))); if (when === 'now') high = Math.max(high, arm.palm[1] - arm.shoulder[1]); }
         } } finally { views.clear(); }
       }
       const cm = (x: number[]) => `${(Math.min(...x) * 100).toFixed(1)} to ${(Math.max(...x) * 100).toFixed(1)} cm`;
       t.diagnostic(`${name}, ${height} m: the palm's middle from its contact, before ${cm(far.before)}, now ${cm(far.now)}`);
       assert.ok(Math.max(...far.now) < .075, `${name}, ${height}: ${cm(far.now)}`);
+      assert.ok(high < -.05, `${name}, ${height}: hands at the chest, not before the face: ${(high * 100).toFixed(1)} cm over the shoulder`);
     } } finally { setHumanGround(null); }
   });
 
