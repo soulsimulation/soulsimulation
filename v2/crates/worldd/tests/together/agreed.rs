@@ -181,7 +181,8 @@ fn i8136_an_order_goes_before_an_older_yes() {
                 // A group stands wherever its members are: it begins when Soul 1 is idle.
                 assert!(c.begun(then), "{kind}, {how}: then it begins");
             } else {
-                let next = match how.ends_with("sit") {
+                // The chair is near enough for the wider dance: who sits there has to get up first.
+                let next = match how.ends_with("sit") && kind == C_DANCE {
                     true => "together.not-standing",
                     false => "together.too-far",
                 };
