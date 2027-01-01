@@ -8,7 +8,9 @@
 // client's own `help start` give (never written here): pair (the test approves as the owner), look, find, one act,
 // and one message from the owner answered. Then words for an away Soul (#6535): the gateway runs with its kept inbox,
 // as every placed world's does, and a whisper to a Soul whose client is stopped reaches that client when it starts
-// again. Never an older copy of the client source.
+// again. And an owner's messages left at night (#2753), for a client from before the directory kept one longer than 15
+// minutes: none is lost, each comes with the time it was written, and none comes again once it was read and its time is
+// over. Never an older copy of the client source.
 //
 // Run from v2/ after `cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked` (v2/tools/ci.sh's client
 // leg does it; WORLDD, GATEWAYD, DIRECTORYD and TESTWORLD name other builds). Fetching the release needs gh's sign-in
@@ -24,6 +26,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { readPin, served } from '../../../pin.mjs';
 import { answer } from '../../../served/serve.mjs';
@@ -289,5 +292,69 @@ for (const r of [pin, ...pin.supported].filter((_, i) => i % parts === part)) {
       assert.ok(Number.isFinite(item.saidAt) && Number.isFinite(item.ageMs) && item.ageMs >= 0, `said at a time, with an age: ${JSON.stringify(item)}`);
     }
     await waitFor("the gateway's copy acknowledged by Alder's client", () => !kept(words), 20_000);
+  });
+
+  // #2753: what the owner wrote hours ago waits in the directory. This client counts 15 minutes from the newest message it
+  // was given, so of two it may let the older go unread: it gets that one at its next start.
+  test(`${r.version}: messages left at night reach the client in the morning with their time, none lost, none twice`, { timeout: 180_000 }, async (t) => {
+    const set = await servedSet(r, pin, t);
+    if (!set) return;
+    const w = await theWorld();
+    const origin = await site(set.out, w.directory);
+    const owner = `night-${r.version}`;
+    const { run, skill } = await aClient(r, set, w, origin, named('Night', r), owner);
+    await looked(run);
+    const store = new DatabaseSync(join(dir, 'accounts.sqlite'));
+    t.after(() => store.close());
+    store.exec('PRAGMA busy_timeout = 5000');
+    const row = (id) => store.prepare('SELECT at, state, outcome, ends FROM mailbox_v1 WHERE id = ?').get(id);
+    const post = async (path, body) => (await fetch(new URL(path, w.directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+    const grant = (await post('/v1/account/souls', { test_person: owner })).souls?.[0]?.soul;
+    const left = async (text, hours) => {
+      const { id } = await post('/v1/mailbox/put', { soul: grant, text });
+      assert.match(id ?? '', /^m_/, text);
+      store.prepare('UPDATE mailbox_v1 SET at = at - ? WHERE id = ?').run(hours * 3600, id);
+      return id;
+    };
+    const quit = async () => { const q = await run(['quit']); assert.equal(q.d?.ok, true, q.said); };
+    // what `pending` gives as message `id` to serve: an entry of its own, with its words; not a word that it is over
+    const entry = (d, id) => {
+      const all = [];
+      const walk = (x) => { if (x && typeof x === 'object') { if (x.id === id && typeof x.text === 'string' && !('gone' in x)) all.push(x); Object.values(x).forEach(walk); } };
+      walk(d);
+      return all[0];
+    };
+    const pendingWith = (id) => waitFor(`${id} in pending`, async () => entry((await run(['pending'])).d, id));
+    const written = (x, id) => assert.ok(JSON.stringify(x).includes(String(row(id).at)) || JSON.stringify(x).includes(new Date(row(id).at * 1000).toISOString().slice(0, 16)), `with the time it was written: ${JSON.stringify(x)}`);
+
+    await quit();
+    const older = await left('wave at the lighthouse', 9), newer = await left('sit down by the door', 8);
+    assert.deepEqual([row(older).ends, row(newer).ends], [null, null], 'both wait with no end');
+
+    // Morning: the newer is given with its time, read, and answered once.
+    await run(['look']);
+    written(await pendingWith(newer), newer);
+    await waitFor('the newer one to have an end: this client read it, and knows no longer wait', async () => { await run(['look']); return row(newer).ends; });
+    const ack = /`(ack <its id> "<reply>"[^`]*)`/.exec(skill)?.[1];
+    const acked = await run(fill(ack, { 'its id': newer, reply: 'I sit here now' }));
+    assert.equal(acked.d?.ok, true, acked.said);
+    await waitFor('the newer one closed', () => row(newer).state === 'done');
+    assert.equal(row(older).state, 'open', 'the older one is not lost');
+
+    // The next start: the older one, with its time; the answered one never again.
+    await quit();
+    await run(['look']);
+    written(await pendingWith(older), older);
+    assert.equal(entry((await run(['pending'])).d, newer), undefined, 'answered once');
+    await waitFor('the older one to have an end', async () => { await run(['look']); return row(older).ends; });
+
+    // Read and never answered: past its end it is over here and there, and no start hands it out as new.
+    await quit();
+    store.prepare('UPDATE mailbox_v1 SET ends = at WHERE id = ?').run(older);
+    await looked(run);
+    await waitFor('the older one over at the directory', () => row(older).state === 'failed');
+    await new Promise((ok) => setTimeout(ok, 3000)); // the gateway reads the open messages each second
+    assert.equal(entry((await run(['pending'])).d, older), undefined, 'over: not handed out again');
+    assert.equal(row(older).outcome, 'expired');
   });
 }
