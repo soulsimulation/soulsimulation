@@ -478,9 +478,14 @@ impl Slots {
         // though it ends nearer to them: two bodies' room is enough there.
         let passed = |to: Vec3| -> Vec<Id> {
             let reach = crate::spots::flat(here.point, to) + crate::controller::LANDING_ROOM;
+            // One who is that near already, and whom the way only leads away from, is not passed.
             let mut by: Vec<(i64, Id)> = on_floor_near(c, at, body, here.point, reach)
-                .map(|(o, p)| (crate::spots::to_segment(p, here.point, to), o))
-                .filter(|&(d, _)| d < crate::controller::LANDING_ROOM)
+                .map(|(o, p)| {
+                    let now = crate::spots::flat(here.point, p);
+                    (crate::spots::to_segment(p, here.point, to), now, o)
+                })
+                .filter(|&(d, now, _)| d < now.min(crate::controller::LANDING_ROOM))
+                .map(|(d, _, o)| (d, o))
                 .collect();
             by.sort_unstable();
             by.into_iter().map(|(_, o)| o).collect()
