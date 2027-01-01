@@ -77,7 +77,7 @@ export function SoulChat({log,version,tick,colours,worldName,handle,poseOf,entit
  const before:(string|null)[]=[];for(let i=0,p:string|null=null;i<groups.length;i++){before.push(p);p=groups[i]!.place??p;}
  const now=Date.now();
  return <>
-  /* (a press of the mouse leaves no focus behind: a key after it would draw a frame round the words) */
+  {/* (a press of the mouse leaves no focus behind: a key after it would draw a frame round the words) */}
   <aside className={`soul-chat${air?' air':''}`} aria-label="Soul chat" onMouseDown={e=>{if((e.target as HTMLElement).closest('.chat-way,button'))e.preventDefault();}}>
    <header className="chat-head"><b>Soul chat</b><span>{worldName}</span>{!air&&<button type="button" className="chat-talk" aria-pressed={talk} title={talk?'Show what Souls do, too':'Only what is said'} onClick={()=>talkOnly(!talk)}>Talk only</button>}{!air&&<button type="button" className="chat-close" aria-label="Close Soul chat" title="Close" onClick={()=>{if(calm)watchCalmly(false);openChat(false);}}>×</button>}</header>
    <div className="chat-list" ref={list} onScroll={onScroll} tabIndex={air?undefined:0} role="log" aria-live="off" aria-label="Lines, newest last">
