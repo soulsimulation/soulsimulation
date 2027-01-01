@@ -144,7 +144,8 @@ not prove visible contact.
   the role with a free place and the fewest members, then the first in the entry's order. An offer that lapses, or that
   all decline, takes its activity with it only while that has not begun and nobody but the offerer is in it (#11433). On
   an assembly whose members the world gives their work, an offered activity begins as a proposed one does: once the
-  roles it needs are filled.
+  roles it needs are filled. Any other that was agreed to while one of its members was still in something else begins by
+  itself once the last of them is free, also after a restart (#8136).
 - **open** (`true` or `false`, #6592) says whether a plain `join` may take the role. Left out, it is `true` only for
   an `optional` role, so a game's player roles say `"open": true` for a Soul's client to take one without naming it.
   Others wait for a seat of a role that is `required` and `open`, so whoever holds one in the thing itself and whose

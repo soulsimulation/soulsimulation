@@ -106,7 +106,7 @@ fn i8136_it_begins_once_the_last_has_left_something_else() {
         c.leaves(1, first);
         c.pass(SECOND);
         c.began_after(first, then, &format!("{kind} after {other}"));
-        assert_eq!(c.said("left", then), [], "nobody left the new one");
+        assert!(c.said("left", then).is_empty(), "nobody left the new one");
         c.run.stop();
     }
 }
