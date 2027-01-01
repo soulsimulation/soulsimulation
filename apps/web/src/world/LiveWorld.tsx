@@ -77,8 +77,8 @@ import {WorldBodyStandIns} from '../people/WorldBodyStandIns.ts';
 // before their first frame; a phone's new world draws its first frames with WorldLightPeople and fetches it after arrival.
 /** F12: whether this page's arrival card has gone (speech anchors wait for it). */
 let arrivalCardDone=false;void whenMarked('card-done').then(()=>{arrivalCardDone=true;});
-let peopleKit:typeof import('../people/people-kit.ts')|null=null,peopleKitLoad:Promise<typeof import('../people/people-kit.ts')>|null=null;
-const loadPeopleKit=()=>peopleKitLoad??=picturePart('People',()=>import('../people/people-kit.ts')).then(m=>peopleKit=m,e=>{peopleKitLoad=null;throw e;});
+let peopleKit:typeof import('../people/people-kit.ts')|null=null;
+const loadPeopleKit=sharedPart('People',()=>import('../people/people-kit.ts').then(m=>peopleKit=m));
 if(!newWorld)void loadPeopleKit().catch(()=>{});
 import {depictedWorldLocations,type WorldLocation} from '../places/WorldLocations.ts';
 import {namedCount,namedLocations,namedSignature,withNamed,type NamedNode} from '../places/named-locations.ts';
@@ -95,7 +95,7 @@ import { publishEntityWorld, retireEntityWorld } from './entity-world-global.ts'
 import { decodeSceneCapturePublication } from '@souls/protocol/scene-capture';
 import { WorldSceneHistory } from '../replay/WorldSceneHistory.ts';
 import { apiPath } from '../start/world-path.ts';
-import { picturePart } from '../start/drawn-part.ts';
+import { COMING, say, sharedPart } from '../start/drawn-part.ts'; import { HOLD_MS } from '../start/slow-line.ts';
 import { BASE } from '../start/base-path.ts';
 import { newWorld } from '../start/world-kind.ts';
 import { oldViews, streamBound } from '../v2-engine/source/scene-offer.ts';
@@ -789,18 +789,17 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     const templateOptions={onTemplate:(template:typeof templates[number])=>{const i=templates.findIndex(t=>t.name===template.name);if(i>=0)templates[i]=template;else templates.push(template);people?.setTemplates(templates);},onAsset:(name:string,phase:'start'|'loaded'|'failed')=>{if(phase==='start')downloads.start('person:'+name);else{downloads.finish('person:'+name,phase==='failed');const entry=templateLoads.get(name)!;if(phase==='loaded')entry.resolve();else{entry.failed=true;entry.reject(Error('Required person model '+name+' could not be loaded.'));}}}};
     // lane W1: a new world loads (and parses, ~0.1 s of main thread) its character templates once it has arrived, or as
     // soon as an initial body needs one; old worlds load them at once, as before
-    let templatesStarted=false;const startTemplates=()=>{if(templatesStarted)return;templatesStarted=true;void loadPeopleKit().then(kit=>kit.loadTemplates(abort.signal,resources,templateOptions)).catch(()=>{});};
+    let templatesStarted=false;const startTemplates=()=>{if(templatesStarted)return;templatesStarted=true;void loadPeopleKit().then(kit=>kit.loadTemplates(abort.signal,resources,templateOptions),()=>{templatesStarted=false;}).catch(()=>{});};
     if((!newWorld&&!peopleLater)||shotMode)startTemplates();
     // page arrival: a new world whose arrival waits for its people (desktop) loads their models once its near world is
     // built (the stream's baseline is in by then), so they are in when its first live chunks come, not fetched after them
     else if(!peopleLater)void whenMarked('entity-built').then(()=>{if(!peopleLater&&!abort.signal.aborted)startTemplates();});
-    const requireTemplate=async(name:string)=>{startTemplates();if(templates.some(t=>t.name===name))return;if(templateLoads.get(name)?.failed){beginTemplate(name);void loadPeopleKit().then(kit=>kit.loadTemplates(abort.signal,resources,{...templateOptions,names:[name]})).catch(()=>{});}await templateLoads.get(name)!.promise;};
+    const requireTemplate=async(name:string)=>{const kit=await Promise.race([loadPeopleKit(),whenArrivalCardGone({timeoutMs:HOLD_MS,signal:abort.signal}).then(()=>null)]).catch(()=>null);if(!kit)return;startTemplates();if(templates.some(t=>t.name===name))return;if(templateLoads.get(name)?.failed){beginTemplate(name);void kit.loadTemplates(abort.signal,resources,{...templateOptions,names:[name]}).catch(()=>{});}await templateLoads.get(name)!.promise;};
 
     // Current unbound live viewers retain their observed layout. Historical
     // bound segments load their verified base; old unbound history uses neutral ground.
     let dayTicks: number | null = null, dayOrigin: number | null = null;
     let base: ReturnType<typeof parseSceneInfo>['scene'] = null, sceneSettled = false, people: TakePeople | WorldLightPeople | null = null;
-    let peopleKitRetryAt=0;
     let publication:unknown=null;
     // made with the first verified capture (old worlds); without one, the original fixtures draw (what its update does then)
     const visualObstructionRoots=()=>worldCameraRenderRoots(geometry.group,people?.obstructionRoots()??[],[entityLayer.active?entityLayer.group:null]);  // new worlds: god-built terrain/things are what double-click and the camera hit (else the y=0 plane, inside hills)
@@ -1022,12 +1021,13 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
 
       // page arrival: where the arrival waits for its people (desktop), their models download by the world's first live
       // chunks at the latest, beside its scenery, not once that is in and the first frame sampled (startTemplates runs once)
-      if(!peopleLater&&liveList.length)startTemplates();
+      if((!peopleLater||peopleKit&&!bodyModels.held)&&liveList.length)startTemplates();
       if(initialMotionHistory&&!past.current&&initialMotionHistory.loading)void initialMotionHistory.start(liveList,serverNow(s)??liveList.at(-1)?.toTick??0,liveDelayOf(s),motionOwner(),motionOwner);
       const candidate = initialMotionHistory?.loading&&!past.current ? null : chunkAt(chunks, tick);
       // the people renderer: at once on desktops and old worlds (no frame until it is here), after the arrival on a phone's
-      // new world (WorldLightPeople until then); a failed fetch is retried every 5 s
-      if(!peopleKit&&(!peopleLater||arrivalOver())&&now>=peopleKitRetryAt){peopleKitRetryAt=now+5000;void loadPeopleKit().catch(()=>{});}
+      // new world (WorldLightPeople until then). Where it did not come, or is still not here after HOLD_MS, the same on any page: the cover goes and simple figures stand there; it is
+      // asked for again after a minute. Not in a ?shot picture, which would show them for the people
+      if(!peopleKit){if(!peopleLater&&!shotMode&&(loadPeopleKit.rests()||now>HOLD_MS)){peopleLater=true;if(!loadPeopleKit.rests())say(COMING,()=>!peopleKit);}if(!peopleLater||arrivalOver())void loadPeopleKit().catch(()=>{});}
       const pick = candidate && ensureScene(candidate.chunk,!!past.current,now) && (peopleKit!==null||peopleLater) ? candidate : null;
       frameGap = !!pick && !pick.exact;
       if(!pick||past.current||!pick.exact||!entityLayer.active||people instanceof WorldLightPeople){
@@ -1087,7 +1087,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           bodyModels.sync(records,sampled.entities);
           const sampledFloaters=new Map(Object.entries(sampled.entities).flatMap(([id,e])=>{const body=recordedBody(records[id]?.body,e.state);if(body?.family!=='floater')return [];const url=admittedBodyUrl(body.modelUrl,apiPath('').replace(/\/$/,''));return [[id,{...body,...(url?{modelUrl:url}:{})} as NonNullable<Entity['body']>]] as [string,NonNullable<Entity['body']>][];}));
           floaters.sync(sampledFloaters);
-          if(initialGate&&!initialSnapshot&&mayListOpening(!!past.current,!!v2History())){const gate=initialGate;initialSnapshot=true;const initialRecords=structuredClone(records),initialEntities=structuredClone(sampled.entities),floaterIds=[...sampledFloaters.keys()];initialBodyIds=Object.keys(initialEntities).filter(id=>initialRecords[id]?.kind==='human');if(peopleByView){peopleLater=!anyPersonInView(camera,initialBodyIds.map(id=>initialEntities[id]!.p));arrivalMark(peopleLater?'people-later':'people-wait');if(!peopleLater){bodyModels.held=false;startTemplates();}}const names=new Set<string>();for(const [id,e]of Object.entries(initialEntities)){if(initialRecords[id]?.kind!=='human')continue;const body=recordedBody(initialRecords[id]?.body,e.state);if(body?.family==='floater'||body?.modelUrl)continue;names.add(templateNameFor(id,PEOPLE));}if(!peopleLater){for(const name of names)gate.require('Person '+name,()=>requireTemplate(name));gate.require('Initial Soul bodies',()=>bodyModels.readyInitial(initialRecords,initialEntities));}if(floaterIds.length)gate.require('Initial ceramic bodies',async()=>{floaters.retryInitial(floaterIds);await floaters.readyInitial(floaterIds);});gate.seal();}
+          if(initialGate&&!initialSnapshot&&mayListOpening(!!past.current,!!v2History())){const gate=initialGate;initialSnapshot=true;const initialRecords=structuredClone(records),initialEntities=structuredClone(sampled.entities),floaterIds=[...sampledFloaters.keys()];initialBodyIds=Object.keys(initialEntities).filter(id=>initialRecords[id]?.kind==='human');if(peopleByView){peopleLater=loadPeopleKit.rests()||!anyPersonInView(camera,initialBodyIds.map(id=>initialEntities[id]!.p));arrivalMark(peopleLater?'people-later':'people-wait');if(!peopleLater){bodyModels.held=false;startTemplates();}}const names=new Set<string>();for(const [id,e]of Object.entries(initialEntities)){if(initialRecords[id]?.kind!=='human')continue;const body=recordedBody(initialRecords[id]?.body,e.state);if(body?.family==='floater'||body?.modelUrl)continue;names.add(templateNameFor(id,PEOPLE));}if(!peopleLater){for(const name of names)gate.require('Person '+name,()=>requireTemplate(name));gate.require('Initial Soul bodies',()=>bodyModels.readyInitial(initialRecords,initialEntities));}if(floaterIds.length)gate.require('Initial ceramic bodies',async()=>{floaters.retryInitial(floaterIds);await floaters.readyInitial(floaterIds);});gate.seal();}
 
           geometry?.setRecordedFixtures(sampled.entities,records);
           geometry?.setViewTime(depictedTick*take.dt);

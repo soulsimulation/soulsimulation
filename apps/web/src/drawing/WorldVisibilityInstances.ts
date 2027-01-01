@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {rayOver} from '../gen-mesh/card-alone.ts';
 const instanceRaycast=THREE.InstancedMesh.prototype.raycast,meshRaycast=THREE.Mesh.prototype.raycast,matrixAt=THREE.InstancedMesh.prototype.getMatrixAt,vertexAt=THREE.Mesh.prototype.getVertexPosition;
 // Instances are visited through spatially grouped chunks. Each chunk sphere
 // encloses its members' spheres, so rejecting a chunk never rejects a member
@@ -171,7 +172,7 @@ export class WorldVisibilityInstances {
    // Conservative: a cell is skipped only if the ray misses its box or enters it beyond far.
    if(!box.containsPoint(this.localRay.origin)){if(!this.localRay.intersectBox(box,this.entry))continue;if(this.entry.applyMatrix4(mesh.matrixWorld).distanceTo(raycaster.ray.origin)>raycaster.far)continue;}
    all.drawRange.start=first[c];all.drawRange.count=first[c+1]-first[c];
-   this.hits.length=0;proxy.raycast(raycaster,this.hits);
+   this.hits.length=0;rayOver(proxy,raycaster,this.hits);
    for(const hit of this.hits){hit.object=mesh;hit.faceIndex!-=first[c]/3;target.push(hit);}this.hits.length=0;
   }
  }
@@ -320,7 +321,7 @@ export class WorldVisibilityInstances {
  /** #10007: stock InstancedMesh.raycast, each copy of a large geometry by the cells. Holds nothing for the mesh, unlike `intersect`. */
  private copies(mesh:THREE.InstancedMesh,raycaster:THREE.Raycaster,target:THREE.Intersection[]){
   const geometry=mesh.geometry,copy=this.copyProxy??(this.copyProxy=new THREE.Mesh());
-  if(((geometry.index??geometry.attributes.position)?.count??0)/3<CELL_MIN_TRIANGLES||mesh.material===undefined){mesh.raycast(raycaster,target);return;}
+  if(((geometry.index??geometry.attributes.position)?.count??0)/3<CELL_MIN_TRIANGLES||mesh.material===undefined){rayOver(mesh,raycaster,target);return;}
   if(!mesh.boundingSphere)mesh.computeBoundingSphere();
   if(!raycaster.ray.intersectsSphere(this.sphere.copy(mesh.boundingSphere!).applyMatrix4(mesh.matrixWorld)))return;
   copy.geometry=geometry;copy.material=mesh.material;
@@ -328,12 +329,12 @@ export class WorldVisibilityInstances {
    const from=target.length;this.ofCopy(copy,raycaster,target);for(let k=from;k<target.length;k++){target[k]!.object=mesh;target[k]!.instanceId=i;}}
  }
  /** One copy's hits: by the geometry's cells if it has them, else its every triangle. */
- private ofCopy(copy:THREE.Mesh,raycaster:THREE.Raycaster,target:THREE.Intersection[]){const cells=this.cellsOf(copy);if(cells)this.intersectCells(copy,cells,raycaster,target);else copy.raycast(raycaster,target);}
+ private ofCopy(copy:THREE.Mesh,raycaster:THREE.Raycaster,target:THREE.Intersection[]){const cells=this.cellsOf(copy);if(cells)this.intersectCells(copy,cells,raycaster,target);else rayOver(copy,raycaster,target);}
  /** index: position of object in the current query list, enabling the bounds pre-test. */
  intersect(object:THREE.Object3D,raycaster:THREE.Raycaster,target:THREE.Intersection[],index?:number){
   if(index!==undefined&&this.bounds&&this.boundsObjects===this.queryObjects&&this.queryObjects?.[index]===object&&segmentMisses(this.bounds,index,raycaster))return;
-  if(!(object instanceof THREE.InstancedMesh)){if(!object.layers.test(raycaster.layers))return;const cells=(object as THREE.Mesh).isMesh?this.cellsOf(object as THREE.Mesh):null;if(cells&&(object as THREE.Mesh).material!==undefined)this.intersectCells(object as THREE.Mesh,cells,raycaster,target);else object.raycast(raycaster,target);return;}
-  const c=this.query?this.queried(object):this.prepare(object);if(!c){if(object.layers.test(raycaster.layers))object.raycast(raycaster,target);return;}
+  if(!(object instanceof THREE.InstancedMesh)){if(!object.layers.test(raycaster.layers))return;const cells=(object as THREE.Mesh).isMesh?this.cellsOf(object as THREE.Mesh):null;if(cells&&(object as THREE.Mesh).material!==undefined)this.intersectCells(object as THREE.Mesh,cells,raycaster,target);else rayOver(object,raycaster,target);return;}
+  const c=this.query?this.queried(object):this.prepare(object);if(!c){if(object.layers.test(raycaster.layers))rayOver(object,raycaster,target);return;}
   if(!object.layers.test(raycaster.layers)||object.material===undefined)return;
   // Match the stock InstancedMesh whole-object sphere before per-instance work.
   this.sphere.copy(object.boundingSphere!).applyMatrix4(object.matrixWorld);if(!raycaster.ray.intersectsSphere(this.sphere))return;
