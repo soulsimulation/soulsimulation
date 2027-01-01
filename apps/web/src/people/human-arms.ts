@@ -1,7 +1,7 @@
 // Arms and hands: reaching, holding, leaning to reach, handles and handrails. Each function turns bones of one person as posed so far.
 import { asHeld, HELD_HANDLE, heldBeside, heldGripBounds, type HeldPicture } from './held-projection.ts';
 import * as THREE from 'three';
-import { BODY_MODEL, UP, armLen, armTo, clamp01, contact, curlHand, ik, palm, palmToward, place, setWorldQuat, smooth, swing, turn, type Arm } from './rig.ts';
+import { BODY_MODEL, UP, applyWorld, armLen, armTo, clamp01, contact, curlHand, ik, palm, palmToward, place, setWorldQuat, smooth, swing, turn, type Arm } from './rig.ts';
 import { NEUTRAL, downTime, farIn, reachBend, reachDown, reachFar, shoulderAt, SQUAT_HIP, type Target } from './posture.ts';
 import type { WaterMotion } from './water-motion.ts';
 import { activityFrame, type ActivityFrame } from './activity-poses.ts';
@@ -95,11 +95,11 @@ const HOLD_LEAN = .7;
  *  takes for both hands to be on it, by share `k`, the head kept up; within reach nobody leans. The legs stay. */
 export function leanToHold(v: View, targets: readonly (THREE.Vector3 | null)[], k: number) {
   const sp = v.spine; if (!sp || k <= 0) return;
-  const pivot = (sp.hips ?? sp.abdomen).getWorldPosition(V()), lens = v.arms.map(armLen); let bent = 0;
+  const lens = v.arms.map(armLen), pivot = V().setFromMatrixPosition((sp.hips ?? sp.abdomen).matrixWorld); let bent = 0; // (armLen brings what is above a hand up to date, bendTorso what is below)
   for (let n = 0; n < 6; n++) {
     let by = 0;
     v.arms.forEach((arm, i) => { const t = targets[i]; if (!t || !v.rounds![armSide(v, i)]) return;
-      const s = arm.upper.getWorldPosition(V()), to = V().copy(t).sub(s), far = to.length() - lens[i] * HOLD_REACH; if (far <= 0) return;
+      const s = V().setFromMatrixPosition(arm.upper.matrixWorld), to = V().copy(t).sub(s), far = to.length() - lens[i] * HOLD_REACH; if (far <= 0) return;
       // how much nearer the shoulder comes for each radian: its way about the hips, along the line to the hand
       const nearer = V().copy(_fwd).multiplyScalar(s.y - pivot.y).addScaledVector(UP, -V().copy(s).sub(pivot).dot(_fwd)).dot(to.normalize());
       if (nearer > .05) by = Math.max(by, far / nearer); });
@@ -406,8 +406,8 @@ export function reachTo(v: View, targets: (THREE.Vector3 | null)[], overhead: bo
   v.arms.forEach((arm, i) => {
     const t = targets[i];
     if (!t) return;
-    const len = armLen(arm);
-    arm.upper.getWorldPosition(_s);
+    const len = armLen(arm), shoulder = () => _s.setFromMatrixPosition(arm.upper.matrixWorld); // (up to date: armLen, applyWorld, place)
+    shoulder();
     let k = contact(_s.distanceTo(t) / farther, len);
     v.reachRatio[i] = +(_s.distanceTo(t) / len).toFixed(2);
     if (k <= 0) return;
@@ -420,16 +420,16 @@ export function reachTo(v: View, targets: (THREE.Vector3 | null)[], overhead: bo
       // turn the clavicle until the shoulder joint has risen by dy (a swing toward a raised point only
       // gets part of the way: the joint moves on a circle about the clavicle's root)
       const y0 = _s.y + dy;
+      // (worked out from the two joints, and the arm brought along once)
+      const root = V().setFromMatrixPosition(arm.shoulder.matrixWorld), a = V(), b = V(), by = new THREE.Quaternion(), all = new THREE.Quaternion();
       for (let it = 0; it < 6 && Math.abs(y0 - _s.y) > 0.001; it++) {
-        swing(arm.shoulder, _s.clone(), _s.clone().addScaledVector(UP, 1.5 * (y0 - _s.y)), 1);
-        arm.upper.getWorldPosition(_s);
+        a.subVectors(_s, root); b.copy(a).addScaledVector(UP, 1.5 * (y0 - _s.y)).normalize();
+        all.premultiply(by.setFromUnitVectors(_tmp.copy(a).normalize(), b)); _s.copy(root).add(a.applyQuaternion(by));
       }
+      const rise = y0 - _s.y, girdle = Math.abs(rise) > 0.001; applyWorld(arm.shoulder, all, !girdle);
       // the circle tops out after ~3 cm: the rest is the shoulder girdle elevating (the clavicle root moves up)
-      if (Math.abs(y0 - _s.y) > 0.001) {
-        place(arm.shoulder, arm.shoulder.getWorldPosition(V()).addScaledVector(UP, y0 - _s.y));
-        arm.upper.getWorldPosition(_s);
-      }
-      arm.upper.getWorldPosition(_s);
+      if (girdle) place(arm.shoulder, root.addScaledVector(UP, rise));
+      shoulder();
       k = contact(_s.distanceTo(t) / farther, len);
     }
     contacts[i] = k;
