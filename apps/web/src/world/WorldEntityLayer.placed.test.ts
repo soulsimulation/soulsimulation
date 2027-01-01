@@ -11,8 +11,8 @@ const page = Object.assign(new EventTarget(), { __simConfig: { v2Stream: 'fixtur
 // (what is fetched later has its own long timers: they don't hold this file up)
 const timer = globalThis.setTimeout; globalThis.setTimeout = ((f: () => void, ms?: number, ...a: unknown[]) => { const t = timer(f, ms, ...a as []); if (ms! >= 5000) t.unref(); return t; }) as typeof setTimeout;
 // (a page is offered one first scene; here each page gets its own)
-const offers = new URL('../v2-engine/source/scene-offer.ts', import.meta.url).href, ONCE = 'theOffer().resolve(s);';
-registerHooks({ load(url, ctx, next) { const m = next(url, ctx); if (url !== offers) return m; const text = String(m.source); assert.ok(text.includes(ONCE)); return { ...m, source: text.replace(ONCE, '{ offer = null; theOffer().resolve(s); }') }; } });
+const offers = new URL('../v2-engine/source/scene-offer.ts', import.meta.url).href, ONCE = 'theOffer().resolve(make);';
+registerHooks({ load(url, ctx, next) { const m = next(url, ctx); if (url !== offers) return m; const text = String(m.source); assert.ok(text.includes(ONCE)); return { ...m, source: text.replace(ONCE, '{ offer = null; theOffer().resolve(make); }') }; } });
 g.window = page; await import(offers); delete g.window; // (it reads there whether the page has a stream; what listens on a page keeps out)
 const { WorldEntityLayer } = await import('./WorldEntityLayer.ts'), { travels, worldArrivalPose } = await import('../camera/arrival-shot.ts');
 const { CreatorKinds, entityId } = await import('../v2-engine/creator-kinds.ts'), { CarriedParts } = await import('../v2-engine/take-parts.ts'), { EdgeLog, WorldState } = await import('../v2-engine/world-state.ts');
