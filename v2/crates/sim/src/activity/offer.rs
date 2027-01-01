@@ -1579,7 +1579,8 @@ impl Activities {
         joined: Option<Id>,
         now: Micros,
     ) {
-        if self.earlier_may_begin(pair) || joined.is_some_and(|body| self.would_cut(c, pair, body)) {
+        if self.earlier_may_begin(pair) || joined.is_some_and(|body| self.would_cut(c, pair, body))
+        {
             return;
         }
         if let Err(w) = self.stops(pair) {
@@ -1597,7 +1598,8 @@ impl Activities {
         let mine = |b: Id| l.node.members.iter().any(|m| m.body == b);
         self.offers.pairs.iter().any(|(other, o)| {
             o.sequence < p.sequence
-                && (self.live.get(other)).is_some_and(|l| l.node.members.iter().any(|m| mine(m.body)))
+                && (self.live.get(other))
+                    .is_some_and(|l| l.node.members.iter().any(|m| mine(m.body)))
                 && self.stops(*other).is_ok()
         })
     }
@@ -1637,7 +1639,8 @@ impl Activities {
         };
         self.filled(l).map_err(|why| Waits { why, who: vec![] })?;
         let held = self.holds_of(&l.kind);
-        let elsewhere = |b: &Id| held.contains_key(b) || self.leaving.values().any(|lv| lv.body == *b);
+        let elsewhere =
+            |b: &Id| held.contains_key(b) || self.leaving.values().any(|lv| lv.body == *b);
         let who: Vec<Id> = (l.node.members.iter().map(|m| m.body))
             .filter(elsewhere)
             .collect();
@@ -1656,7 +1659,13 @@ impl Activities {
     }
 
     /// The same, and then what `ready` says of its members.
-    fn waits_for(&self, tree: &Tree, c: &Controller, pair: Id, ready: &mut Ready<'_>) -> Result<(), Waits> {
+    fn waits_for(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        pair: Id,
+        ready: &mut Ready<'_>,
+    ) -> Result<(), Waits> {
         self.stops(pair)?;
         let Some((p, l)) = self.offers.pairs.get(&pair).zip(self.live.get(&pair)) else {
             return Ok(());
@@ -1736,7 +1745,8 @@ impl Activities {
 
     /// Whether the members of `pair` were last told that it waits for `w`: for that reason, and for those.
     fn was_told(&self, pair: Id, w: &Waits) -> bool {
-        (self.offers.told.get(&pair)).is_some_and(|(name, who)| *name == w.why.name && *who == w.who)
+        (self.offers.told.get(&pair))
+            .is_some_and(|(name, who)| *name == w.why.name && *who == w.who)
     }
 
     /// Nobody waits for any of those who have come free: they are forgotten.
@@ -1770,7 +1780,11 @@ impl Activities {
             .collect();
         turns.sort_unstable();
         for (_, pair) in turns {
-            let Some(l) = self.live.get(&pair).filter(|l| l.node.state != State::Started) else {
+            let Some(l) = self
+                .live
+                .get(&pair)
+                .filter(|l| l.node.state != State::Started)
+            else {
                 // Gone, or started another way.
                 self.no_longer_waits(pair);
                 continue;
