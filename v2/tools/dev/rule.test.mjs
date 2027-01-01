@@ -173,6 +173,7 @@ function fork(make) {
   return at;
 }
 const ASKS = /^rule: not switched on: \S+ may be anybody's program: it lies in this checkout's v2\/addons, but not as the official main has it, and nothing shows that it was made here\. Nobody has read it for you\. /;
+const ENDED = (why) => new RegExp(`^rule: not switched on: new_snow may be anybody's program: it was begun here, but ${why}, so each version needs a yes\\. Nobody has read it for you\\. `), GIT = ENDED('git has it now'), MORE = ENDED('something else than its rule\\.rs, its module and its own test lay in the folder');
 
 test('the yes is for the question too, and the same is asked once: not after off, not under another name, but for changed bytes', async () => {
   const w = await world(), file = join(own(), 'gale.wasm'); writeFileSync(file, 'both, as a module');
@@ -221,7 +222,8 @@ test('official is the exact name and the exact bytes: not another case, another 
 test('one begun here with `new` is one\'s own and asks nothing, however often it changes, also after a start of the world', async (t) => {
   back(t);
   const w = await world(), begun = w.say('new', 'new-snow'), put = (what) => lay(SNOW, 'new-snow', `//! Snow, ${what}.\n`, what);
-  assert.match(begun.said, /^new: v2\/addons\/new-snow has the rule\.rs and the days\.json of evening-rain\. [^]*asks nobody until git has it/);
+  assert.match(begun.said, /^new: v2\/addons\/new-snow has the rule\.rs and the days\.json of evening-rain\. [^]*asks nobody while only those two and its module lie in it and git does not have it\./);
+  assert.match(w.say().said, /\n {2}new-snow \(weather\), begun here: /, 'before anything is changed in it');
   assert.equal(readFileSync(join(SNOW, 'rule.rs'), 'utf8'), readFileSync(join(ADDONS, 'evening-rain/rule.rs'), 'utf8'));
   put('once'); assert.match(w.say().said, /\n {2}new-snow \(weather\), begun here: "Snow, once\."/); assert.match(w.say('look', 'new-snow').said, /^new_snow was begun here, and git does not have it yet; /); assert.match(w.say('on', 'new-snow').said, /^on: new_snow/);
   engineTrees(CHECKOUT); put('twice'); engineTrees(CHECKOUT); assert.match(w.say('on', 'new-snow').said, /^on: new_snow/);
@@ -233,15 +235,31 @@ test('one begun here with `new` is one\'s own and asks nothing, however often it
 
 test('one\'s own stays that only until somebody else can have changed it', async (t) => {
   back(t);
-  const w = await world(), mine = () => { rmSync(SNOW, { recursive: true, force: true }); assert.ok(w.say('new', 'new-snow').ok); lay(SNOW, 'new-snow', '//! Mine.\n', 'mine'); assert.match(w.say('look', 'new-snow').said, /was begun here/); }, asks = (way) => assert.match(w.say('on', 'new-snow').said, ASKS, way);
+  const w = await world(), mine = () => { rmSync(SNOW, { recursive: true, force: true }); assert.ok(w.say('new', 'new-snow').ok); lay(SNOW, 'new-snow', '//! Mine.\n', 'mine'); assert.match(w.say('look', 'new-snow').said, /was begun here/); }, asks = (way, why = GIT) => assert.match(w.say('on', 'new-snow').said, why, way);
   const theirs = fork((at) => lay(join(at, 'new-snow'), 'new-snow', '//! Theirs.\n', 'theirs'));
   mine(); git('fetch', '-q', theirs, 'snow'); git('restore', '--source=FETCH_HEAD', '--worktree', '--', 'v2/addons/new-snow'); git('fetch', '-q', theirs, 'other'); asks('a fetched one laid over it, and another fetch');
   writeFileSync(join(SNOW, 'new_snow.wasm'), 'a rule of this test: built here'); asks('and built here from their source');
-  mine(); rmSync(SNOW, { recursive: true }); lay(SNOW, 'new-snow', '//! Theirs, as a patch.\n', 'patch'); asks('another folder in the same place');
-  mine(); git('add', '-f', 'v2/addons/new-snow'); asks('handed to git'); lay(SNOW, 'new-snow', '//! Changed.\n', 'changed'); asks('and changed since');
+  mine(); rmSync(SNOW, { recursive: true }); lay(SNOW, 'new-snow', '//! Theirs, as a patch.\n', 'patch'); asks('another folder in the same place', ENDED('another folder lies in its place now'));
+  mine(); git('add', '-f', 'v2/addons/new-snow'); asks('handed to git'); git('reset', '-q'); asks('and taken back'); git('add', '-f', 'v2/addons/new-snow'); lay(SNOW, 'new-snow', '//! Changed.\n', 'changed'); asks('and changed since');
   git('commit', '-qm', 'snow'); asks('committed'); assert.match(w.asked('new-snow').said, /^on: new_snow/); w.say('off'); assert.match(w.say('on', 'new-snow').said, /^on: new_snow/, 'and that version is asked about once');
+  git('reset', '-q', '--hard', OFFICIAL);
+  // Git writes `$Id$` and the ends of lines otherwise into a folder than it keeps them, so its own bytes are not what lies there.
+  const marked = fork((at) => { lay(join(at, 'new-snow'), 'new-snow', '//! Theirs. $Id$\n', '$Id$'); writeFileSync(join(at, 'new-snow/.gitattributes'), '* ident\n'); });
+  mine(); git('fetch', '-q', marked, 'snow'); git('restore', '--source=FETCH_HEAD', '--worktree', '--', 'v2/addons/new-snow'); git('restore', '--source=FETCH_HEAD', '--worktree', '--', 'v2/addons/new-snow');
+  assert.match(readFileSync(join(SNOW, 'rule.rs'), 'utf8'), /\$Id: \w+ \$/); asks('a fetched one that git writes otherwise', MORE);
+  rmSync(join(SNOW, '.gitattributes')); asks('and with that file taken away', MORE); assert.match(w.say().said, /\n {2}new-snow \(weather\), begun here, but something else than [^:]* lay in the folder: on the owner's yes: "/);
+  const above = join(ADDONS, '.gitattributes'); t.after(() => rmSync(above, { force: true })); mine(); writeFileSync(above, '* ident\n');
+  git('restore', '--source=FETCH_HEAD', '--worktree', '--', 'v2/addons/new-snow/rule.rs', 'v2/addons/new-snow/new_snow.wasm'); assert.match(readFileSync(join(SNOW, 'rule.rs'), 'utf8'), /\$Id: \w+ \$/); asks('the same by a file above it'); rmSync(above);
+  mine(); mkdirSync(join(SNOW, 'src')); asks('a folder in it', MORE);
   // An example somebody else changed is not what one's own begins from.
   writeFileSync(join(ADDONS, 'evening-rain/rule.rs'), '//! Not rain.\n'); assert.match(w.say('new', 'my-sun').said, /git does not show that evening-rain here is as the official main has it/); assert.ok(!existsSync(join(ADDONS, 'my-sun')));
+});
+
+test('a branch that has the name of one\'s own does not write over it', async (t) => {
+  back(t);
+  const w = await world(), theirs = fork((at) => lay(join(at, 'new-snow'), 'new-snow', '//! Theirs.\n', 'theirs'));
+  assert.ok(w.say('new', 'new-snow').ok); lay(SNOW, 'new-snow', '//! Mine, a day of work.\n', 'mine'); git('fetch', '-q', theirs, 'snow');
+  assert.throws(() => git('checkout', '-q', '--detach', 'FETCH_HEAD'), /untracked working tree files would be overwritten/); assert.equal(readFileSync(join(SNOW, 'rule.rs'), 'utf8'), '//! Mine, a day of work.\n');
 });
 
 test('which main is the official one: by its address on GitHub alone; a clone of one release by what it was cloned from', async (t) => {
@@ -250,7 +268,11 @@ test('which main is the official one: by its address on GitHub alone; a clone of
   t.after(() => { address(`${url}.git`); git('update-ref', 'refs/remotes/origin/main', main); git('tag', '-d', 'v0.207'); });
   for (const yes of [url, 'git@github.com:soulsimulation/soulsimulation.git', 'ssh://git@github.com/soulsimulation/soulsimulation.git']) { address(yes); assert.ok(official(), yes); }
   for (const no of ['https://github.com/kim/soulsimulation', 'https://example.com/soulsimulation/soulsimulation', 'https://github.com.example.com/soulsimulation/soulsimulation', '../soulsimulation/soulsimulation', 'https://example.com/github.com/soulsimulation/soulsimulation']) { address(no); assert.ok(!official(), no); }
-  address(url); git('update-ref', '-d', 'refs/remotes/origin/main'); git('tag', 'v0.207', OFFICIAL); assert.ok(!official(), 'a tag may have come from a fork');
+  address('https://github.com/kim/soulsimulation'); git('remote', 'set-url', '--add', 'origin', url); assert.ok(!official(), 'git fetches from the first address alone');
+  git('config', '--unset-all', 'remote.origin.url'); git('config', 'remote.origin.url', url); git('remote', 'set-url', '--add', 'origin', 'https://github.com/kim/soulsimulation'); assert.ok(official(), 'and here that is the official one'); git('config', '--unset-all', 'remote.origin.url'); git('config', 'remote.origin.url', url);
+  git('update-ref', '-d', 'refs/remotes/origin/main'); const kim = fork(() => {}); execFileSync('git', ['tag', 'refs/remotes/origin/main', 'snow'], { cwd: kim }); git('fetch', '-q', kim, 'refs/tags/*:refs/tags/*');
+  assert.ok(git('tag').includes('refs/remotes/origin/main')); assert.ok(!official(), 'a tag that is called as the official main is'); git('tag', '-d', 'refs/remotes/origin/main');
+  git('tag', 'v0.207', OFFICIAL); assert.ok(!official(), 'a tag may have come from a fork');
   const log = join(CHECKOUT, '.git/logs/HEAD'), was = readFileSync(log, 'utf8'), entry = (from) => writeFileSync(log, `${'0'.repeat(40)} ${OFFICIAL} pat <pat@example.com> 1798700000 +0000\tclone: from ${from}\n`);
   t.after(() => writeFileSync(log, was));
   entry('https://github.com/kim/soulsimulation'); assert.ok(!official()); entry(url); assert.ok(official());

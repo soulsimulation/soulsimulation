@@ -21,7 +21,7 @@
 // counted (a world kit names them, tools/kit/pack.mjs); neither of the two builds; --env `V2_BIN=<dir>` and `V2_REPLICA_PKG=<dir>` lines
 // (run.sh reads them). In CI (CI set) nothing is built or shared here: CI builds as it always has.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,10 +52,12 @@ export function ownAddons(checkout = HERE_CHECKOUT, env = {}) {
 
 /** The trees of `checkout`'s v2/ and content/ as they are on disk, from a scratch index (the checkout's own index is
  *  never written; untracked files count, ignored ones do not, nor one's own add-ons unless `whole`). The trees are
- *  written to the repository's objects. */
+ *  written to the repository's objects, but never one's own add-ons: what of those lies there was added, committed or
+ *  fetched, by which tools/lib/addons.mjs tells whose one is. So the whole trees are only counted, and nobody can read them. */
 export function engineTrees(checkout = HERE_CHECKOUT, { whole = false } = {}) {
-  const index = join(tmpdir(), `engine-key-${process.pid}-${Date.now()}.index`);
+  const scratch = mkdtempSync(join(tmpdir(), 'engine-key-')), index = join(scratch, 'index'), objects = join(scratch, 'objects');
   try {
+    mkdirSync(objects);
     const real = resolve(checkout, git(checkout, ['rev-parse', '--git-path', 'index']));
     if (existsSync(real)) {
       const { atime, mtime } = statSync(real);
@@ -63,12 +65,13 @@ export function engineTrees(checkout = HERE_CHECKOUT, { whole = false } = {}) {
       // Git rechecks files at least as new as its index. A newer scratch timestamp hides same-second edits.
       utimesSync(index, atime, mtime);
     }
-    const env = { GIT_INDEX_FILE: index };
-    git(checkout, ['add', '-A', '--', 'v2', 'content'], env);
+    const store = JSON.stringify(resolve(checkout, git(checkout, ['rev-parse', '--git-path', 'objects']))), more = process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
+    const env = { GIT_INDEX_FILE: index, ...(whole && { GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: more ? `${store}:${more}` : store }) };
     const own = whole ? [] : ownAddons(checkout, env);
-    if (own.length) git(checkout, ['--literal-pathspecs', 'rm', '-rfq', '--cached', '--', ...own.map((name) => `v2/addons/${name}`)], env);
+    git(checkout, ['add', '-A', '--', 'v2', 'content', ...own.map((name) => `:(exclude,literal)v2/addons/${name}`)], env);
+    if (own.length) git(checkout, ['--literal-pathspecs', 'rm', '-rfq', '--cached', '--ignore-unmatch', '--', ...own.map((name) => `v2/addons/${name}`)], env);
     return { v2: git(checkout, ['write-tree', '--prefix=v2/'], env), content: git(checkout, ['write-tree', '--prefix=content/'], env) };
-  } finally { rmSync(index, { force: true }); }
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
 }
 
 /** The engine version of `checkout` as it is on disk: v2/'s tree hash and content/'s. */

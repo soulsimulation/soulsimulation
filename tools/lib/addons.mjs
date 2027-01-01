@@ -3,8 +3,8 @@
 // accepted one, and its words are read by the owner's agent.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { lstatSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 /** An add-on's own test, by the question it is for: one of the three, never more. */
 export const TESTS = Object.freeze({ weather: 'days.json', pace: 'paces.json', act: 'acts.json' });
@@ -58,8 +58,8 @@ const gitIn = (root) => (args, input) => {
 };
 const lines = (said) => (said ?? '').split('\n').filter(Boolean);
 
-/** What this computer noted of the add-ons of the checkout `root`: {made: {name: its folder's id}, yes: [hash]}. It lies in the
- *  checkout's own git folder, where no fetch, checkout, patch or unpacked add-on writes. */
+/** What this computer noted of the add-ons of the checkout `root`: {made: {name: its folder's id, or ENDED}, yes: [hash]}. It lies
+ *  in the checkout's own git folder, where no fetch, checkout, patch or unpacked add-on writes. */
 const notesAt = (root) => { const at = gitIn(root)(['rev-parse', '--absolute-git-dir'])?.replace(/\n$/, ''); return at ? join(at, 'souls-addons.json') : null; };
 export function notes(root) {
   let it; try { it = JSON.parse(readFileSync(notesAt(root), 'utf8')); } catch { /* none yet */ }
@@ -71,31 +71,31 @@ function note(root, change) {
   change(it);
   try { writeFileSync(`${at}.${process.pid}`, `${JSON.stringify(it)}\n`); renameSync(`${at}.${process.pid}`, at); return true; } catch { return false; }
 }
-/** Notes that the folder `name` was begun here, and has git leave it out (.git/info/exclude): a start of a world puts all else
- *  that is new in v2 into git's store, to tell one engine from another (v2/tools/dev/engine-build.mjs). */
-export function noteMade(root, name) {
-  const out = gitIn(root)(['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'])?.replace(/\n$/, '');
-  try { mkdirSync(dirname(out), { recursive: true }); appendFileSync(out, `\n/v2/addons/${name}/\n`); } catch { return false; }
-  return note(root, (it) => { it.made[name] = folderId(join(root, 'v2/addons', name)); });
-}
+/** Notes that the folder `name` was begun here. Git is not told to ignore it: a checkout of a branch that has the name would
+ *  then write over it without a word. */
+export const noteMade = (root, name) => note(root, (it) => { it.made[name] = folderId(join(root, 'v2/addons', name)); });
+/** Why one that was begun here is no longer its maker's alone. Noted, the first two stay so: taking a file away again, or changing a line, proves nothing. */
+const ENDED = { git: 'git has it now', more: 'something else than its rule.rs, its module and its own test lay in the folder', moved: 'another folder lies in its place now' };
 /** Notes an owner's yes, so that the same is not asked twice. */
 export const noteYes = (root, yes) => note(root, (it) => { it.yes = [...new Set([...it.yes, yes])]; });
 
 /**
  * What is known of the add-ons in v2/addons of the checkout `root`, asked by a folder's exact name: {official, own, module,
- * files, taken}. Only two things are ever taken for known; all else may be anybody's, and nobody guesses.
+ * files, taken, ended}. Only two things are ever taken for known; all else may be anybody's, and nobody guesses.
  * `official`: every file of the folder, and no other, is byte for byte what the official main has under that name, now or
  *   where this checkout left it; in a clone of one release, what that release has.
- * `own`: it was begun here (`noteMade`), lies in that same folder still, and git does not have it: its index does not name it,
- *   and neither its rule.rs nor its module is in its store, where a fetch puts all it brings. What is typed or patched into
- *   the folder by hand is the work of whoever works here: nothing tells one from the other.
+ * `own`: it was begun here (`noteMade`), lies in that same folder still, with an add-on's three files and nothing else, and git
+ *   does not have it: its index does not name it, and neither its rule.rs nor its module is in its store, where a fetch puts
+ *   all it brings. Of the official main's own bytes that is not asked: one begins from them. What is typed or patched into the
+ *   folder by hand, or changed after a fetch before anybody asked here, is taken for the work of whoever works here.
+ * `ended`: why one that was begun here is that no longer, in words (ENDED); once git had it, or another file lay in it, for good.
  * `module`: the SHA-256 of the module these were found for. `files`: an official one's. `taken`: whether the index or the
  *   official main has the name, null when git does not say.
  */
 export function whoseIn(root) {
-  const git = gitIn(root), commit = (ref) => git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])?.trim();
-  const remotes = lines(git(['config', '--get-regexp', '^remote\\..*\\.url$'])).flatMap((l) => { const [, name, url] = /^remote\.(.+)\.url (.+)$/.exec(l) ?? []; return OFFICIAL.test(url ?? '') ? [name] : []; });
-  const mains = remotes.map((r) => commit(`refs/remotes/${r}/main`)).filter(Boolean);
+  const git = gitIn(root), fetchedFrom = (remote) => git(['remote', 'get-url', '--', remote])?.trim() ?? '';   // the first of its addresses: no other is fetched from
+  // By its full name alone: rev-parse would also take a tag of that name, which a fetch from anybody can bring.
+  const mains = lines(git(['remote'])).filter((r) => OFFICIAL.test(fetchedFrom(r))).map((r) => git(['show-ref', '--verify', '--hash', `refs/remotes/${r}/main`])?.trim()).filter(Boolean);
   // A clone of one release has no main. Its reflog says what was cloned from where, and no fetch writes that.
   const cloned = mains.length ? [] : lines(git(['reflog', '--format=%H %gs', 'main-worktree/HEAD'])).flatMap((l) => { const [, id, url] = /^(\S+) clone: from (.+)$/.exec(l) ?? []; return OFFICIAL.test(url ?? '') && lines(git(['tag', '--points-at', id])).some((t) => /^v\d+\.\d+(\.\d+)?$/.test(t)) ? [id] : []; });
   const from = [...new Set([...mains, ...mains.map((m) => git(['merge-base', m, 'HEAD'])?.trim()), ...cloned].filter(Boolean))];
@@ -109,13 +109,28 @@ export function whoseIn(root) {
     return all;
   });
   const idOf = (bytes, length) => createHash(length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-  const empty = git(['hash-object', '--stdin'], '')?.trim().length, made = notes(root).made;
+  const empty = git(['hash-object', '--stdin'], '')?.trim().length, made = notes(root).made, theirs = new Set(trees.flatMap((t) => [...t.values()].flatMap((its) => [...its.values()])));
+  /** Whether git's store has one of these files, as it lies there or as git would take it in (a line's end, `$Id$`); true when git does not say. */
+  const stored = (name, files) => {
+    const paths = [...files.keys()].filter((f) => f === 'rule.rs' || f === moduleOf(name)), taken = lines(git(['hash-object', '--stdin-paths'], paths.map((f) => `v2/addons/${name}/${f}\n`).join('')));
+    const ids = [...new Set([...taken, ...paths.map((f) => idOf(files.get(f), empty))])].filter((id) => !theirs.has(id));
+    return taken.length !== paths.length || (ids.length > 0 && !lines(git(['cat-file', '--batch-check'], ids.map((id) => `${id}\n`).join(''))).every((l) => l.endsWith(' missing')));
+  };
+  /** Why `name` is not, or no longer, one's own: null while it is, a word of ENDED, or '' when it was not begun here. */
+  const notOwn = (name, folder, files, index) => {
+    const id = made[name], ours = ['rule.rs', moduleOf(name), ...Object.values(TESTS)];
+    if (!id || index === null) return '';
+    if (Object.hasOwn(ENDED, id)) return id;
+    if (id !== folderId(folder)) return 'moved';
+    const why = !files?.has('rule.rs') || files.size > 3 || [...files.keys()].some((f) => !ours.includes(f)) ? 'more' : index !== '' || stored(name, files) ? 'git' : null;
+    if (why) note(root, (it) => { it.made[name] = made[name] = why; });
+    return why;
+  };
   return (name) => {
-    const folder = join(root, 'v2/addons', name), files = ADDON_NAME.test(name) ? filesOf(folder) : null, its = files?.get(moduleOf(name)), rule = files?.get('rule.rs');
+    const folder = join(root, 'v2/addons', name), files = ADDON_NAME.test(name) ? filesOf(folder) : null, its = files?.get(moduleOf(name));
     const module = its ? createHash('sha256').update(its).digest('hex') : null, index = git(['ls-files', '--', `:(literal)v2/addons/${name}`]), taken = index === null ? null : index !== '' || trees.some((t) => t.has(name));
     if (files && trees.some((t) => { const there = t.get(name); return there?.size === files.size && [...files].every(([f, bytes]) => there.get(f) === idOf(bytes, there.get(f)?.length)); })) return { official: true, own: false, module, files, taken };
-    const begun = its && rule && index === '' && made[name] && made[name] === folderId(folder);
-    const stored = begun ? lines(git(['cat-file', '--batch-check'], `${idOf(its, empty)}\n${idOf(rule, empty)}\n`)) : [];
-    return { official: false, own: stored.length === 2 && stored.every((l) => l.endsWith(' missing')), module, files: null, taken };
+    const why = notOwn(name, folder, files, index);
+    return { official: false, own: why === null, module, files: null, taken, ended: ENDED[why] };
   };
 }

@@ -159,8 +159,10 @@ can compare. It is checked apart from your world first; one that does not pass i
 
 By hand, and for a throwaway copy, it is `worldd addon --dir <run>/world --weather <file.wasm>`, `--state` or `--clear`. That
 counts from the world's next start (`kill -USR1 <run.sh's process>`), and there from the moment the world had stopped: a
-start runs through the time a world missed. To make your own, copy the folder beside it in `v2/addons`, change `weather`
-in `rule.rs` and run `v2/addons/build.sh <folder>`; the head of `rule.rs` says what a rule is asked and what it answers.
+start runs through the time a world missed. To make your own, `<folder>/rule new <name>` begins `v2/addons/<name>` from
+the official example; change `weather` in its `rule.rs` and run `v2/addons/build.sh <name>`; the head of `rule.rs` says what
+a rule is asked and what it answers. One begun so is switched on without a question while git does not have it. A folder
+copied by hand, like one that somebody sent you, needs the yes of the world's owner for each version.
 A rule is called as its folder is, with `_` for `-`. It is a WebAssembly module of at most 1 MiB that imports nothing and
 uses no floating-point numbers. The command tries it for every day of a year and says why it does not take one.
 
