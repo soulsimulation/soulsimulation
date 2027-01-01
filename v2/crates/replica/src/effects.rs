@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 #[cfg(all(target_arch = "wasm32", feature = "vectors"))]
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -1371,7 +1372,9 @@ pub struct NodeState {
     pub parent: Option<Id>,
     pub slot: Option<u64>,
     pub audience: Audience,
-    pub fields: BTreeMap<u64, Value>,
+    /// Shared by the copies of a state, and with the tree it was read from: a node's fields, which are most of a world,
+    /// are copied only when they change while another holds them (#12168).
+    pub fields: Arc<BTreeMap<u64, Value>>,
     pub place: Option<Value>,
     pub motion: Option<Value>,
 }
@@ -1566,7 +1569,7 @@ fn node_value(n: &NodeState) -> Value {
     let mut m = BTreeMap::from([
         (1, Value::Text(n.kind.clone())),
         (4, audience(n.audience)),
-        (5, Value::Map(n.fields.clone())),
+        (5, Value::Map(BTreeMap::clone(&n.fields))),
     ]);
     m.extend(n.parent.map(|p| (2, p.to_value())));
     m.extend(n.slot.map(|s| (3, Value::Uint(s))));
@@ -1601,7 +1604,7 @@ impl NodeState {
             parent: r.opt(2).map(|p| read_id(&p)).transpose()?,
             slot: r.opt(3).map(|s| read_uint(&s, "a slot")).transpose()?,
             audience: read_audience(r.take(4, "a node")?)?,
-            fields: read_map(r.take(5, "a node")?, "a node's fields")?,
+            fields: read_map(r.take(5, "a node")?, "a node's fields")?.into(),
             place: r.opt(6),
             motion: r.opt(7),
         };
@@ -1694,7 +1697,7 @@ impl State {
             parent: None,
             slot: None,
             audience: Audience::Everyone,
-            fields: BTreeMap::new(),
+            fields: Arc::default(),
             place: None,
             motion: None,
         };
@@ -2038,7 +2041,7 @@ impl State {
                         parent: Some(pose.frame.node),
                         slot: pose.frame.slot,
                         audience: *audience,
-                        fields: fields.clone(),
+                        fields: fields.clone().into(),
                         place: Some(place(pose)),
                         motion: None,
                     },
@@ -2090,7 +2093,7 @@ impl State {
                 own.check(*node)?;
                 own.audience(self.node(*node)?.audience, *node)?;
                 if let Some(n) = self.nodes.get_mut(node) {
-                    n.fields.insert(*field, to.clone());
+                    Arc::make_mut(&mut n.fields).insert(*field, to.clone());
                 }
             }
             Change::Rows {
@@ -2103,7 +2106,7 @@ impl State {
                 own.audience(self.node(*node)?.audience, *node)?;
                 if let Some(n) = self.nodes.get_mut(node) {
                     let to = rows_into(n.fields.get(field), rows, *len)?;
-                    n.fields.insert(*field, to);
+                    Arc::make_mut(&mut n.fields).insert(*field, to);
                 }
             }
             Change::Link {

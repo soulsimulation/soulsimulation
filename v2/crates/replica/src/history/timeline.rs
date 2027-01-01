@@ -10,6 +10,7 @@ use crate::ids::Id;
 use crate::stream::public::FIELD_ROWS;
 use crate::world_model::Audience;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 type R<T> = Result<T, Refusal>;
 fn bad<T>(detail: &str) -> R<T> {
     Err(Refusal {
@@ -331,7 +332,7 @@ impl Timeline {
             self.initial.extend(nodes);
             for (id, (field, rows)) in rows {
                 let fields = self.initial.get_mut(&id).map(|n| &mut n.fields);
-                let Some(was) = fields.and_then(|f| f.get_mut(&field)) else {
+                let Some(was) = fields.and_then(|f| Arc::make_mut(f).get_mut(&field)) else {
                     return bad("field rows of no field");
                 };
                 let Some(now) = replaced_rows(Some(was), &rows) else {
@@ -354,7 +355,7 @@ impl Timeline {
         let mut m = BTreeMap::from([
             (1, id.to_value()),
             (2, Value::Text(n.kind.clone())),
-            (6, Value::Map(n.fields.clone())),
+            (6, Value::Map(BTreeMap::clone(&n.fields))),
         ]);
         m.extend(n.parent.map(|p| (3, p.to_value())));
         m.extend(n.slot.map(|s| (4, Value::Uint(s))));

@@ -107,19 +107,13 @@ impl Named {
         if n.audience != Audience::Everyone || !n.fields.contains_key(&TILES) {
             return Ok(());
         }
-        // Moved out and back, never copied: the tiles are most of the state.
-        let mut had = BTreeMap::new();
-        for k in [TILE_SIZE, TILES] {
-            had.extend(n.fields.remove(&k).map(|v| (k, v)));
+        if let Some(named) = self.now(id, &Arc::new(tiles(&n.fields)))? {
+            // The tiles are most of the state: they aren't copied along to be replaced.
+            let others = n.fields.iter().filter(|(k, _)| **k != TILES);
+            let mut fields: Fields = others.map(|(k, v)| (*k, v.clone())).collect();
+            fields.insert(TILES, named);
+            n.fields = fields.into();
         }
-        let had = Arc::new(had);
-        let named = self.now(id, &had)?;
-        let mut back = Arc::try_unwrap(had).unwrap_or_else(|a| match &named {
-            Some(_) => BTreeMap::from_iter(a.get(&TILE_SIZE).map(|v| (TILE_SIZE, v.clone()))),
-            None => (*a).clone(),
-        });
-        back.extend(named.map(|v| (TILES, v)));
-        n.fields.extend(back);
         Ok(())
     }
 

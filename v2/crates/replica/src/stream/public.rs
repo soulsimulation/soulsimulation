@@ -3463,7 +3463,7 @@ impl PublicPlayer {
             (1, id.to_value()),
             (2, Value::Text(n.kind)),
             (5, crate::hash::audience(n.audience)),
-            (6, Value::Map(n.fields)),
+            (6, Value::Map(std::sync::Arc::unwrap_or_clone(n.fields))),
             (10, Value::Uint(self.changed.get(&id).copied().unwrap_or(0))),
         ]);
         m.extend(n.parent.map(|p| (3, p.to_value())));

@@ -1779,7 +1779,7 @@ fn w3c_vectors(h: &Header, b: &Bundle) {
                     let mut row = std::collections::BTreeMap::from([
                         (1, id.to_value()),
                         (2, Value::Text(n.kind.clone())),
-                        (6, Value::Map(n.fields.clone())),
+                        (6, Value::Map((*n.fields).clone())),
                     ]);
                     row.extend(n.parent.map(|p| (3, p.to_value())));
                     row.extend(n.slot.map(|s| (4, Value::Uint(s))));

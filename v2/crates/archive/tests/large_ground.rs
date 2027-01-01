@@ -798,7 +798,8 @@ fn the_copy_follows_a_ground_that_grows_and_shrinks() {
         let mut copy = public.clone();
         if far {
             let n = copy.nodes.get_mut(&w.land).expect("the ground");
-            let field = n.fields.insert(TILES, now.fields[&TILES].clone());
+            let field =
+                std::sync::Arc::make_mut(&mut n.fields).insert(TILES, now.fields[&TILES].clone());
             let Value::Array(rows) = &now.fields[&TILES] else {
                 panic!("tiles")
             };

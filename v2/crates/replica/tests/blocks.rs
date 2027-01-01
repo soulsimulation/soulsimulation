@@ -14,6 +14,7 @@ use replica::sync::{ASK_BYTES, Copy, Records, Served};
 use replica::tree::{BIG_FIELD, F_IN_BLOCKS, Sealed, Tree, in_blocks, mark};
 use replica::world_model::Audience;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 const TILES: u64 = 25;
 /// Points along a tile's side, and its heights and classes, as the import writes a terrain tile of 64 m.
@@ -555,7 +556,10 @@ fn a_world_made_before_is_turned_by_one_entry() {
     // Nothing else is another.
     let mut now = w.replica.tree().to_state();
     let root = now.nodes.get_mut(&w.root).unwrap();
-    assert_eq!(root.fields.remove(&F_IN_BLOCKS), Some(mark()));
+    assert_eq!(
+        Arc::make_mut(&mut root.fields).remove(&F_IN_BLOCKS),
+        Some(mark())
+    );
     assert_eq!(now.nodes, was.nodes);
     assert_eq!(now.links, was.links);
 

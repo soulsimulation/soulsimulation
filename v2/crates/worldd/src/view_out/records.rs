@@ -834,7 +834,8 @@ impl<S: ObjectStore> PublicWriter<S> {
                                 unname(&mut n.fields, &|id| self.hidden(tree, id));
                             }
                             if self.keeps {
-                                self.inside.unkept(n.kind.as_str(), &mut n.fields);
+                                self.inside
+                                    .unkept(n.kind.as_str(), Arc::make_mut(&mut n.fields));
                             }
                             (*id, Some(n.to_value()))
                         }),
