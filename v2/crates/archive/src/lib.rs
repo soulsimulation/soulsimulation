@@ -1657,7 +1657,10 @@ impl<S: Store> Shelf<S> {
             .map(|(_, found)| found.start)
             .filter(|s| !named.contains(s) && !passed(*s) && !self.thins(*s))
             .collect();
-        let last_day = self.newest_found.max(self.reached).map(day_of);
+        // Where the run goes past the store into another day, this one is the last until the other has a row: no list would say
+        // otherwise that the other's first minute is not there yet.
+        let indexed = self.day.as_ref().map(|(ix, _)| ix.day);
+        let last_day = self.newest_found.map(day_of).max(indexed);
         if last_day == Some(ix.day) && !self.live {
             lacks.extend(named.last());
         }

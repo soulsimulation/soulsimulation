@@ -529,8 +529,8 @@ fn shows(w: &World, store: &Served, at: i64) -> Option<State> {
 }
 
 /// A world about midnight is killed at any write of its start, started again, killed again, and so on: whatever the store
-/// was left with, no start tells of a moment wrongly, neither one with an edge nor one without, which goes by the rule of
-/// the builds before there were edges. At the end the store is that of a world that never stopped.
+/// was left with, no start tells of a moment wrongly, neither one with an edge nor one without, which goes by what the
+/// store has, as the builds before there were edges. At the end the store is that of a world that never stopped.
 #[test]
 fn i12168_killed_at_any_write_no_later_start_tells_of_a_moment_wrongly() {
     let day = 24 * 60;
