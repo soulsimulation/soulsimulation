@@ -3,6 +3,7 @@
 // where they had looked (#11100): it is asked for again, quietly. After the last try (on the day of a release its old name may be gone) the page
 // goes on without it and says so once, for all such parts together.
 import { whenMarked } from './arrival-marks.ts';
+import { onAir } from './on-air.ts';
 import { loadAlone } from './quietly.ts';
 import { retryImport } from './retry-import.ts';
 
@@ -11,11 +12,11 @@ export const AGAIN_MS = [1_000, 5_000] as const;
 /** What the viewer reads, and how long it stays once the world is in view, ms. */
 export const PLAINER = 'Some things here are drawn more simply: a small part of this page did not load. Reload the page to get it.', SAID_MS = 30_000;
 
-/** Whether this page has a viewer to tell. Not one that is a picture or is recorded (`?shot`, `?feed`, `?track`, a live stream's `?stream`, a browser
- *  driven by a tool, as the films are taken), and not one inside another page: the line never stands in a film. */
+/** Whether this page has a viewer to tell. Not one that is a picture or is recorded (`?shot`, `?feed`, `?track`, a live stream's `?onair`, or `?stream` as
+ *  older copies of the stream tool ask, a browser driven by a tool, as the films are taken), and not one inside another page: the line never stands in a film. */
 export function tellsViewer(o: { search: string; webdriver?: boolean; framed: boolean }): boolean {
   const q = new URLSearchParams(o.search);
-  return !o.webdriver && !o.framed && !['shot', 'feed', 'track', 'stream'].some((k) => q.has(k));
+  return !o.webdriver && !o.framed && !onAir(o.search) && !['shot', 'feed', 'track', 'stream'].some((k) => q.has(k));
 }
 let said = false;
 /** One line under the top bar's own notes, clear of the chip at the foot of a phone (Broadcast's Follow). It takes no touch: whatever lies under it gets it. */

@@ -39,9 +39,9 @@ test('fails once, or twice: it comes, the page stays, and nobody is told', async
 
 test('the line never stands in a picture, a feed, a recording, a live stream or a page inside another', async () => {
   const own = { search: '', webdriver: false, framed: false }; assert.equal(tellsViewer(own), true); assert.equal(tellsViewer({ ...own, search: '?look=2' }), true);
-  for (const search of ['?shot=1', '?feed=1', '?track=/walk.json', '?stream=1']) assert.equal(tellsViewer({ ...own, search }), false, search);
+  for (const search of ['?shot=1', '?feed=1', '?track=/walk.json', '?stream=1', '?onair=1', '?camera=orbit&onair=1']) assert.equal(tellsViewer({ ...own, search }), false, search);
   assert.equal(tellsViewer({ ...own, webdriver: true }), false, 'a browser driven by a tool: the films'); assert.equal(tellsViewer({ ...own, framed: true }), false);
-  const at = location as { search: string }; at.search = '?stream=1'; assert.equal(await drawnPart('Hugs', part(Infinity).load, []), null); await settle(); at.search = ''; assert.equal(lines.length, 0);
+  const at = location as { search: string }; at.search = '?onair=1'; assert.equal(await drawnPart('Hugs', part(Infinity).load, []), null); await settle(); at.search = ''; assert.equal(lines.length, 0);
 });
 
 test('fails for good, as when its old name is gone after a release: the page goes on without it and says so once, and never loads itself anew', async (t) => {
