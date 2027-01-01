@@ -102,8 +102,9 @@
 #   mailbox plan|apply|check       the owner's messages (R13): plan prints what apply would change (the mailbox key,
 #                                  made once, 0600; `--mailbox-key` in directory.args; `--mailbox <directory>
 #                                  --mailbox-key` in each gateway-<world>.env), apply changes it; check sends one
-#                                  owner's message for a grant no Soul holds through each world's gateway and wants it
-#                                  accepted. move applies before the gateways restart and checks after the directory.
+#                                  owner's message for a grant nobody holds through each world's gateway and wants it
+#                                  accepted, then closes it at the directory. move applies before the gateways
+#                                  restart and checks after the directory.
 #                                  A world stopped, fenced, left or asleep is not asked, save the move's canary
 #                                  (RELEASE_CANARY) asleep; gateways here and none asked fails the check (#6586)
 #   inbox plan|apply               words kept for an away Soul (#6535): plan prints each gateway-<world>.env without
@@ -1003,12 +1004,16 @@ for (const f of fs.readdirSync(etc).filter((f) => /^gateway-.+\.env$/.test(f)).s
 if (!changed.length) console.log("mailbox: the key, the directory and every gateway already have it");
 console.log(`changed: ${changed.join(" ")}`);'
 # MAILBOX_PROBE <etc>: through each world's gateway (its gateway-<world>.env: --listen, --view-key), as an owner's page
-# sends: a view token for a grant no Soul holds (minted with the install's view key, two minutes), then `put` one
+# sends: a view token for a grant nobody holds (minted with the install's view key, two minutes), then `put` one
 # message for it. `accepted` is the directory's id for it: the gateway has its mailbox and the directory took its key.
-# Nothing reads the message (no client signs in for that grant, no page holds it) and it expires unread. Exits 1
-# unless every gateway accepted. MAILBOX_PROBE <etc> [<world> ...]: the worlds named after <etc> were stopped on purpose
-# (worldd disabled): their gateways are not asked, as the move leaves them stopped.
-MAILBOX_PROBE='const fs = require("fs"), crypto = require("crypto"), path = require("path");
+# Nothing reads the message (no client signs in for that grant, no page holds it), and one to a Soul waits until it is
+# answered, 20 at most (#2753). So `clear` closes it at the directory, with the gateway's own --mailbox and
+# --mailbox-key, as a Soul's answer is closed; before each send too, for what a check stopped on the way left. The grant
+# is a Soul's and always the same one: a gateway whose world has a creator refuses any other creator's, and the next
+# check finds what this one left. Exits 1 unless every gateway accepted and every message is closed again.
+# MAILBOX_PROBE <etc> [<world> ...]: the worlds named after <etc> were stopped on purpose (worldd disabled): their
+# gateways are not asked, as the move leaves them stopped.
+MAILBOX_PROBE='const fs = require("fs"), crypto = require("crypto"), http = require("http"), path = require("path");
 const etc = process.argv[1], off = new Map(process.argv.slice(2).flatMap((w, i, a) => (i % 2 ? [] : [[w, a[i + 1]]]))), GRANT = `soul-${"f".repeat(32)}-0`;
 const files = fs.readdirSync(etc).filter((f) => /^gateway-.+\.env$/.test(f)).sort();
 const flag = (v, f) => { const w = v.replace(/^(["\x27])(.*)\1$/, "$2").split(/\s+/), i = w.indexOf(f); return i < 0 ? null : w[i + 1]; };
@@ -1030,10 +1035,32 @@ const probe = (world, listen, viewKey) => new Promise((done) => {
     }
     const text = Buffer.from(ev.data).toString("latin1");
     if (step === 0) { step = 1; return ws.send(Buffer.concat([Buffer.from([0xa1, 0x01]), cborText(token)])); }
-    if (step === 1 && text.includes("view.started")) { step = 2; return ws.send(`put ${GRANT}\nrelease check: a message for no Soul; it expires unread`); }
+    if (step === 1 && text.includes("view.started")) { step = 2; return ws.send(`put ${GRANT}\nrelease check: a message for nobody`); }
     if (step === 1 && text.includes("refused")) return end("refused view-token");
   };
 });
+// The body of the 200 the directory at <at> answers, else null.
+const ask = (at, key, method, where, soul, body) => new Promise((done) => {
+  const headers = { authorization: `Bearer ${key}`, "content-length": Buffer.byteLength(body), ...(soul && { "souls-soul": soul }) };
+  const r = http.request(`http://${at}${where}`, { method, headers, agent: false, timeout: 5_000 }, (a) => {
+    let text = "";
+    a.setEncoding("utf8").on("data", (d) => { text += d; }).on("end", () => done(a.statusCode === 200 ? text : null));
+    a.on("error", () => done(null)).on("close", () => done(null));
+  });
+  r.on("timeout", () => r.destroy()).on("error", () => done(null)).end(body);
+});
+// Closes every open message of GRANT and of nobody else; false when the directory did not answer. Prints nothing of them:
+// a directory from before #2753 tells all open messages, whoever is named.
+const clear = async (at, keyFile) => {
+  let key = "";
+  try { key = fs.readFileSync(keyFile, "utf8").trim(); } catch { return false; }
+  const open = await ask(at, key, "GET", "/v1/mailbox/open", "", GRANT);
+  for (const line of (open ?? "").split("\n")) {
+    const [soul, id] = line.split(" "), body = JSON.stringify({ close: { id, state: "failed", outcome: "taken-back" } });
+    if (soul === GRANT && await ask(at, key, "POST", "/v1/mailbox/close", GRANT, body) === null) return false;
+  }
+  return open !== null;
+};
 (async () => {
   let bad = 0, asked = 0;
   if (!files.length) console.log("mailbox: no gateway here to check");
@@ -1042,7 +1069,11 @@ const probe = (world, listen, viewKey) => new Promise((done) => {
     if (off.has(world)) { console.log(`mailbox: ${world}: not asked, ${off.get(world)}`); continue; }
     asked++;
     const listen = flag(v, "--listen"), viewKey = flag(v, "--view-key");
+    const at = flag(v, "--mailbox"), key = flag(v, "--mailbox-key"), clean = async () => Boolean(at && key) && clear(at, key);
+    await clean();
     const got = !listen ? "refused no-listen" : !viewKey ? "refused no-view-key" : await probe(world, listen, viewKey);
+    const closed = await clean();
+    if (got.startsWith("accepted") && !closed) { bad++; console.log(`mailbox: ${world}: the message of this check could not be closed again`); }
     if (!got.startsWith("accepted")) bad++;
     console.log(`mailbox: ${world}: an owner send ${got.startsWith("accepted") ? `is ${got}` : `was not accepted (${got})`}`);
   }

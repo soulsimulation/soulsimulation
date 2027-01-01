@@ -89,9 +89,12 @@ Then, on a machine whose operator installed the watcher's look (`/etc/souls/watc
 [alerts](../../v2/docs/runbook/alerts.md)), the look the same way: its files (`watch.tar`, `install.sh watch`) in
 `/usr/local/lib/souls/watch` and `souls-watch-look.service`, which must answer `401` to `/ops/watch` without its
 token, else `release.watch-unhealthy`; elsewhere the move says the look is not installed and goes on.
-Then `mailbox check`: one owner's message, for a grant no Soul holds (nothing reads it; it expires unread), sent
+Then `mailbox check`: one owner's message, for a Soul's grant that nobody holds (nothing reads it), sent
 through each world's gateway with a view token minted from the install's view key, must be accepted; any refusal
-(`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`. A world whose
+(`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`. A message to a Soul waits
+until it is answered (#2753), so the check closes its own at the directory, with the gateway's mailbox key; one it cannot
+close stops the release by the same name. A check stopped on the way leaves one message at most, and the next check
+closes it before it sends. A world whose
 `worldd@` unit is disabled was stopped on purpose and the move leaves it stopped, so its gateway is not asked.
 A world whose archive fence is set (`/etc/souls/placement-data/archived/<world>`: archived, or being archived,
 #7498) is left as it is too, running or not: both its units test the fence before they start, so a deploy could only

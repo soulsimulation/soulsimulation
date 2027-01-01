@@ -485,6 +485,8 @@ test('#9723: real pull requests run only the v2 legs that read what they changed
   }
   for (const [a, filesA, legsA] of REAL) for (const [b, filesB, legsB] of REAL)
     assert.deepEqual(v2Of([...filesA, ...filesB]), V2_LEGS.filter(l => legsA.includes(l) || legsB.includes(l)), `${a} and ${b}`);
+  // #2753: the rust leg's gatewayd tests run this script's mailbox check
+  assert.ok(v2Of(['v2/tools/ops/release/release.sh']).includes('rust'), 'release.sh alone starts the leg that runs its check');
 });
 test('#9723: a file no rule knows still runs everything, alone or beside files whose readers are known', () => {
   for (const unknown of ['pnpm-lock.yaml', '.github/scripts/ci-scope.mjs', 'vendor/x.js', 'a-new-folder/x.rs']) {
@@ -518,6 +520,7 @@ const NAMED_BY = {
     [/^v2\/tools\/dev\/copy-page\.mjs$/, []]],   // no v2 leg: ci.yml's smoke job (copy.smoke.mjs), which a change of the character set alone starts too: it lies under apps/web
   'v2/crates/worldd/tests/': [[/^v2\/tools\/ci\.sh$/, WORLDD], [/^v2\/crates\/worldd\/src\/(?:.*\/)?tests\.rs$/, ['worldd']], [/^v2\/tools\/bench\/crowd-gate\/run\.sh$/, []]],
   'v2/tools/ops/': [[/^v2\/Cargo\.toml$/, ['rust', 'sim']], [/^v2\/tools\/ci\.sh$/, ['rust', 'client']], [/^v2\/tools\/origin\//, ['rust']], [/^v2\/crates\/supervisor\/tests\/unit\.rs$/, ['rust']],
+    [/^v2\/crates\/gatewayd\/tests\/messages_wait\.rs$/, ['rust']],   // runs release.sh's mailbox check (#2753); ci.sh tests_rest
     [/^v2\/tools\/templates\/publish\.test\.mjs$/, ['client']], [/^v2\/client\/served\/served\.test\.mjs$/, ['client']],
     [/^v2\/crates\/worldd\/tests\/first_walk\.rs$/, []],   // names it only as why its `drill_` cases are ignored: no leg runs those, the nightly restore-drill.yml does
     [/^v2\/(?:crates\/supervisor\/runs\/|tools\/bench\/stage2a\/|tools\/dev\/run\.sh$)/, []]],

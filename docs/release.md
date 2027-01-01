@@ -2,7 +2,9 @@
 
 A release takes one commit on main to soul.game: the engine (`v2/`: the worlds' `worldd`, `gatewayd`, `directoryd`
 and the viewers' origin) and the page with its launcher (`tools/world-launcher`). One dispatch of `release.yml` does
-both; it calls `release-v2.yml` for the engine. No step needs a shell on the machine. This page says when, from which
+both; it calls `release-v2.yml` for the engine. No step of the workflow needs a shell on the machine; a release that
+changes a unit file no release lays ends with `warn: release.units-differ`, and putting that in place does
+([install](../v2/docs/runbook/install.md#the-launcher-alone), then a restart of its services). This page says when, from which
 commit, how to start a run and how to go on after a red check. How one world's build moves and
 comes back: [deploy and roll back](../v2/docs/runbook/deploy-and-roll-back.md); the gateway's:
 [gateway upgrade](../v2/docs/runbook/gateway-upgrade.md); the machine's layout: [install](../v2/docs/runbook/install.md).
