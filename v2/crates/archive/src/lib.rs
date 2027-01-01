@@ -2447,9 +2447,7 @@ impl<S: Store> Archiver<S> {
         self.publish(!self.shelf.catching)
     }
     fn publish(&mut self, open: bool) -> R<()> {
-        if open
-            && let Some(bundle) = self.bundler.open_bundle()?
-        {
+        if open && let Some(bundle) = self.bundler.open_bundle()? {
             self.take_files(bundle.start)?;
             self.shelf.put_open(&bundle)?;
         }
