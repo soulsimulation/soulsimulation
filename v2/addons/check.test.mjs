@@ -51,7 +51,7 @@ test('one that is right: three times ok, and what follows on GitHub is said', (t
 test('one that is right gets the text of its pull request: its name, its own first lines, and the folder others find it by', (t) => {
   const c = checkout(t); c.addon('//! Late fog: fog from ten\n//! in the evening.\n//!\n//! How it is asked.\nfog'); c.commit();
   const text = c.ask().said.split('while it waits.\n\n')[1];
-  assert.match(text, /^Add-on: late-fog\n\nLate fog: fog from ten in the evening\.\n\nIt changes only `v2\/addons\/late-fog`\. a world takes it\n/);
+  assert.match(text, /^title: Add-on: late-fog\n\nLate fog: fog from ten in the evening\.\n\nIt changes only `v2\/addons\/late-fog`\. a world takes it\n/);
   assert.match(text, /#<the issue it was claimed on>/); assert.doesNotMatch(text, /How it is asked/);
   c.put('v2/engine.rs', 'the engine, always foggy'); c.commit();
   assert.doesNotMatch(c.ask().said, /Add-on: late-fog/, 'one that is not right gets none');

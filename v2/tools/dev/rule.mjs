@@ -188,7 +188,7 @@ const stranger = ({ question, name, module }) => `${name} is somebody's program,
 /** What it is and will do; nothing is set. */
 const look = (w, given, word) => {
   const rule = find(given, word, w);
-  return passed(w, rule, (ok) => `${rule.theirs ? stranger(ok) : `${ok.name} lies in this checkout's v2/addons; all it may decide is ${QUESTIONS[ok.question].may}. Its mark is ${mark(ok.module)}: whoever gets its file sees the same`}.\nNothing is switched on. With it: ${foretell(w, ok.question, ok.file)}. On: ${command(w)} on ${asWord(given)}${word ? ` ${word}` : ''}`);
+  return passed(w, rule, (ok) => `${rule.theirs ? stranger(ok) : `${ok.name} lies in this checkout's v2/addons; all it may decide is ${QUESTIONS[ok.question].may}. Its mark is ${mark(ok.module)}: whoever gets its file sees the same`}.\nNothing is switched on. With it: ${foretell(w, ok.question, ok.file)}. ${rule.theirs ? 'On, once the world\'s owner has said yes to it' : 'On'}: ${command(w)} on ${asWord(given)}${word ? ` ${word}` : ''}`);
 };
 
 async function on(w, given, word) {

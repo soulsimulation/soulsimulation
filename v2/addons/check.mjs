@@ -83,7 +83,7 @@ export function check({ root = ROOT, name, worldd, base }) {
 
 /** The pull request's text, to be read and sent as it is: others find an add-on that waits by its folder's name in there. */
 export function request(name, { rule, took }) {
-  return [`Add-on: ${name}`, '', saysOf(rule) || '<one line: what it does>', '', `It changes only \`v2/addons/${name}\`. ${took.split('\n').at(-1)}`, `\`node v2/addons/check.mjs ${name}\` found nothing against it.`, '', 'For soulsimulation/soulsimulation#<the issue it was claimed on>.'].join('\n');
+  return [`title: Add-on: ${name}`, '', saysOf(rule) || '<one line: what it does>', '', `It changes only \`v2/addons/${name}\`. ${took.split('\n').at(-1)}`, `\`node v2/addons/check.mjs ${name}\` found nothing against it.`, '', 'For soulsimulation/soulsimulation#<the issue it was claimed on>.'].join('\n');
 }
 
 function main(argv) {
@@ -94,7 +94,7 @@ function main(argv) {
   const all = check({ name, worldd, base }), bad = all.filter(a => !a.ok).length;
   for (const { ok, said } of all) console.log(`${ok ? 'ok ' : 'NO '} ${said.replaceAll('\n', '\n    ')}`);
   console.log(bad ? `\nNot ready to send: ${bad} to mend.` : '\nNothing found against it. On GitHub the first step asks the same, with the engine of the official main. Two throwaway worlds follow, then an agent reads it, and a maintainer decides.');
-  if (!bad) console.log(`\nA text for the pull request, its title first. Keep the folder's name in it: others find the add-on by that while it waits.\n\n${request(name, { rule: readFileSync(join(ROOT, 'v2/addons', name, 'rule.rs'), 'utf8'), took: all.at(-1).said })}`);
+  if (!bad) console.log(`\nA text for the pull request, its title on the first line. Keep the folder's name in it: others find the add-on by that while it waits.\n\n${request(name, { rule: readFileSync(join(ROOT, 'v2/addons', name, 'rule.rs'), 'utf8'), took: all.at(-1).said })}`);
   return bad ? 1 : 0;
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));

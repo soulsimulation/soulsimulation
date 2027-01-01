@@ -121,6 +121,7 @@ test('a friend\'s file is taken as it comes: what it is and may do is said befor
   writeFileSync(got, bytes);
   const seen = w.say('look', got);
   assert.match(seen.said, /^rain_at_six_1 is somebody's program, from outside this checkout's v2\/addons: its file does not say who made it, .* All it may decide is what weather each day has\. It is told the date and the world's seed, and nothing of this computer, the network or a Soul\. Its mark is ([0-9a-f]{4} ){7}[0-9a-f]{4}: .*\nNothing is switched on\. With it: now /);
+  assert.match(seen.said, /On, once the world's owner has said yes to it: \S+\/rule on /); assert.match(w.say('look', 'test-rain').said, /\. On: \S+\/rule on test-rain/);
   assert.deepEqual([w.signals(), w.wish(), existsSync(join(w.dir, 'world/addons'))], [0, undefined, false]);
   const [first, second] = w.say('on', got).said.split('\n');
   assert.equal(first, seen.said.split('\n')[0], 'the same words, before it is on');
