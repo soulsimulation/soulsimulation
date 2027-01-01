@@ -275,9 +275,14 @@ class Kind {
     // for a shadow map every plant is in this one draw, the far ones too: it stands still, while the copies change places as one turns, and a map of still things would take those for moving
     const as = (shadow: boolean, of: (p: Placed, k: number) => number) => { for (const p of this.placed.values()) p.ids.forEach((i, k) => { if (p.far) mesh.setVisibleAt(i, shadow && p.scale > 1e-4); mesh.setGeometryIdAt(i, this.grown[p.variant][k].levels[of(p, k)]); }); };
     const before = mesh.onBeforeShadow as (...a: unknown[]) => void;
-    mesh.onBeforeShadow = ((...a: unknown[]) => { as(true, this.rule.woods ? (p, k) => Math.max(SHADOW, p.level[k]) : () => SHADOW); before.apply(mesh, a); }) as never; mesh.onAfterShadow = () => as(false, (p, k) => p.level[k]);
+    mesh.onBeforeShadow = ((...a: unknown[]) => { if (this.state === 'changing') this.forerun(true); else as(true, this.rule.woods ? (p, k) => Math.max(SHADOW, p.level[k]) : () => SHADOW); before.apply(mesh, a); }) as never;
+    mesh.onAfterShadow = () => { if (this.state === 'changing') this.forerun(false); else as(false, (p, k) => p.level[k]); };
     return (this.mesh = mesh);
   }
+  /** While they change, the published plants throw the shadows; of the grown ones only the last in line is in the map too, still inside its published
+   *  one: so the program that draws them there is made and used well before all of them need it. */
+  private forerun(shown: boolean) { const mesh = this.mesh!; let last: Placed | null = null; for (const p of this.placed.values()) { if (shown) for (const i of p.ids) mesh.setVisibleAt(i, false); if (p === this.final) last = p; } if (shown) { if (last) for (const i of last.ids) mesh.setVisibleAt(i, true); } else for (const p of this.placed.values()) this.stand(p); }
+  private final: Placed | null = null;
   /** Grows until `until` (ms). True when there is something new to draw. */
   step(until: number): boolean {
     if (!this.steps) return false;
@@ -339,7 +344,7 @@ class Kind {
   get able() { return this.state === 'before' && this.ready && !!this.mesh?.visible; }
   /** From now on its plants change, each when its turn comes: how far each is from `eye`. */
   change(eye: THREE.Vector3): { away: number; one: Changing }[] {
-    this.state = 'changing';
+    this.state = 'changing'; if (this.mesh) this.mesh.castShadow = true; let far = -Infinity; for (const p of this.placed.values()) { const d = p.around.center.distanceTo(eye) - p.around.radius; if (d > far) { far = d; this.final = p; } }
     return [...this.placed].map(([id, p]) => ({ away: p.around.center.distanceTo(eye) - p.around.radius, one: { come: 0, gone: () => this.gone || this.placed.get(id) !== p, move: (come) => { p.come = come; this.moved.add(id); this.stand(p); } } }));
   }
   /** Before a picture, while they change. */
@@ -496,7 +501,7 @@ export function grownPlants(): LookFrame {
       for (const k of kinds.values()) { if (arrivalOver()) k.letCopies(); k.levels(camera.position, ppu, plants.strayPx, within); k.look(); }
       if (!shot) {
         const now = performance.now();
-        if (!turns && !changing.length) { const before = [...kinds.values()].filter((k) => k.state === 'before'); if (before.length && before.every((k) => k.able)) { changing = before; turns = new Turns(before.flatMap((k) => k.change(camera.position)).sort((a, b) => a.away - b.away).map((x) => x.one), now); for (const k of before) k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); } }
+        if (!turns && !changing.length) { const before = [...kinds.values()].filter((k) => k.state === 'before'); if (before.length && before.every((k) => k.able)) { changing = before; turns = new Turns(before.flatMap((k) => k.change(camera.position)).sort((a, b) => a.away - b.away).map((x) => x.one), now); for (const k of before) k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); instancer.revision++; } }
         if (turns && !turns.step(now)) { turns = null; shading = now; for (const k of changing) k.shade(); instancer.revision++; }
         for (const k of changing) k.follow();
         if (shading && now - shading > SHADES_MS) { shading = 0; for (const k of changing) { k.settle(); k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); } changing = []; instancer.revision++; }
