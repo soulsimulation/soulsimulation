@@ -9,7 +9,7 @@
 //     its furniture too (each piece its own entity: Souls sit, buy, open). `layers` = LAYERS defaults (opening hours,
 //     an owner placeholder; prices sit on the counters/fridges among the contents). Outdoor recreation types are sets.
 // Origin on the floor at the footprint centre, front +z, metres.
-import { writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { box, cbox, cyl, cone, sph, tor, limb, lathe, seat, stand, surface, shelf, hang, bedSlot, wedge, withRole as dslWithRole } from './dsl.mjs';
@@ -305,7 +305,8 @@ const OFFICE = (n = 4) => [...Array.from({ length: n }, (_, i) => { const cols =
 const buildingDefaults = (o) => ({ ...buildingParamsDefaults(), ...o });
 let BP;
 const buildingParamsDefaults = () => (BP ??= Object.fromEntries(Object.entries(GENERATORS['building/1'].params).filter(([, f]) => f.default !== undefined).map(([k, f]) => [k, f.default])));
-const RECIPE_DIR = resolve(here, '../../../recipes/furnish');
+/** Each furnished type's recipe file and its bytes. build.mjs writes them, or with --check says which differ. */
+export const recipes = new Map();
 const coreKit = () => {
   const dir = resolve(here, '..'), out = new Map();
   for (const f of ['furniture', 'props', 'kitchen', 'work', 'signage', 'civic', 'play', 'plants', 'vocab', 'vocab-2', 'vocab-w1', 'vocab-w2']) {
@@ -373,8 +374,7 @@ function furnished({ name, category, synonyms, description, params: p0, plan, re
   if (layers) def.layers = layers;
   def.size = { box: L.baked.box.map((v) => Math.round(v * 100) / 100) };
   report.push({ name, rooms: L.rooms.length, pieces: L.parts.length, dropped: L.dropped.map((d) => `${d.name}: ${d.why}`) });
-  const file = resolve(RECIPE_DIR, `${name}.json`), json = JSON.stringify(rec, null, 1) + '\n';
-  if (!existsSync(file) || readFileSync(file, 'utf8') !== json) writeFileSync(file, json);
+  recipes.set(`${name}.json`, JSON.stringify(rec, null, 1) + '\n');
   return def;
 }
 /** plan helper: floors = [{ rooms: [[id, x0, z0, x1, z1]], doors?: [[a, b]], ext?: [[room, wall, at?, width?]] }], stairs = [[from, room, wall, at]]. */
@@ -476,8 +476,8 @@ const types = [
     description: 'A furnished mobile home (4 × 11 m, metal, low roof): a living room, a galley kitchen, a little bathroom and a bedroom in a row. Owner placeholder.',
     params: { w: 4.2, d: 11, floors: 1, floorHeight: 2.4, roof: 'flat', roofPitch: 0, material: 'metal', wall: '#d8dcd4', trim: '#5f8f8a', roofColor: '#9aa0a0', windows: 0.5 },
     plan: plan([{ rooms: [['living', 0, 7.2, 4.2, 11], ['kitchen', 0, 4.6, 4.2, 7.2], ['bath', 0, 2.8, 4.2, 4.6], ['bedroom', 0, 0, 4.2, 2.8]], ext: [['living', 's', 0.5]] }]),
-    recipe: { living: [it('sofa', 'sofa', '0,0.5,e 0.5,0,s'), it('tv', 'television', '1,0.5,w'), it('rug', 'rug', '0.5,0.5,s')], kitchen: [it('stove', 'stove', '0,0.2,e'), it('sink', 'sink', '0,0.8,e'), it('fridge', 'fridge', '1,0,w'), it('table', 'table', '0.8,0.7,w')],
-      bath: [it('toilet', 'toilet', '0,0.5,e'), it('basin', 'washbasin', '1,0.5,w')], bedroom: [it('bed', 'bed', '0.5,0,s'), it('dresser', 'dresser', '1,1,w 0,1,e')] }, layers: OWNED }),
+    recipe: { living: [it('sofa', 'sofa', '0,0.5,e 0.5,0,s'), it('tv', 'television', '1,0.5,w'), it('rug', 'rug', '0.5,0.5,s')], kitchen: [it('stove', 'stove', '0,0.2,e'), it('sink', 'sink', '0,0.8,e'), it('fridge', 'fridge', '1,0,w'), it('table', 'table', '0.8,0.7,w 1,0.95,w')],
+      bath: [it('toilet', 'toilet', '0,0.5,e'), it('basin', 'washbasin', '1,0.5,w')], bedroom: [it('bed', 'bed', '0.5,0,s 0,0,e'), it('dresser', 'dresser', '1,1,w 0,1,e')] }, layers: OWNED }),
 ];
 
 // ---------------------------------------------------------------- commercial
@@ -492,7 +492,8 @@ types.push(
     params: { w: 8, d: 9, floors: 1, floorHeight: 3, roof: 'gable', roofPitch: 30, material: 'plaster', wall: '#e8d6b5', trim: '#2f5d8b', roofColor: '#7a3d2e', porch: 1.2, windows: 0.7 },
     plan: plan([{ rooms: [['shop', 0, 3, 8, 9], ['store', 0, 0, 8, 3]], doors: [['shop', 'store', 0.8]], ext: [['shop', 's', 0.5, 1.2]] }]),
     recipe: { shop: [counter('counter', 'shop', '0.8,0.75,w 0.85,0.4,w', { amount: 2, service: 'a loaf' }), shelving('shelf-w', 'groceries', 2, 0.35, 'e', 0, 0).map((x, i) => ({ ...x, try: T(`0,${0.2 + 0.4 * i},e`) })), shelving('aisle', 'bottles', 1, 0.3, 's', 0.45, 0.45),
-      it('fridge', 'drinks-fridge', '1,0,s 0.75,0,s', { price: { amount: 1, service: 'a drink' } }), it('case', 'display-case', '0.4,0.65,s 0.45,0.75,s'), it('board', 'sandwich-board', '0.15,1,s')].flat(), store: STORE },
+      it('fridge', 'drinks-fridge', '1,0,s 0.75,0,s', { price: { amount: 1, service: 'a drink' } }), it('case', 'display-case', '0.4,0.65,s 0.45,0.75,s'), it('board', 'sandwich-board', '0.15,1,s'),
+      it('bench', ['bench-seat', 'bench'], '0.1,1,n 0.9,1,n 0,0.85,e 1,0.95,w 0,0.6,e'), it('stool', 'stool', '1,0.75,w 0.95,1,n 0.05,1,n')].flat(), store: STORE },
     layers: { owner: 'god', schedule: SHOPHOURS } }),
   furnished({ ...COM, name: 'supermarket', synonyms: ['grocery store', 'superstore', 'hypermarket', 'food store', 'grocery', 'market'],
     description: 'A furnished supermarket (22 × 18 m, one tall floor): aisles of shelving (groceries, bottles, goods), a wall of drinks fridges, two checkouts by the door and a stockroom. Open 7–22; a basket of shopping costs 12.',
