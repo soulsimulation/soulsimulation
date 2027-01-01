@@ -12,10 +12,9 @@ import { HumanViews, setHumanGround, type SampledHuman } from '../people/humans.
 import { sampleTake } from '../replay/take/replay.ts';
 import type { Take } from '../replay/take/types.ts';
 import { steeringHands } from '../things/recorded-games.ts';
-import { roundAt } from '../things/round-thing.ts';
+import { roundAt, seatHolds } from '../things/round-thing.ts';
 import { V2Bridge, type CourseAt } from './bridge.ts';
 import { coursePlaces } from './course-samples.ts';
-import { seatHolds } from './seat-holds.ts';
 import { bodySlotsOf, defaultLookOf, entityWithLook } from './take-bodies.ts';
 import { DT, TICK_US } from './takes.ts';
 
@@ -63,11 +62,11 @@ const BODIES = [['casual', 1.45], ['casual', 1.75], ['punk', 2], ['woman', 1.45]
 
 test('the rule reads holds only where an entry has a pair of contacts on something round, one to each side of a sitter', () => {
   const held: string[] = [], walk = (dir: string) => { for (const f of readdirSync(new URL(dir, kinds), { withFileTypes: true })) { if (f.isDirectory()) { walk(`${dir}${f.name}/`); continue; } if (!f.name.endsWith('.json')) continue;
-    const e = read(dir + f.name); for (const s of Object.values(e.slots ?? {})) if (s.posture === 'sit' && s.at_mm && seatHolds(e, s.at_mm, s.yaw_mdeg ?? 0)) { held.push(e.kind); break; } } };
+    const e = read(dir + f.name); for (const s of Object.values(e.slots ?? {})) if (seatHolds(e, s)) { held.push(e.kind); break; } } };
   walk(''); assert.deepEqual(held.sort(), ['eden:carousel', 'eden:see_saw', 'eden:swings'], 'no table, drum, wheel or oar is held so by chance');
   // a boat's two oars stay its levers'; one contact, two on one side, one on nothing round, or one out of reach is no pair
-  const boat = read('vehicles/rowing_boat.json'); for (const s of Object.values(boat.slots)) assert.equal(seatHolds(boat, s.at_mm, s.yaw_mdeg ?? 0), null);
-  const own = (at: P3[], yaw = 0) => seatHolds({ points: Object.fromEntries(at.map((p, i) => [`p${i}`, { role: 'contact', at_mm: p }])), looks: { shape: { shapes: [{ kind: 'cyl', at: [0, 1000, 300], r: 20, h: 1000 }] } } }, [0, 500, 0], yaw);
+  const boat = read('vehicles/rowing_boat.json'); for (const s of Object.values(boat.slots)) assert.equal(seatHolds(boat, s), null);
+  const own = (at: P3[], yaw = 0) => seatHolds({ points: Object.fromEntries(at.map((p, i) => [`p${i}`, { role: 'contact', at_mm: p }])), looks: { shape: { shapes: [{ kind: 'cyl', at: [0, 1000, 300], r: 20, h: 1000 }] } } }, { posture: 'sit', at_mm: [0, 500, 0], yaw_mdeg: yaw });
   assert.ok(own([[20, 900, 300], [-20, 1000, 300]]));
   for (const none of [[[20, 900, 300]], [[20, 900, 300], [20, 1000, 300]], [[20, 900, 300], [-300, 900, 300]], [[20, 900, 300], [-20, 400, 300]]] as P3[][]) assert.equal(own(none), null, `${none}`);
   assert.equal(own([[20, 900, 300], [-20, 1000, 300]], 180_000), null, 'nobody holds on behind their back');

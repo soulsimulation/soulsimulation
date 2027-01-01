@@ -6,14 +6,13 @@ import type { PlayedAt } from './played-at.ts';
 import { lookBody, seedOf } from '../humanoid/look.ts';
 import type { BodySlot } from './source/kind-bounds.ts';
 import { insideReady, laidIn, type LieIn } from '../people/lie-in.ts';
-import { roundAt, STEERING_HANDS, type Round } from '../things/round-thing.ts';
+import { roundAt, seatHolds, STEERING_HANDS, type Round } from '../things/round-thing.ts';
 import type { Hangs } from '../people/hanging.ts';
 import type { Levers, Pulls } from '../people/levers.ts';
 import type { HeldSet } from '../people/held-entry.ts';
 import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-record.ts';
 import { isPlayer } from './source/source.ts';
 import { floorUnder } from './take-floor.ts';
-import { seatHolds } from './seat-holds.ts';
 import { picturePart } from '../start/drawn-part.ts';
 
 /** #10414: the tops of the two pedals of the thing a body drives, as built, and the thing's own middle, m from the body's
@@ -142,7 +141,7 @@ export function bodySlotsOf(entry: unknown): BodyPlace[] {
     if (s?.admits !== 'body' || !Array.isArray(s.at_mm) || s.at_mm.length !== 3 || !s.at_mm.every(Number.isSafeInteger)) return [];
     const posture = s.posture === 'sit' || s.posture === 'lie' ? s.posture : 'stand', yaw = typeof s.yaw_mdeg === 'number' ? s.yaw_mdeg : 0;
     const feet = posture === 'sit' ? feetOf(entry, s.at_mm, yaw) : undefined, hung = posture === 'stand' ? null : hangOf(entry, s.at_mm);
-    const on = posture === 'sit' && steered?.slot !== name && (yaw || !hung?.holds) && (s.most ?? 1) === 1 ? seatHolds(entry, s.at_mm, yaw) : null;
+    const on = steered?.slot !== name && (yaw || !hung?.holds) && seatHolds(entry, s);
     const by = posture === 'lie' && typeof s.stand === 'string' ? e.points?.[s.stand]?.at_mm : undefined;
     return [{ row: [i + 1, ...s.at_mm, yaw, typeof s.most === 'number' ? s.most : 1], posture, ...(Array.isArray(by) && by.length === 3 && by.every(Number.isSafeInteger) ? { by: by as number[] } : {}), ...(Array.isArray(s.holds_mm) && s.holds_mm.length ? { climbed: true as const } : {}), ...(posture === 'lie' ? laidIn(s) : {}), ...(steered?.slot === name ? { ...(steered.holds && !yaw ? { holds: steered.holds, ...roundsOf(shapes, steered.holds) } : {}), ...(steered.line ? { line: true } : {}), ...(pedals ? { pedals } : {}) } : {}), ...(levers && driven === name ? { levers, ...(thick ? { thick } : {}) } : {}), ...(hung ? { ...hung, ...(yaw ? { holds: undefined, rounds: undefined } : {}) } : {}), ...on, ...(feet === undefined ? {} : { feet }) }];
   });
