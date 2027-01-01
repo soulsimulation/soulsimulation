@@ -1027,7 +1027,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       // the people renderer: at once on desktops and old worlds (no frame until it is here), after the arrival on a phone's
       // new world (WorldLightPeople until then). Where it did not come, or is still not here after HOLD_MS, the same on any page: the cover goes and simple figures stand there; it is
       // asked for again after a minute. Not in a ?shot picture, which would show them for the people
-      if(!peopleKit){if(!peopleLater&&!shotMode&&(loadPeopleKit.rests()||now>HOLD_MS)){peopleLater=true;if(!loadPeopleKit.rests())say(COMING);}if(!peopleLater||arrivalOver())void loadPeopleKit().catch(()=>{});}
+      if(!peopleKit){if(!peopleLater&&!shotMode&&(loadPeopleKit.rests()||now>HOLD_MS)){peopleLater=true;if(!loadPeopleKit.rests())say(COMING,()=>!peopleKit);}if(!peopleLater||arrivalOver())void loadPeopleKit().catch(()=>{});}
       const pick = candidate && ensureScene(candidate.chunk,!!past.current,now) && (peopleKit!==null||peopleLater) ? candidate : null;
       frameGap = !!pick && !pick.exact;
       if(!pick||past.current||!pick.exact||!entityLayer.active||people instanceof WorldLightPeople){

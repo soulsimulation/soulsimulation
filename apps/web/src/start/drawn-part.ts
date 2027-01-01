@@ -22,10 +22,11 @@ export function tellsViewer(o: { search: string; webdriver?: boolean; framed: bo
 }
 const said = new Set<string>(); let last: HTMLElement | null = null;
 /** One line under the top bar's own notes, clear of the chip at the foot of a phone (Broadcast's Follow). It takes no touch: whatever lies under it gets it. */
-export function say(text = PLAINER) {
+export function say(text = PLAINER, still = () => true) {
   if (said.has(text) || typeof document === 'undefined' || !tellsViewer({ search: location.search, webdriver: navigator.webdriver, framed: window.self !== window.top })) return;
   said.add(text);
   void whenMarked('card-done').then(() => {
+    if (!still()) return;   // (true when it was asked for, not any more when the cover goes)
     last?.remove(); const line = last = document.createElement('div'); line.className = 'part-missing'; line.setAttribute('role', 'status'); line.textContent = text;
     (document.querySelector('.human-world') ?? document.body).append(line); setTimeout(() => line.remove(), SAID_MS);
   });

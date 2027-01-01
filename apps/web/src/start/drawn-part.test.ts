@@ -27,6 +27,10 @@ test('a part the picture is wrong without, while the cover is up: asked for thre
   assert.equal(over, p.errors[2]); assert.deepEqual(p.errors.map(noted), [true, true, false]);
 });
 
+test('the people are late but there when the cover goes: nobody is told that they are still loading', async () => {
+  let here = false; say('late, and here by then', () => !here); await settle(); here = true; arrivalMark('card-done'); await settle(); assert.deepEqual(lines, []);
+});
+
 test('fails once, or twice: it comes, the page stays, and nobody is told', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] }); arrivalMark('card-done'); assert.deepEqual(AGAIN_MS, [1_000, 5_000]);
   for (const times of [1, 2]) {
@@ -102,7 +106,7 @@ test('a part that many ask for: one asking for all, none for a minute after it f
 
 test('the code that draws people does not come, or hangs: no first picture waits for it, and a ?shot picture is not taken without it', () => {
   const page = readFileSync(new URL('../world/LiveWorld.tsx', import.meta.url), 'utf8');
-  assert.match(page, /if\(!peopleKit\)\{if\(!peopleLater&&!shotMode&&\(loadPeopleKit\.rests\(\)\|\|now>HOLD_MS\)\)\{peopleLater=true;if\(!loadPeopleKit\.rests\(\)\)say\(COMING\);\}if\(!peopleLater/, 'simple figures, as on a phone before its people come');
+  assert.match(page, /if\(!peopleKit\)\{if\(!peopleLater&&!shotMode&&\(loadPeopleKit\.rests\(\)\|\|now>HOLD_MS\)\)\{peopleLater=true;if\(!loadPeopleKit\.rests\(\)\)say\(COMING,\(\)=>!peopleKit\);\}if\(!peopleLater/, 'simple figures, as on a phone before its people come');
   assert.match(page, /peopleLater=loadPeopleKit\.rests\(\)\|\|!anyPersonInView\(/); assert.match(page, /requireTemplate=async\(name:string\)=>\{const kit=await Promise\.race\(\[loadPeopleKit\(\),whenArrivalCardGone\(\{timeoutMs:HOLD_MS,signal:abort\.signal\}\)\.then\(\(\)=>null\)\]\)\.catch\(\(\)=>null\);if\(!kit\)return;/, 'nor for the models it reads');
 });
 
