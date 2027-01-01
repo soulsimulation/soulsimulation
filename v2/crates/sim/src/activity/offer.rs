@@ -101,6 +101,9 @@ pub const OPEN_MOST: i64 = 5;
 /// The world's word on whether the members of an agreed activity may begin it now ([`Activities::begin_agreed`]).
 pub type Ready<'a> = dyn FnMut(&Tree, &Controller, &ActivityKind, &[Member]) -> R<()> + 'a;
 
+/// What [`Activities::begin_agreed`] found: each activity that began, by whose yes, and each that waits, why.
+pub type Looked = (Vec<(Id, Ask)>, Vec<(Id, Refusal)>);
+
 /// The due list's name for an offer's expiry.
 const OFFER_TIMER: &str = "souls:offer-lapse";
 /// The due list's name for an accepted pair's own expiry.
@@ -1717,7 +1720,7 @@ impl Activities {
         due: &mut DueList,
         now: Micros,
         ready: &mut Ready<'_>,
-    ) -> (Vec<(Id, Ask)>, Vec<(Id, Refusal)>) {
+    ) -> Looked {
         let mut freed = std::mem::take(&mut self.freed);
         freed.extend(c.take_freed());
         let mut begun = Vec::new();
