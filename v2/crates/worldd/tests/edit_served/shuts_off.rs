@@ -207,12 +207,31 @@ fn i11654_what_is_put_through_a_doorway_on_purpose_stands_and_says_where_the_way
     );
 }
 
-/// Not only what stands in rooms: a boat lies 3 m off the shore, boarded from there. Others pulled up on the shore just
-/// where one would board it leave no ground to.
-#[test]
-fn i11342_a_boat_on_the_landing_says_which_one_nobody_boards() {
-    let s = Seats::of("i11342-boat", &pond(), "moored", (0, 0));
-    let _served = s.serve();
+/// How late the judging is where edits go on, in ms: longer than asking once takes.
+const SLOW: &str = "1500";
+
+/// A world with a boat 3 m off the shore that nobody boards: others are pulled up on the shore just where one would
+/// board it from, and the world has judged so.
+struct ShutBoat {
+    s: Seats,
+    _served: Served,
+    ada: Hand,
+    /// Ada's body.
+    a: Id,
+    boat: Id,
+    /// Those on the shore.
+    made: BTreeMap<u64, Id>,
+    /// While this file is there, nothing judged again off the clock comes back; with [`SLOW`] in it, only that late.
+    /// The next edit's check waits behind it, so more than one edit needs [`SLOW`].
+    held: PathBuf,
+}
+
+fn shut_boat(tag: &str) -> ShutBoat {
+    let s = Seats::of(tag, &pond(), "moored", (0, 0));
+    let held = s.socket.with_file_name("judging-held");
+    let envs = [("WORLDD_TEST_JUDGING_HELD", held.to_str().unwrap())];
+    let served = serve_env(&s.w, &s.socket, None, &envs);
+    served.line("listening ", 120);
     let (mut ada, a) = s.soul(0);
     let boat = s.edit(&[s.chair([11, 0])])[&1];
     s.boards("off the shore", (&mut ada, a), boat);
@@ -254,25 +273,131 @@ fn i11342_a_boat_on_the_landing_says_which_one_nobody_boards() {
     });
     let got = asked.next().expect("judged");
     assert_eq!(got.reason, sim::moves::NO_PLACE_TO_STAND, "{got:?}");
-    let free = made.values().map(|&id| Op::Remove {
-        node: Ref::Node(id),
-    });
-    let (said, _) = s.says("the shore is free again", &free.collect::<Vec<_>>());
-    assert_eq!(said, "", "nothing is shut");
-    // #12300: judged again off the clock too. Until that is back she is told to ask again, never refused on what was
-    // so before the shore was free.
-    let judged = (0..40).any(|_| {
-        let got = ada.act("eden:ride", boat, BTreeMap::new());
-        println!("#12300 asked for again: {} {}", got.reason, got.detail);
-        if got.kind == 1 {
-            return true;
-        }
-        assert_eq!(got.reason, sim::slots::PLACE_JUDGING, "{got:?}");
-        pass(&s.w, Duration::from_millis(250));
-        false
-    });
-    assert!(judged, "boarded once it is judged");
-    s.rises(&mut ada);
-    pass(&s.w, Duration::from_secs(4));
-    s.boards("off the shore again", (&mut ada, a), boat);
+    ShutBoat {
+        s,
+        _served: served,
+        ada,
+        a,
+        boat,
+        made,
+        held,
+    }
+}
+
+impl ShutBoat {
+    fn frees_the_shore(&self) {
+        let free = self.made.values().map(|&id| Op::Remove {
+            node: Ref::Node(id),
+        });
+        let (said, _) = (self.s).says("the shore is free again", &free.collect::<Vec<_>>());
+        assert_eq!(said, "", "nothing is shut");
+    }
+
+    fn paints_another(&self) {
+        let whole = Value::Text(Name::new(replica::tint::WHOLE).unwrap());
+        let paint = Op::Set {
+            node: Ref::Node(self.made[&1]),
+            field: replica::tint::F_TINT,
+            to: Value::Array(vec![Value::Array(vec![whole, Value::Uint(0xff_0000)])]),
+        };
+        self.s.edit(&[paint]);
+    }
+
+    /// Waits until what every edit before is judged again by is back: an edit's check comes after it, and one refused
+    /// has nothing judged itself.
+    fn all_is_judged(&self) {
+        let got = (self.s).answers("one where the boat lies", &[self.s.chair([11, 0])], &[]);
+        assert_eq!(got.kind, 2, "{got:?}");
+    }
+
+    /// Why a ride on the boat asked for now is refused, if it is.
+    fn refused(&mut self) -> Option<String> {
+        let got = self.ada.act("eden:ride", self.boat, BTreeMap::new());
+        println!("#12300 asked for: {} {}", got.reason, got.detail);
+        (got.kind != 1).then_some(got.reason)
+    }
+
+    /// She is told to ask again until it is judged, never refused on what was so before, and then boards.
+    fn boards_once_judged(&mut self) {
+        let judged = (0..40).any(|_| {
+            let Some(why) = self.refused() else {
+                return true;
+            };
+            assert_eq!(why, sim::slots::PLACE_JUDGING);
+            pass(&self.s.w, Duration::from_millis(250));
+            false
+        });
+        assert!(judged, "boarded once it is judged");
+    }
+}
+
+/// Not only what stands in rooms: a boat lies 3 m off the shore, boarded from there. Others pulled up on the shore just
+/// where one would board it leave no ground to.
+#[test]
+fn i11342_a_boat_on_the_landing_says_which_one_nobody_boards() {
+    let mut shut = shut_boat("i11342-boat");
+    shut.frees_the_shore();
+    shut.boards_once_judged();
+    shut.s.rises(&mut shut.ada);
+    pass(&shut.s.w, Duration::from_secs(4));
+    shut.s
+        .boards("off the shore again", (&mut shut.ada, shut.a), shut.boat);
+}
+
+/// #12300: what an edit's own cut may let somebody board is not refused on its old listing while it is judged, whatever
+/// was edited before it: here the edit before cut no ground.
+#[test]
+fn i12300_a_boat_whose_shore_was_just_freed_is_asked_for_again() {
+    let mut shut = shut_boat("i12300-freed");
+    shut.paints_another();
+    shut.all_is_judged();
+    std::fs::write(&shut.held, "").unwrap();
+    shut.frees_the_shore();
+    assert_eq!(shut.refused().as_deref(), Some(sim::slots::PLACE_JUDGING));
+    std::fs::remove_file(&shut.held).unwrap();
+    shut.boards_once_judged();
+}
+
+/// #12300: an edit that cut no ground, or cut it elsewhere, leaves the boat's answer as it is: nobody is told to ask
+/// again for as long as somebody goes on editing there.
+#[test]
+fn i12300_edits_elsewhere_keep_nobody_from_a_boat_s_answer() {
+    let mut shut = shut_boat("i12300-elsewhere");
+    std::fs::write(&shut.held, SLOW).unwrap();
+    shut.paints_another();
+    let why = shut.refused();
+    assert_eq!(
+        why.as_deref(),
+        Some(sim::moves::NO_PLACE_TO_STAND),
+        "one is painted"
+    );
+    for z in [-24, -16] {
+        shut.s.edit(&[shut.s.chair([-24, z])]);
+        let why = shut.refused();
+        assert_eq!(
+            why.as_deref(),
+            Some(sim::moves::NO_PLACE_TO_STAND),
+            "one is put far away"
+        );
+    }
+}
+
+/// #12300: "ask again" ends with the judging of the edit that may have changed the boat's answer, not with that of the
+/// edits after it. The next one, far away, is checked once that is back, and its own judging is still out as she asks.
+#[test]
+fn i12300_a_boat_has_its_answer_again_while_edits_go_on_elsewhere() {
+    let mut shut = shut_boat("i12300-goes-on");
+    shut.all_is_judged();
+    std::fs::write(&shut.held, "").unwrap();
+    shut.s.edit(&[shut.s.chair([5, 5])]);
+    let why = shut.refused();
+    assert_eq!(why.as_deref(), Some(sim::slots::PLACE_JUDGING), "beside it");
+    std::fs::write(&shut.held, SLOW).unwrap();
+    shut.s.edit(&[shut.s.chair([-24, -24])]);
+    let why = shut.refused();
+    assert_eq!(
+        why.as_deref(),
+        Some(sim::moves::NO_PLACE_TO_STAND),
+        "far away"
+    );
 }

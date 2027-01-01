@@ -1977,6 +1977,8 @@ fn serve(args: &[String]) -> R<()> {
     #[cfg(debug_assertions)]
     test_landing_held(&mut cfg);
     #[cfg(debug_assertions)]
+    test_judging_held(&mut cfg);
+    #[cfg(debug_assertions)]
     test_check_fails(&mut cfg);
     #[cfg(debug_assertions)]
     test_seat_delay(&mut cfg);
@@ -2631,6 +2633,28 @@ fn test_landing_held(cfg: &mut Config) {
             _ => false,
         };
         while waits() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    });
+}
+
+/// #12300: a debug build's held judging: no place classes judged again after an edit come back while the file
+/// `$WORLDD_TEST_JUDGING_HELD` is there, or, where it holds a number, before that many milliseconds. Unset, nothing is
+/// installed; a release build has no such code.
+#[cfg(debug_assertions)]
+fn test_judging_held(cfg: &mut Config) {
+    let Some(held) = std::env::var_os("WORLDD_TEST_JUDGING_HELD").map(PathBuf::from) else {
+        return;
+    };
+    cfg.test_places_judged(move || {
+        let began = std::time::Instant::now();
+        while let Ok(most) = std::fs::read_to_string(&held) {
+            if most
+                .parse()
+                .is_ok_and(|ms| began.elapsed() >= std::time::Duration::from_millis(ms))
+            {
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     });

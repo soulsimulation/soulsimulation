@@ -786,9 +786,6 @@ pub struct GroundDue {
     turned: bool,
     /// #8852: the buildings' boxes places are judged by, each kept until its building changes.
     boxes: crate::places::Boxes,
-    /// #12300: the floors with ground cut again since the place classes were last sent to be judged
-    /// ([`GroundDue::take_cut`]).
-    cut: BTreeSet<Id>,
 }
 
 /// Why a place is due.
@@ -906,12 +903,6 @@ impl GroundDue {
         }
     }
 
-    /// #12300: the floors with ground cut again since this was last called. Every place on them is judged again by the
-    /// next job of the place classes ([`crate::place_classes::PlaceClasses::edited`], by its stamp), its thing edited or not.
-    pub fn take_cut(&mut self) -> BTreeSet<Id> {
-        std::mem::take(&mut self.cut)
-    }
-
     /// How many lookups this tick has left.
     pub fn left(&self) -> u32 {
         self.looks.saturating_sub(self.spent)
@@ -970,10 +961,6 @@ pub fn judge_ground(
 ) -> BTreeSet<Id> {
     let cut = town.take_recut();
     due.boxes.forget(&cut);
-    due.cut.extend(cut.floors.iter().copied());
-    if cut.whole || !cut.squares.is_empty() {
-        due.cut.insert(town.ground);
-    }
     if every {
         for p in slots.every_place() {
             due.add((p.thing, p.place.slot), false, true);

@@ -59,7 +59,7 @@ use replica::rules::json::Value as Json;
 use sim::controller::Stance;
 use sim::mover::Floors;
 use sim::slots::{Around, PlaceAt};
-use sim::walk::town::Town;
+use sim::walk::town::{Recut, Town};
 
 /// The fact's file in a world's folder, beside `activities.json`.
 pub const FILE: &str = "place-classes.json";
@@ -244,18 +244,43 @@ fn stamps(town: &mut Town, at: &[PlaceAt]) -> Vec<u64> {
             continue;
         };
         for (i, p) in at.iter().enumerate() {
-            for k in 0..p.most() {
-                if let Ok(end) = p.walk_end_of(k, Stance::Stand) {
-                    out[i] = out[i].max(view.map_stamp(p.floor, end, AGAIN_WITHIN));
-                }
-                if let Ok(d) = p.facing.rotate(p.spot(k)) {
-                    let here = Vec3::new(p.point.x + d.x, p.point.y, p.point.z + d.z);
-                    out[i] = out[i].max(view.map_stamp(p.floor, here, RISE_WITHIN));
-                }
+            for (at, within) in looked_at(p) {
+                out[i] = out[i].max(view.map_stamp(p.floor, at, within));
             }
         }
     }
     out
+}
+
+/// Where the ground decides which classes can take place `p`, each point with how far round it ([`stamps`]).
+fn looked_at(p: &PlaceAt) -> impl Iterator<Item = (Vec3, i64)> + '_ {
+    (0..p.most()).flat_map(|k| {
+        let end = p.walk_end_of(k, Stance::Stand).ok();
+        let here = p.facing.rotate(p.spot(k)).ok();
+        let here = here.map(|d| Vec3::new(p.point.x + d.x, p.point.y, p.point.z + d.z));
+        let end = end.map(|at| (at, AGAIN_WITHIN));
+        end.into_iter().chain(here.map(|at| (at, RISE_WITHIN)))
+    })
+}
+
+/// The things of `at` whose listing the ground `cut` again can change (#12300): those with a place on a floor read again,
+/// or on the open ground `ground` with a square cut again where its classes are decided ([`looked_at`]), all of them when it
+/// was built whole.
+pub fn near_cut(at: &[PlaceAt], ground: Id, cut: &Recut) -> BTreeSet<Id> {
+    if cut.is_empty() {
+        return BTreeSet::new();
+    }
+    let square = |um: i64| um.div_euclid(sim::ground::SQUARE * 1000) as i32;
+    let near = |(at, within): (Vec3, i64)| {
+        (square(at.x - within)..=square(at.x + within)).any(|i| {
+            let mut js = square(at.z - within)..=square(at.z + within);
+            js.any(|j| cut.squares.contains(&(i, j)))
+        })
+    };
+    let changed = |p: &&PlaceAt| {
+        cut.floors.contains(&p.floor) || p.floor == ground && (cut.whole || looked_at(p).any(near))
+    };
+    at.iter().filter(changed).map(|p| p.thing).collect()
 }
 
 impl PlaceClasses {
