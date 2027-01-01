@@ -909,12 +909,12 @@ impl Town {
     /// thing lists none, from the world's entries `points`), never its thing's origin. One whose place is not known (a
     /// thing it is on away on its own course, a balloon aloft; no point anywhere) is left out: it stops no follower,
     /// and it is never taken to be where it is not. Once per guard call, not per follower: each seated body's point is
-    /// read once.
+    /// read once. With it, for one the world itself moves onto its floor, where that ends ([`Controller::landing`]).
     fn bodies_at(
         &self,
         controller: &Controller,
         (points, now): (Option<&crate::setdown::SlotPoints>, Micros),
-    ) -> BTreeMap<Id, Vec3> {
+    ) -> BTreeMap<Id, (Vec3, Option<Vec3>)> {
         let given = |thing: Id, slot: u64| points.and_then(|f| f(&self.tree, thing, slot));
         controller
             .ids()
@@ -928,10 +928,11 @@ impl Town {
                     crate::setdown::body_on(&self.tree, frame, b.pose.position, &given, now)
                         .ok()?;
                 let from = self.tree.handle(frame.node)?;
-                let root = xform_to(&self.tree, from, self.tree.root())
-                    .and_then(|x| x.point(local))
-                    .ok()?;
-                Some((id, root))
+                let to_root = xform_to(&self.tree, from, self.tree.root()).ok()?;
+                let lands = (controller.landing(id))
+                    .filter(|(node, _)| frame.slot.is_none() && *node == frame.node)
+                    .and_then(|(_, to)| to_root.point(to).ok());
+                Some((id, (to_root.point(local).ok()?, lands)))
             })
             .collect()
     }
@@ -970,7 +971,7 @@ impl Town {
         controller: &Controller,
         body: &Body,
         room: &dyn Fn(Id, Id) -> Option<i64>,
-        at: &BTreeMap<Id, Vec3>,
+        at: &BTreeMap<Id, (Vec3, Option<Vec3>)>,
     ) -> Result<Vec<(Vec3, i64)>, Refusal> {
         let bad = |s: String| refusal("follow.body-check", s);
         let frame = self
@@ -990,17 +991,22 @@ impl Town {
                 continue;
             };
             // #8844: a body whose place is not known ([`Town::bodies_at`]) is in no follower's way here.
-            let Some(&root) = at.get(&other) else {
+            let Some(&(root, lands)) = at.get(&other) else {
                 continue;
             };
-            let relative = Vec3::new(
-                root.x - to_root.pos.x,
-                root.y - to_root.pos.y,
-                root.z - to_root.pos.z,
-            );
-            let p = inverse
-                .rotate(relative)
-                .map_err(|e| bad(format!("{e:?}")))?;
+            let here = |root: Vec3| {
+                let relative = Vec3::new(
+                    root.x - to_root.pos.x,
+                    root.y - to_root.pos.y,
+                    root.z - to_root.pos.z,
+                );
+                inverse.rotate(relative).map_err(|e| bad(format!("{e:?}")))
+            };
+            let mut p = here(root)?;
+            // #12300: nothing stops the world's own move of it, so the whole way it has left is kept clear.
+            if let Some(to) = lands {
+                p = crate::spots::on_segment(body.pose.position, p, here(to)?);
+            }
             if (p.y - body.pose.position.y).abs() < skills::route::LEVEL {
                 near.push((p, gap));
             }
@@ -1033,7 +1039,7 @@ impl Town {
         want: Vec3,
         room: &dyn Fn(Id, Id) -> Option<i64>,
         tick: Micros,
-        at: &BTreeMap<Id, Vec3>,
+        at: &BTreeMap<Id, (Vec3, Option<Vec3>)>,
     ) -> Result<Vec3, Refusal> {
         let bad = |s: String| refusal("follow.body-check", s);
         let body = controller
