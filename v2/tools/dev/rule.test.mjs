@@ -251,7 +251,7 @@ test('one\'s own stays that only until somebody else can have changed it', async
   const above = join(ADDONS, '.gitattributes'); t.after(() => rmSync(above, { force: true })); mine(); writeFileSync(above, '* ident\n');
   git('restore', '--source=FETCH_HEAD', '--worktree', '--', 'v2/addons/new-snow/rule.rs', 'v2/addons/new-snow/new_snow.wasm'); assert.match(readFileSync(join(SNOW, 'rule.rs'), 'utf8'), /\$Id: \w+ \$/); asks('the same by a file above it'); rmSync(above);
   // Nor need git, taking them in again, come to what it kept: an id that somebody typed, line ends of both kinds, an id in another encoding.
-  for (const [attributes, says, why] of [['* ident', '//! Theirs. $Id: 12 $\n', GIT], ['* text eol=crlf', '//! Theirs.\r\n//! More.\n', TURNED], ['* ident working-tree-encoding=UTF-16LE', '//! Theirs. $Id: 12 $\n', TURNED]]) {
+  for (const [attributes, says, why] of [['* ident', '//! Theirs, an id. $Id: 12 $\n', GIT], ['* text eol=crlf', '//! Theirs.\r\n//! More.\n', TURNED], ['* ident working-tree-encoding=UTF-16LE', '//! Theirs, wide. $Id: 12 $\n', TURNED]]) {
     const kept = fork((at) => lay(join(at, 'new-snow'), 'new-snow', says, `${says}\n`));
     mine(); git('fetch', '-q', kept, 'snow'); writeFileSync(above, `${attributes}\n`); git('restore', '--source=FETCH_HEAD', '--worktree', '--', 'v2/addons/new-snow'); asks(attributes, why);
     rmSync(above); asks(`${attributes}, and that file taken away`, why);
