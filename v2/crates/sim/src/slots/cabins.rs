@@ -411,7 +411,11 @@ impl Slots {
                     "; nobody can step ashore here: there is no dry, firm ground within a step of it",
                     to.map_or(String::new(), |[x, z]| {
                         let m = |um: i64| um as f64 / 1e6;
-                        format!("steer it to ({:.1}, {:.1}) m, where there is, or ", m(x), m(z))
+                        format!(
+                            "steer it to ({:.1}, {:.1}) m, where there is, or ",
+                            m(x),
+                            m(z)
+                        )
                     }),
                 ),
             };

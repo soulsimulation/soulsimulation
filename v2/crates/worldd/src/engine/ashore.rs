@@ -1,10 +1,11 @@
 //! A boat put down where somebody in it can step ashore ([`crate::ashore`], #11169).
 
 use super::*;
+use replica::effects::{Body, TransferRec};
 
 impl Engine {
     /// Boat `thing` is put down at `at`, where it stands on its course, turned as it is, whoever sits in it with it: it lies
-    /// there on `course`, its own from now on, and nobody steers it any more.
+    /// there on `course`, its own from now on, and nobody steers it any more. Once: nothing while that waits to be written.
     pub(crate) fn lies_ashore(
         &mut self,
         live: &Tree,
@@ -14,6 +15,13 @@ impl Engine {
         now: Micros,
     ) -> R<()> {
         use crate::carrier::{entry, put_down, set};
+        let leaves = |e: &Effect| match &e.body {
+            Body::Transfer(TransferRec::Leave { node, .. }) => *node == thing,
+            _ => false,
+        };
+        if self.out.iter().any(leaves) {
+            return Ok(());
+        }
         let side = (live.handle(thing).and_then(|h| live.node(h)))
             .and_then(|n| n.place())
             .and_then(|p| p.orientation.rotate(Vec3::new(1_000_000, 0, 0)).ok())
