@@ -317,7 +317,7 @@ fn i8136_its_members_hear_at_once_for_whom_it_waits() {
 /// The same orders, given after the yes, go first: nothing begins while they last.
 #[test]
 fn i8136_an_order_newer_than_the_yes_goes_first() {
-    for own in ["souls:follow", "eden:dance"] {
+    for own in ["souls:follow", "eden:dance", "eden:sit_down"] {
         for asked in [&[1][..], &[1, 3]] {
             let mut c = Crowd::of(12);
             let first = c.offers(4, GROUP, &[5]);
