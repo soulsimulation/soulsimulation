@@ -6,6 +6,10 @@ Souls is in alpha, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/soulsimulation/issues/1500) has the full map.
 
+## 0.208 (2027-01-01)
+
+Internal changes only.
+
 ## 0.207 (2026-12-31)
 
 ### Fixes
