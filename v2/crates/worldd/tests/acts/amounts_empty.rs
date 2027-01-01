@@ -639,6 +639,22 @@ fn i11753_a_can_is_not_filled_at_a_dry_barrel() {
     r.world.stop();
 }
 
+/// #11753: a kettle poured into a cup that is full to the brim pours nothing, and says there is no room.
+#[test]
+fn i11753_a_kettle_is_not_poured_into_a_full_cup() {
+    let (kettle, cup) = (it(), beside());
+    let mut r = Round::new(vec![
+        (kettle, "eden:kettle", it_at(), count(28, 500), None),
+        (cup, "eden:cup", beside_at(), count(28, 250), None),
+    ]);
+    r.act(kettle, "take", &[], 10)
+        .act(kettle, "pour", &[("into", cup.to_value())], 20);
+    assert!(r.why.contains("has no room"), "it says: {}", r.why);
+    assert_eq!(r.ends(), ["take: yes", "pour: no-room"]);
+    assert_eq!(r.field(kettle, 28), Some(Value::Uint(500)), "none left it");
+    r.world.stop();
+}
+
 #[test]
 fn a_full_basket_gives_up_a_tomato_and_is_picked_into_again() {
     println!("a fruiting planter, a basket with room for two");
