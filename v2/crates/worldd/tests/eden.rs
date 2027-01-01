@@ -9042,12 +9042,6 @@ const AT_THE_PARK: &[Ask] = &[
             "eden:sit_down",
         )
     },
-    ask(
-        "helter-skelter",
-        "go down the helter-skelter",
-        "festival-helter-skelter",
-        "eden:slide_down",
-    ),
 ];
 
 /// The quad's things round its arrival point (within 13 m of the fountain): their asks end before the others set off.
