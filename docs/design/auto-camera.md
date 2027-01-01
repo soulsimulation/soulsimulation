@@ -117,7 +117,7 @@ or behind it, as there is room), and a Soul that stands may get one slow arc rou
 Some kinds say in their entry who has the floor (`roles.now.floor`), whose turn it is (`roles.<role>.turn`), who performs (`part.while`) and which
 face shows a page of words (`looks.shape.faces`, `shows`). `camera/floor.ts` reads that, `facts.floor(id)` says who it is now, and the director is
 offered one choice for such an activity, in place of its members one by one. `FloorShots` (`camera/floor-shots.ts`, numbers in `FLOOR`) covers it
-instead of the table above, and names no kind:
+instead of the table above, and names no kind. Its code is a part of its own, loaded when Broadcast is on and somebody first gathers; until it is there the table films them:
 
 - the whole first and last, and now and then between;
 - the face of who has the floor; with none of them speaking, the member who does;
