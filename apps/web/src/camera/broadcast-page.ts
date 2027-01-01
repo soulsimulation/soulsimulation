@@ -9,7 +9,7 @@
 // It is in the lazy camera chunk: nothing of it loads without the flag.
 import type { Pose } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
-import type { FloorPage, FloorActivity, FloorOn } from './floor-page.ts';
+import type { FloorPage, FloorOn } from './floor-page.ts';
 import type { ActivityFloor } from './world-facts.ts';
 import { GroupFinder, type Group } from './planner/subject-group.ts';
 import { NewFollow, entityFor, groupsIn, nodeFor, type Entity, type PlanFrame } from './follow-page.ts';
@@ -32,8 +32,6 @@ export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: Mov
 export type StageRound = { round: Step; lead: string; souls: string[] };
 /** What a body is drawn doing that is no beat (follow-page.ts `PLAIN`): a change to anything else is a Soul acting. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
-/** #10938: how high the head of one who sits, and of one who stands, reaches (m). */
-const SITS = 1.35, STANDS = 1.8;
 /** #10938: the planner finds no place for a floor's picture for so long (s): the choice is given up. */
 const STUCK = 4;
 /** The activity of one asleep on the ground (people/asleep-pose.ts), and how much lower than one who stands it is measured (m). */
@@ -115,14 +113,13 @@ export class BroadcastStage {
   /** #10938: the activities somebody has the floor of, for the director (none in the past: the world's facts are the present's). */
   floors(entities: Record<string, Entity | undefined>, speaking: ReadonlyMap<string, { at: number }>, now: number, past = false): FloorOn[] {
     if (past) return [];
-    const facts = this.follow.world.facts, has = facts.withFloor(), drawn = (node: string) => entityFor(entities, node) ?? [];
+    const facts = this.follow.world.facts, has = facts.withFloor();
     if (!this.floor) { if (has.some((id) => facts.floor(id)?.started)) void this.floorPart(); return []; }
-    const acts = has.map((id): FloorActivity => { const f = facts.floor(id); return { id, started: !!f?.started, members: f?.members.flatMap((m) => drawn(m.body)) ?? [], floor: f && { ...f, holders: f.holders.flatMap(drawn), all: f.all.flatMap(drawn) } }; });
-    return this.floor.on(acts, (id) => !!entities[id], speaking, now);
+    return this.floor.on(this.floorMade!.activitiesOf(facts, has, (node) => entityFor(entities, node)), (id) => !!entities[id], speaking, now);
   }
   /** The pictures of a floor are in a chunk of their own, loaded when Broadcast is on and somebody gathers for the first time; until then such a gathering is filmed like any other. */
   floorPart(): Promise<void> {
-    return this.floorLoading ??= loadAlone(() => import('./floor-page.ts')).then((m) => { this.floorMade = m; this.floor = new m.FloorPage(); }, (e: unknown) => { console.warn(`Broadcast: the pictures of who has the floor did not load (${errorText(e)}); a gathering is filmed without them`); });
+    return this.floorLoading ??= loadAlone(() => import('./floor-page.ts')).then((m) => { this.floorMade = m; this.floor = new m.FloorPage(); }, (e: unknown) => { console.warn(`Broadcast: floor-page did not load (${errorText(e)})`); });
   }
   private floorLoading: Promise<void> | null = null; private floorMade: typeof import('./floor-page.ts') | null = null; private floor: FloorPage | null = null;
   /** Where a sign is read from (floor-sign.ts); null: from nowhere. */
@@ -196,8 +193,7 @@ export class BroadcastStage {
       this.t += f.step;
       const seen = groupsIn(this.follow.world, f.entities, f.chunks, f.tick, f.dt, focus?.p ?? null, f.past);
       // (#10938: those of a talk or a table are together by their links, which the finder does not read)
-      const at = choice.key.startsWith('floor:') ? choice.key.slice(6) : null, known = at ? this.follow.world.facts.floor(at) : null;
-      if (at && known && !f.past && !seen.activities?.some((x) => x.id === at)) seen.activities = [...seen.activities ?? [], { id: at, name: null, started: true, members: known.members.flatMap((m) => { const body = entityFor(f.entities, m.body); return body ? [{ body, role: m.role }] : []; }) }];
+      if (choice.key.startsWith('floor:') && !f.past) this.floorMade?.together(seen, this.follow.world.facts, choice.key.slice(6), (node) => entityFor(f.entities, node));
       // (#11377: whoever stands together as a page opens has for a while: the finder, which waits seconds to be sure, is told so within three pictures)
       if (this.arriving === 'choosing' && this.met < 9) for (let i = 0; i < 3; i++, this.met++) this.finder.update(this.t += 0.7, 0.7, seen);
       this.groups = this.finder.update(this.t, f.step, seen);
@@ -235,16 +231,13 @@ export class BroadcastStage {
     }
     this.rounded = false;
     let input: SubjectIn | null;
-    // (#10938, #12126: of one who has the floor, that one's face is looked for, not the most faces: the speaker was filmed from behind)
-    const told = (g: { members: readonly { id: string }[] }, first: string) => g.members.map((m) => m.id).sort((x, y) => +(y === first) - +(x === first)).flatMap((id) => { const o = f.entities[id]; return o?.p && typeof o.yaw === 'number' ? [o] : []; });
-    const faces = (g: { members: readonly { id: string }[] }, first: string) => told(g, first).flatMap((o) => [o.p[0], o.p[2], o.yaw as number, 1]);
-    const tops = (g: { members: readonly { id: string }[] }, first: string) => told(g, first).map((o) => o.p[1] + ((typeof o.activity === 'string' && /^(sit|rest)/.test(o.activity)) || o.state?.baseActivity === 'sit' ? SITS : STANDS));
+    const faces = (g: { members: readonly { id: string }[] }, first: string) => g.members.map((m) => m.id).sort((x, y) => +(y === first) - +(x === first)).flatMap((id) => { const o = f.entities[id]; return o?.p && typeof o.yaw === 'number' ? [o.p[0], o.p[2], o.yaw, 1] : []; });
     if (b.kind === 'scene') {
       if (scene) { this.follow.asScene(); input = { ...scene.input, direct: true, scene: { ...scene.scene, faces: faces(scene, choice.focus), ...(b.wide ? { wide: true } : {}) } }; }
       else input = null;
     } else {
       const own = this.follow.subject({ ...f, id: b.lead });
-      input = own ? { ...own, direct: true, ...(b.kind === 'member' && scene ? { scene: { ...scene.scene, faces: held ? faces(scene, b.lead).map((x, i) => (i > 3 && i % 4 === 3 ? 0 : x)) : faces(scene, b.lead), ...(held ? { tops: tops(scene, b.lead) } : {}) } } : {}) } : null;
+      input = own ? { ...own, direct: true, ...(b.kind === 'member' && scene ? { scene: { ...scene.scene, ...(held ? this.floorMade!.facing(scene.members, b.lead, f.entities) : { faces: faces(scene, b.lead) }) } } : {}) } : null;
     }
     if (!input) { this.leave(); return null; }
     // no jump cuts: when every Soul of the subject is in the picture already, a new lead is cut to only for a clear

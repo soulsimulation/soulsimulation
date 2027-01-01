@@ -2,7 +2,8 @@
 // ids: what the director is offered (`FloorOn`: one choice an activity, its focus who has it), and what the stage films of it (`FloorBeat`).
 // An activity that ends, or whose floor everybody left, is offered for a while longer: its last picture is the whole.
 import { FloorShots, FLOOR, type FloorShot, type FloorTalk } from './floor-shots.ts';
-import type { ActivityFloor } from './world-facts.ts';
+import type { ActivityFloor, WorldFacts } from './world-facts.ts';
+import type { Entity } from './follow-page.ts';
 import type { Beat } from './broadcast-sequences.ts';
 import type { ProgrammeChoice } from './broadcast-programme.ts';
 
@@ -24,6 +25,27 @@ export const ON = {
 /** A body doing one of these makes no gesture: it stands, sits, walks, talks or listens. */
 const NO_GESTURE = /^(idle|stand|walk|jog|run|turn|stroll|sit|lie|sleep|rest|talk|listen|tell|present|convers)/;
 export const gestures = (activity: unknown): boolean => typeof activity === 'string' && !NO_GESTURE.test(activity.replace(/^mars:/, ''));
+
+/** The body drawn for a node of the world, if one is. */
+type DrawnAs = (node: string) => string | null;
+/** The activities `ids` of the world's facts, in the page's ids. */
+export const activitiesOf = (facts: Pick<WorldFacts, 'floor'>, ids: readonly string[], drawn: DrawnAs): FloorActivity[] => ids.map((id) => {
+  const f = facts.floor(id), of = (x: string) => drawn(x) ?? [];
+  return { id, started: !!f?.started, members: f?.members.flatMap((m) => of(m.body)) ?? [], floor: f && { ...f, holders: f.holders.flatMap(of), all: f.all.flatMap(of) } };
+});
+/** Those of a talk or a table are together by their links, which the finder of groups does not read: the filmed one is added to what it reads. */
+export function together(seen: GroupIn, facts: Pick<WorldFacts, 'floor'>, id: string, drawn: DrawnAs): void {
+  const f = facts.floor(id);
+  if (f && !seen.activities?.some((x) => x.id === id)) seen.activities = [...seen.activities ?? [], { id, name: null, started: true, members: f.members.flatMap((m) => { const body = drawn(m.body); return body ? [{ body, role: m.role }] : []; }) }];
+}
+/** How high the head of one who sits, and of one who stands, reaches (m). */
+const SITS = 1.35, STANDS = 1.8;
+/** What the planner reads of a group while `first` has the floor: that one's face alone counts (with everybody's the speaker was filmed from behind, #12126), and how high each head is. */
+export function facing(members: readonly { id: string }[], first: string, entities: Record<string, Entity | undefined>): { faces: number[]; tops: number[] } {
+  const all = members.map((m) => m.id).sort((x, y) => +(y === first) - +(x === first)).flatMap((id) => { const o = entities[id]; return o?.p && typeof o.yaw === 'number' ? [o] : []; });
+  return { faces: all.flatMap((o, i) => [o.p[0]!, o.p[2]!, o.yaw!, i ? 0 : 1]),
+    tops: all.map((o) => o.p[1]! + ((typeof o.activity === 'string' && /^(sit|rest)/.test(o.activity)) || o.state?.baseActivity === 'sit' ? SITS : STANDS)) };
+}
 
 export class FloorPage {
   private readonly seen = new Map<string, { on: FloorOn; floor: ActivityFloor; from: number; at: number }>();
