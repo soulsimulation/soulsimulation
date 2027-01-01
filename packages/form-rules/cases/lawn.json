@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:lawn (0.135 E1): wander across it, or lie down on the grass where you are to nap or watch the sky (stand again with the body's own stand); none needs anything or changes anything.",
+ "about": "eden:lawn (0.135 E1): wander across it from side to side with short stops (#12300), or lie down on the grass where you are to nap or watch the sky (stand again with the body's own stand); none needs anything or changes anything.",
  "cases": [
   {
    "name": "wander_every_need_met",

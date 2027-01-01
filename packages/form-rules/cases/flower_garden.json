@@ -1,6 +1,6 @@
 {
   "format": "souls-form-cases/1",
-  "about": "eden:flower_garden (SA-X29, #2919): a flower garden. wander needs nothing: anyone may do it at any time, and it changes no state (the walk is the body's, Engine v2).",
+  "about": "eden:flower_garden (SA-X29, #2919): a flower garden. wander needs nothing: anyone may do it at any time, and it changes no state. Its steps walk the gravel path up and back with short stops at the beds (#12300).",
   "cases": [
     {
       "name": "wander_every_need_met",
