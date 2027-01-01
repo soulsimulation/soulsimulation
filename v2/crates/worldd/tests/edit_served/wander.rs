@@ -55,7 +55,7 @@ fn world_with(tag: &str, g: &Ground, souls: u64) -> (Seeded, PathBuf, Served, Id
     let [x, z] = AT.map(|v| v / 1000);
     let [w, d2] = g.half.map(|v| v / 1000);
     let kind = format!(
-        r#"{{"ref": "core-ground@1", "hash": "{}", "name": "core:ground", "form": "area", "layer": "surface"}}"#,
+        r#"{{"ref": "yard-patch@1", "hash": "{}", "name": "yard:patch", "form": "area", "layer": "surface"}}"#,
         "ab".repeat(32)
     );
     let area = format!(
@@ -71,7 +71,7 @@ fn world_with(tag: &str, g: &Ground, souls: u64) -> (Seeded, PathBuf, Served, Id
         false => String::new(),
     };
     let thing = format!(
-        r#"{{"id": "e_thing", "def": "core-ground@1", "ref": "core-ground@1", "parent": null,
+        r#"{{"id": "e_thing", "def": "yard-patch@1", "ref": "yard-patch@1", "parent": null,
           "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "thing",
           "worldShape": true, "entry": "{}", "shape": {{"area": {area}}}{solids}}}"#,
         g.entry
