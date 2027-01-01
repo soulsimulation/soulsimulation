@@ -212,7 +212,7 @@ class Kind {
     });
     this.coarse = [];
   }
-  private copies = false;
+  private copies = true;
   /** Once the arrival card is gone: the far ones become copies. Until then all are in the big draw, for copies need a program of their own, and behind
    *  the card each takes a tenth of a second and more. It is linked beside the page, and no plant changes its look with the change. */
   letCopies() {
