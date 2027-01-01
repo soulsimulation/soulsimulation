@@ -32,8 +32,14 @@ export function ChatButtons(){
  </span>;
 }
 
+/** The last eight to talk each have a colour of their own, so neighbours in the chat never share one, however many Souls there are. The
+ *  subtitles beside it take the same. `ids`: newest first. */
+export function chatColours(ids:readonly string[]):ReadonlyMap<string,string>{
+ const out=new Map(ids.map(id=>[id,soulColours.liked(id)]));for(const [id,c] of soulColours.of(ids.slice(0,COLOURS.length),'soul chat'))out.set(id,c);return out;
+}
+
 /** Everything said aloud in the world, beside the picture; on a phone over its lower part. */
-export function SoulChat({log,version,tick,worldName,handle,cameraMode,poseOf,here}:{log:SoulChatLog;version:number;/** The tick of the picture; null: none yet. */tick:number|null;worldName:string;handle:WorldViewerHandle|null;cameraMode:string|undefined;poseOf:(soulId:string)=>Point|null;/** Who is in the world now, and what each does in the page's own words. */here:readonly Here[]}){
+export function SoulChat({log,version,tick,colours,worldName,handle,cameraMode,poseOf,here}:{log:SoulChatLog;version:number;/** The tick of the picture; null: none yet. */tick:number|null;colours:ReadonlyMap<string,string>;worldName:string;handle:WorldViewerHandle|null;cameraMode:string|undefined;poseOf:(soulId:string)=>Point|null;/** Who is in the world now, and what each does in the page's own words. */here:readonly Here[]}){
  const {calm,air}=useChatView();
  const [open,setOpen]=useState<ReadonlySet<string>>(new Set()),[full,setFull]=useState<ReadonlySet<string>>(new Set());
  const [places,setPlaces]=useState<{of:Places}|null>(null);
@@ -46,8 +52,6 @@ export function SoulChat({log,version,tick,worldName,handle,cameraMode,poseOf,he
   for(const r of log.rows){if(r.p!==undefined)continue;if(now-r.at>HERE_MS||r.replay){r.p=null;r.place=null;continue;}if(places){r.p=poseOf(r.soulId);r.place=r.p?places.of(r.p):null;}}
   return chatGroups(tick===null?log.rows:log.rows.filter(r=>r.tick<=tick),open);
  },[log,version,upTo,open,places]);// eslint-disable-line react-hooks/exhaustive-deps -- `upTo` says when the picture's tick changes what is shown
- // the last eight to talk each have a colour of their own, so neighbours never share one, however many Souls there are; the subtitles take the same
- const colours=useMemo(()=>{const ids=[...new Set(groups.map(g=>g.soulId).reverse())],out=new Map(ids.map(id=>[id,soulColours.liked(id)]));for(const [id,c] of soulColours.of(ids.slice(0,COLOURS.length),'soul chat'))out.set(id,c);return out;},[groups]);
  // the words the subtitles show now: their row is lit, so that the two are read as one
  const said=new Set((subtitlesOnAir()?.speaking??[]).map(s=>s.soulId)),lit=new Set<string>();
  if(said.size)for(let i=groups.length-1,left=new Set(said);i>=0&&left.size&&i>groups.length-40;i--){const g=groups[i]!;if(g.kind==='said'&&left.delete(g.soulId))lit.add(g.lines.at(-1)!.key);}
@@ -71,7 +75,7 @@ export function SoulChat({log,version,tick,worldName,handle,cameraMode,poseOf,he
    <header className="chat-head"><b>Soul chat</b><span>{worldName}</span>{!air&&<button type="button" className="chat-close" aria-label="Close Soul chat" title="Close" onClick={()=>{if(calm)watchCalmly(false);openChat(false);}}>×</button>}</header>
    <div className="chat-list" ref={list} onScroll={onScroll} tabIndex={air?undefined:0} role="log" aria-live="off" aria-label="Lines, newest last">
     <Roster here={here} press={press}/>
-    <div className="chat-rows">{groups.length?groups.map(g=><Group key={g.key} g={g} colour={colours.get(g.soulId)!} lit={g.lines.find(r=>lit.has(r.key))?.key??null} full={full} fresh={now-g.lines.at(-1)!.at<4_000} press={press}/>):<p className="chat-empty">Nobody is talking just now.</p>}</div>
+    <div className="chat-rows">{groups.length?groups.map(g=><Group key={g.key} g={g} colour={colours.get(g.soulId)??soulColours.liked(g.soulId)} lit={g.lines.find(r=>lit.has(r.key))?.key??null} full={full} fresh={now-g.lines.at(-1)!.at<4_000} press={press}/>):<p className="chat-empty">Nobody is talking just now.</p>}</div>
    </div>
    {unread>0&&!air&&<button type="button" className="chat-new" onClick={jump}>{unread} new line{unread===1?'':'s'} ↓</button>}
   </aside>

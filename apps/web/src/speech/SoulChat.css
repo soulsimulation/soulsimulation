@@ -33,7 +33,7 @@ html.soul-chat-open.calm-view{background:#0f100e}
 .chat-came{display:flex;align-items:baseline;justify-content:space-between;gap:.6em;margin:0 0 .85em;color:var(--dim)}
 .chat-came bdi{color:var(--soul)}
 .chat-came time{flex:none;font-size:.82em;font-variant-numeric:tabular-nums}
-.chat-here{padding:1.5em 1.1em 1.6em;color:var(--dim)}
+.chat-here{margin:0;border:0;border-radius:0;background:none;padding:1.5em 1.1em 1.6em;color:var(--dim)}
 .chat-here h3{margin:0 0 .5em;font:inherit;font-size:.9em}
 .chat-here ul{list-style:none;margin:0;padding:0;display:grid;gap:.34em}
 .chat-here li{display:flex;align-items:baseline;gap:.6em;min-width:0}
