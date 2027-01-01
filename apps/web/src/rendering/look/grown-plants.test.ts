@@ -230,18 +230,20 @@ void test('the published plants stand until the program is linked; the far ones 
     return [copies(published), many && here / (many / (at ? 20 : 30)), far];
   };
   const whole = (p: readonly number[], n: number) => assert.equal(p[0] + p[1] + p[2], n, `each plant once: ${p}`);
+  /** The pictures until one of them is so, two seconds of them at least. */
+  const until = async (published: THREE.InstancedMesh, n: number, so: (p: readonly number[]) => boolean) => { let p = picture(published); for (let i = 0; i < 2000 && !so(p); i++) { whole(p, n); await wait(1); p = picture(published); } whole(p, n); return p; };
   try {
     for (let i = 0; i < 2000 && !asked.length; i++) { await wait(0); assert.deepEqual(picture(v.clay), [30, 0, 0]); }
     await wait(60); assert.deepEqual(picture(v.clay), [30, 0, 0], 'not linked yet');
-    const kept = v.instancer.revision; linked.add('grown, plain'); await wait(80); assert.deepEqual(picture(v.clay), [0, 30, 0], 'all in the one draw'); assert.ok(v.instancer.revision > kept, 'the kept shadows are told');
+    const kept = v.instancer.revision; linked.add('grown, plain'); assert.deepEqual(await until(v.clay, 30, (p) => !p[0]), [0, 30, 0], 'all in the one draw'); assert.ok(v.instancer.revision > kept, 'the kept shadows are told');
     picture(v.clay); const calm = v.instancer.revision; for (let i = 0; i < 30; i++) whole(picture(v.clay), 30); assert.equal(v.instancer.revision, calm); assert.deepEqual([...new Set(asked)], ['grown forms'], 'behind the card no program is asked for but this one');
     arrivalMark('first-live-frame'); for (let i = 0; i < 5; i++) { assert.deepEqual(picture(v.clay), [0, 30, 0], 'the program for copies is not linked'); await wait(10); } assert.ok(asked.includes('grown forms, far'));
-    linked.add('grown, far'); await wait(80); const then = picture(v.clay); whole(then, 30); assert.ok(then[2] > 0, 'far ones are copies now');
+    linked.add('grown, far'); assert.ok((await until(v.clay, 30, (p) => p[2] > 0))[2] > 0, 'far ones are copies now');
     // a kind that comes later
     const proto = new THREE.Group(), m = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshStandardMaterial()); m.name = 'kit:ceramic:0 foliage'; proto.add(m); const had = new Set(v.instancer.group.children);
     v.instancer.ensure('l', proto, second); for (let i = 0; i < 20; i++) v.instancer.set('l', `l_${i}`, new THREE.Vector3(i * 10, 0, 30), 0.3, 1);
     const clay = v.instancer.group.children.find((o) => !had.has(o)) as THREE.InstancedMesh; whole(picture(clay), 20);
-    for (let i = 0; i < 2000 && copies(clay); i++) { whole(picture(clay), 20); whole(picture(v.clay), 30); await wait(1); } await wait(80); const late = picture(clay); whole(late, 20); assert.ok(late[2] > 0);
+    for (let i = 0; i < 2000 && copies(clay); i++) { whole(picture(clay), 20); whole(picture(v.clay), 30); await wait(1); } assert.ok((await until(clay, 20, (p) => p[2] > 0))[2] > 0);
   } finally { release(); v.undo(); }
 });
 
