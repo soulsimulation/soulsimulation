@@ -9,7 +9,7 @@ import { retryImport } from './retry-import.ts';
 /** How long before it is asked for the second and the third time, ms. */
 export const AGAIN_MS = [1_000, 5_000] as const;
 /** What the viewer reads, and how long it stays once the world is in view, ms. */
-export const PLAINER = 'Some movements are drawn more simply: a small part of this page did not load. Reload the page to get it.', SAID_MS = 30_000;
+export const PLAINER = 'Some things here are drawn more simply: a small part of this page did not load. Reload the page to get it.', SAID_MS = 30_000;
 
 /** Whether this page has a viewer to tell. Not one that is a picture or is recorded (`?shot`, `?feed`, `?track`, a live stream's `?stream`, a browser
  *  driven by a tool, as the films are taken), and not one inside another page: the line never stands in a film. */
@@ -28,11 +28,17 @@ function say() {
   });
 }
 /** `load()`; where it fails because the browser is offline, once more when it says it is online again. */
-const onceOnline = <T>(load: () => Promise<T>): Promise<T> => load().catch(async (e: unknown) => {
-  if (typeof window === 'undefined' || navigator.onLine !== false) throw e;
+const offline = () => typeof window !== 'undefined' && navigator.onLine === false;
+const onceOnline = <T>(load: () => Promise<T>): Promise<T> => loadAlone(load, offline).catch(async (e: unknown) => {
+  if (!offline()) throw e;
   await new Promise<void>((back) => window.addEventListener('online', () => back(), { once: true }));
   return load();
 });
 /** The part, or null when it did not come for good. Never rejects. `name`: what a report calls it. */
 export const drawnPart = <T>(name: string, load: () => Promise<T>, again: readonly number[] = AGAIN_MS): Promise<T | null> =>
   retryImport(name, () => onceOnline(() => loadAlone(load)), again).catch(() => { say(); return null; });
+/** A part without which the picture is wrong, not only plainer: how people are made, the looks of Souls, the look of a world, a site being built.
+ *  Asked for as often. The last failure is its caller's, who goes on without it: while the cover is up the page is loaded anew for it, as before
+ *  (retry-import.ts); once the viewer sees the world the page stays, and the same line says so. */
+export const picturePart = <T>(name: string, load: () => Promise<T>, again: readonly number[] = AGAIN_MS): Promise<T> =>
+  retryImport(name, () => onceOnline(load), again).catch((e: unknown) => { say(); throw e; });

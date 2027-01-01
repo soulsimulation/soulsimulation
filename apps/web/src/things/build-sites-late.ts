@@ -4,6 +4,7 @@
 // the style), loads the sites when the first site is published or fetched, and from then on passes everything to them.
 import * as THREE from 'three';
 import type { PublicSite, SiteModel, WorldBuildSites } from './WorldBuildSites.ts';
+import { picturePart } from '../start/drawn-part.ts';
 
 /** A thing that is part of a site eases in at this scale and time, and a removed one leaves after this delay. */
 export const SITE_REFINEMENT = { scale: 0.9, seconds: 1.2, removalDelaySeconds: 2.5 * 0.6 } as const;
@@ -46,7 +47,7 @@ export class LateBuildSites {
 
   /** Loads the sites' code once, and hands them what the layer said before. */
   load(): Promise<void> {
-    this.ready ??= import('./WorldBuildSites.ts').then(({ WorldBuildSites }) => {
+    this.ready ??= picturePart('Building sites', () => import('./WorldBuildSites.ts')).then(({ WorldBuildSites }) => {
       if (this.disposed) return;
       const s = new WorldBuildSites(this.options);
       if (this.style !== null) s.siteStyle(this.style);
@@ -55,7 +56,7 @@ export class LateBuildSites {
       for (const [input, now] of this.waiting) s.apply(input, now);
       this.waiting = []; this.snapshot = null;
       this.group.add(s.group); this.sites = s;
-    });
+    }, () => { this.ready = null; });   // what was said is kept, and the next word of a site asks again
     return this.ready;
   }
 

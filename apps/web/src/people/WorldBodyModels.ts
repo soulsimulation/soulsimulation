@@ -4,12 +4,13 @@ import type {Template} from './people.ts';
 import {recordedBody,admittedBodyUrl} from '../replay/recorded-body.ts';
 import {worldPath} from '../start/world-path.ts';
 import {loadAlone} from '../start/quietly.ts';
+import { picturePart } from '../start/drawn-part.ts';
 import {validateBodyRig} from './body-rig.ts';
 import {LOOK_MODEL} from '../humanoid/look.ts';
 import {firstRigs,type RigViewer} from './rig-order.ts';
 import {withRetry,type RetryOptions} from '../drawing/retry.ts';
 // P1 phones: the template builders (people.ts, humanoid/compose.ts) load with the first body that needs one, not on arrival
-const people=()=>import('./people.ts'),compose=()=>import('../humanoid/compose.ts');
+const people=()=>picturePart('People',()=>import('./people.ts')),looks=()=>import('../humanoid/compose.ts'),compose=()=>picturePart('Looks of Souls',looks);
 /** Looks composed at once while a viewer is set. Each takes several turns of the page's one queue: with 200 at once all
  *  of them were done together, 40 s after the arrival, the followed Soul's too (#8116). */
 export const LOOKS_AT_ONCE=16;
@@ -34,7 +35,7 @@ export class WorldBodyModels{
  /** A Soul is expected: what every look needs comes now, not when its body stands there as a simple figure. In a world
   *  without a Soul nothing has asked for it yet. While held, after that. One part alone: the people's code comes with it,
   *  and of two that fail `loadAlone` notes one. A failure is the first look's to say: it asks again. */
- expect(){this.expected=true;if(this.held||this.disposed)return;this.expected=false;void loadAlone(compose).then(m=>m.humanoidKit(this.loader).warm()).catch(()=>{});}
+ expect(){this.expected=true;if(this.held||this.disposed)return;this.expected=false;void loadAlone(looks).then(m=>m.humanoidKit(this.loader).warm()).catch(()=>{});}
  private expected=false;
  sync(records:Readonly<Record<string,{kind:string;body?:unknown}>>,entities:Readonly<Record<string,SampledEntity>>){
   if(this.expected&&!this.held)this.expect();

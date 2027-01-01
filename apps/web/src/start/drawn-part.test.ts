@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { ALONE } from './app-cdn.ts';
 import { arrivalMark } from './arrival-marks.ts';
-import { AGAIN_MS, drawnPart, PLAINER, SAID_MS, tellsViewer } from './drawn-part.ts';
+import { AGAIN_MS, drawnPart, picturePart, PLAINER, SAID_MS, tellsViewer } from './drawn-part.ts';
 
 const settle = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 const noted = (e: object) => (globalThis as unknown as Record<string, WeakSet<object> | undefined>)[ALONE]?.has(e);
@@ -20,6 +20,12 @@ const frame = { append: (l: (typeof lines)[0]) => lines.push(l) }, page = Object
 Object.assign(globalThis, { window: Object.assign(page, { self: page }), location: { reload: () => { reloads++; }, search: '', pathname: '/w/eden/' }, document: { querySelector: () => frame,
   createElement: () => { const line = { textContent: '', className: '', setAttribute: () => {}, remove: () => { lines.splice(lines.indexOf(line), 1); } }; return line; } } });
 const browser = { onLine: true, webdriver: false }; Object.defineProperty(globalThis, 'navigator', { value: browser, configurable: true });
+
+test('a part the picture is wrong without, while the cover is up: asked for three times, and only the last failure is left to the page\'s rule', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] }); const at = location as { search: string }, p = part(Infinity); let over: unknown; at.search = '?shot=1'; picturePart('Looks', p.load).catch((e) => { over = e; });
+  for (const ms of AGAIN_MS) { await settle(); t.mock.timers.tick(ms); } await settle(); at.search = '';
+  assert.equal(over, p.errors[2]); assert.deepEqual(p.errors.map(noted), [true, true, false]);
+});
 
 test('fails once, or twice: it comes, the page stays, and nobody is told', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] }); arrivalMark('card-done'); assert.deepEqual(AGAIN_MS, [1_000, 5_000]);
@@ -39,7 +45,7 @@ test('the line never stands in a picture, a feed, a recording, a live stream or 
 });
 
 test('fails for good, as when its old name is gone after a release: the page goes on without it and says so once, and never loads itself anew', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] }); const two = [part(Infinity), part(Infinity)], got = Promise.all(two.map((p) => drawnPart('Hugs', p.load)));
+  t.mock.timers.enable({ apis: ['setTimeout'] }); const two = [part(Infinity), part(Infinity)], got = Promise.all([drawnPart('Hugs', two[0].load), picturePart('Looks', two[1].load).catch(() => null)]);   // the second would have loaded the page anew while the cover was up
   for (const ms of AGAIN_MS) { await settle(); assert.equal(lines.length, 0, 'not while it may still come'); t.mock.timers.tick(ms); }
   assert.deepEqual(await got, [null, null]); await settle(); assert.deepEqual(two.map((p) => p.asked()), [3, 3]); assert.ok(two.every((p) => p.errors.every(noted)));
   assert.deepEqual(lines.map((l) => l.textContent), [PLAINER], 'one line for both'); assert.match(PLAINER, /drawn more simply.*Reload the page/); assert.equal(reloads, 0);
@@ -62,4 +68,19 @@ test('how one lies in a place fails twice and comes the third time: the next pic
   const lie = await import('../people/lie-in.ts'); t.mock.timers.enable({ apis: ['setTimeout'] });
   try { let over = false; const ready = lie.insideReady().then(() => { over = true; }); for (let i = 0; i < 400 && !over; i++) { await new Promise((ok) => setImmediate(ok)); t.mock.timers.tick(100); } await ready; } finally { hook.deregister(); }
   assert.equal(errors.length, 2); assert.ok(errors.every(noted), 'none of them loads the page anew'); assert.ok(lie.inside);
+});
+
+test('the clothes of a default person do not come: the person is drawn without them, not as a stand-in', async (t) => {
+  const errors: Error[] = [], hook = registerHooks({ resolve(at, ctx, next) { if (at.endsWith('/presets.mjs')) { errors.push(Error('not there')); throw errors.at(-1)!; } return next(at, ctx); } });
+  const { collectTemplateAppearance } = await import('../people/human-appearance.ts'); t.mock.timers.enable({ apis: ['setTimeout'] });
+  try { let got: unknown = 'waits'; collectTemplateAppearance({} as never, 'casual', 'a').then((v) => { got = v; }, (e) => { got = e; });
+    for (let i = 0; i < 400 && got === 'waits'; i++) { await new Promise((ok) => setImmediate(ok)); t.mock.timers.tick(100); } assert.equal(got, undefined); } finally { hook.deregister(); }
+  assert.equal(errors.length, 3); assert.ok(errors.every(noted), 'the page stays');
+});
+
+test('a building site\'s drawing does not come: the next word of a site asks for it again, and what was said before is drawn too', async (t) => {
+  const errors: Error[] = [], hook = registerHooks({ resolve(at, ctx, next) { if (at.endsWith('/WorldBuildSites.ts') && errors.length < 3) { errors.push(Error('not there')); throw errors.at(-1)!; } return next(at, ctx); } });
+  const { LateBuildSites } = await import('../things/build-sites-late.ts'); t.mock.timers.enable({ apis: ['setTimeout'] });
+  const late = new LateBuildSites({} as never), go = async (until: () => boolean) => { for (let i = 0; i < 400 && !until(); i++) { await new Promise((ok) => setImmediate(ok)); t.mock.timers.tick(100); } };
+  try { void late.load(); await go(() => late.ready === null); assert.equal(errors.length, 3); assert.equal(late.loaded, false); void late.load(); await go(() => late.loaded); assert.equal(late.loaded, true); } finally { hook.deregister(); }
 });

@@ -68,6 +68,9 @@ test('A3: a God Mode panel whose import rejects stays in its own boundary; the w
     const retry = container.find('data-part-failed');
     assert.equal(retry.length, 1, 'asked for, God Mode shows one quiet retry in its place');
     assert.equal(retry[0]!.textContent, 'God Mode did not load · Try again');
+    const press = Object.entries(retry[0]!).find(([k]) => k.startsWith('__reactProps'))?.[1] as { onClick(): void };
+    await act(async () => { press.onClick(); }); await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
+    assert.equal(container.find('data-part-failed')[0]?.textContent, 'God Mode did not load · Reload the page', 'asked again and gone for good: only the page loaded anew brings it');
     assert.equal(container.find('data-world').length, 1);
   } finally {
     await act(async () => { closeGod(); root.unmount(); });

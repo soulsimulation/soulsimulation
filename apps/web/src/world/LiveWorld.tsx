@@ -77,7 +77,7 @@ import {WorldBodyStandIns} from '../people/WorldBodyStandIns.ts';
 /** F12: whether this page's arrival card has gone (speech anchors wait for it). */
 let arrivalCardDone=false;void whenMarked('card-done').then(()=>{arrivalCardDone=true;});
 let peopleKit:typeof import('../people/people-kit.ts')|null=null,peopleKitLoad:Promise<typeof import('../people/people-kit.ts')>|null=null;
-const loadPeopleKit=()=>peopleKitLoad??=import('../people/people-kit.ts').then(m=>peopleKit=m,e=>{peopleKitLoad=null;throw e;});
+const loadPeopleKit=()=>peopleKitLoad??=picturePart('People',()=>import('../people/people-kit.ts')).then(m=>peopleKit=m,e=>{peopleKitLoad=null;throw e;});
 if(!newWorld)void loadPeopleKit().catch(()=>{});
 import {depictedWorldLocations,type WorldLocation} from '../places/WorldLocations.ts';
 import {namedCount,namedLocations,namedSignature,withNamed,type NamedNode} from '../places/named-locations.ts';
@@ -94,6 +94,7 @@ import { publishEntityWorld, retireEntityWorld } from './entity-world-global.ts'
 import { decodeSceneCapturePublication } from '@souls/protocol/scene-capture';
 import { WorldSceneHistory } from '../replay/WorldSceneHistory.ts';
 import { apiPath } from '../start/world-path.ts';
+import { picturePart } from '../start/drawn-part.ts';
 import { BASE } from '../start/base-path.ts';
 import { newWorld } from '../start/world-kind.ts';
 import { oldViews, streamBound } from '../v2-engine/source/scene-offer.ts';
@@ -371,7 +372,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if(abort.signal.aborted)return null;
       const worker=!phoneOff.has('worker')&&await workerSimplifier(()=>new Worker(new URL('../drawing/mesh-lod.worker.ts',import.meta.url),{type:'module'}),15000,abort.signal);
       if(abort.signal.aborted)return null;
-      return worker||import('meshoptimizer/simplifier').then(async m=>{await m.MeshoptSimplifier.ready;return !abort.signal.aborted&&m.MeshoptSimplifier.supported?m.MeshoptSimplifier as unknown as Simplifier:null;});
+      return worker||retryImport('Far shapes',()=>import('meshoptimizer/simplifier')).then(async m=>{await m.MeshoptSimplifier.ready;return !abort.signal.aborted&&m.MeshoptSimplifier.supported?m.MeshoptSimplifier as unknown as Simplifier:null;});
     }):null;  // levels built in a worker (?phoneOff=worker: in-thread)
     (window as unknown as {__soulsQuality?:unknown}).__soulsQuality={tier:quality.tier,reason:quality.reason,maxPixelRatio:quality.maxPixelRatio,detail:()=>distanceDetail?{...distanceDetail.stats}:null,lod:()=>meshLod?{...meshLod.stats}:null,standIns:()=>farStandIns?{...farStandIns.stats}:null};
     const shotMode=new URLSearchParams(location.search).has('shot'),mayFreeze=stillMayFreeze(location.search);
