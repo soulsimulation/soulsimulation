@@ -1,6 +1,6 @@
 //! An order to walk that comes while the world carries the Soul over a staircase is never refused for where it is just
 //! then: its way is planned from the floor it lands on. Before, one to the place it was already going to was planned from
-//! the middle of the stairs, on no floor, and refused `off-ground`; the next one, sent a moment later, worked.
+//! the middle of the stairs, on no floor, and refused.
 
 use super::doorway_room::{Way, way};
 use super::*;
@@ -139,15 +139,22 @@ fn an_order_at_any_point_of_a_staircase_arrives() {
         let mut s = Stairs::new(&[(who, size, 0)]);
         for from in [0, 1] {
             let to = 1 - from;
+            let first = s.send(who, from, 0);
+            assert_eq!(s.until(first), Ok(()), "{size:?} to its first end, {from}");
             // The ticks of a walk left alone in which it is on the stairs.
             let first = s.send(who, to, 0);
             let (mut n, mut on) = (0usize, Vec::new());
-            while !s.tick().iter().any(|(o, _)| *o == first) {
+            let how = loop {
+                if let Some((_, how)) = s.tick().into_iter().find(|(o, _)| *o == first) {
+                    break how;
+                }
                 n += 1;
                 if s.on_stairs(who) {
                     on.push(n);
                 }
-            }
+            };
+            assert_eq!(how, Ok(()), "{size:?} over the stairs from {from}");
+            assert!(on.len() > 20, "{size:?} from {from} was on them at {on:?}");
             let (start, end) = (on[0] - 3, on[on.len() - 1] + 3);
             let back = s.send(who, from, 0);
             assert_eq!(s.until(back), Ok(()), "{size:?} back to {from}");
@@ -171,11 +178,8 @@ fn an_order_at_any_point_of_a_staircase_arrives() {
         }
     }
     println!("{asked} orders on the stairs, {} refused", refused.len());
-    assert!(
-        refused.is_empty(),
-        "{} of {asked}: {refused:#?}",
-        refused.len()
-    );
+    refused.iter().for_each(|r| println!("  {r}"));
+    assert!(refused.is_empty(), "{} of {asked} refused", refused.len());
 }
 
 /// Two go over the stairs from both ends, each sent again and again to where it is going: both arrive, and no order is
@@ -207,7 +211,7 @@ fn two_sent_again_and_again_on_a_staircase_both_arrive() {
             }
         }
         let refused: Vec<_> = (ended.iter().filter_map(|e| e.as_ref().err()))
-            .filter(|e| e.contains("off-ground"))
+            .filter(|e| e.contains("off-ground") || e.contains("no-way"))
             .collect();
         println!(
             "sent again every {every} ticks: {orders} orders, {} refused",
