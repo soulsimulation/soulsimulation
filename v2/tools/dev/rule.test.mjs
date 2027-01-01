@@ -15,7 +15,7 @@ const CHECKOUT = realpathSync(mkdtempSync(join(tmpdir(), 'checkout-'))), DEV = '
 const RULE = join(CHECKOUT, DEV, 'rule.mjs'), COPY = join(CHECKOUT, DEV, 'copy.mjs'), mine = [], folders = [CHECKOUT];
 for (const d of [DEV, 'tools/lib']) cpSync(join(import.meta.dirname, '../../..', d), join(CHECKOUT, d), { recursive: true });
 mkdirSync(RAIN, { recursive: true });
-writeFileSync(join(RAIN, 'rule.rs'), '// rain at six each evening\n');
+writeFileSync(join(RAIN, 'rule.rs'), '//! Rain at six,\n//! each evening.\n//!\n//! More.\n');
 writeFileSync(join(RAIN, 'days.json'), JSON.stringify({ '2027-01-01': Array(12).fill(0).with(9, 2) }));
 writeFileSync(join(RAIN, 'test_rain.wasm'), 'a rule of this test');   // the stand-in reads no more of it than how it begins
 after(() => { for (const p of mine) p.kill('SIGKILL'); for (const d of folders) rmSync(d, { recursive: true, force: true }); });
@@ -109,7 +109,7 @@ test('a rule whose check does not hold is not switched on: which check, and what
   assert.match(w.say('on', own((at) => rmSync(join(at, 'test_rain.wasm')))).said, /has no test_rain\.wasm: build it first/);
   assert.match(w.say('on', own((at) => { rmSync(join(at, 'days.json')); writeFileSync(join(at, 'acts.json'), '{}'); })).said, /this rule is for act, and this world's engine takes one for weather, pace only/);
   assert.match(w.say('on', own((at) => writeFileSync(join(at, 'acts.json'), '{}'))).said, /has days\.json and acts\.json, and a rule is for one question/);
-  assert.match(w.say('on', 'no-such-rule').said, /no add-on is called no-such-rule/);
+  assert.match(w.say('on', 'no-such-rule').said, /no add-on is called no-such-rule[^]*\n {2}test-rain \(weather\): Rain at six, each evening\.\n/, 'a name nobody has: the ones there are');
   const at = own((d) => writeFileSync(join(d, 'rule.rs'), 'bad')), named = spawnSync(process.execPath, [RULE, w.dir, String(w.pid), 'look', 'test-rain'], { encoding: 'utf8', cwd: join(at, '..') });
   assert.match(named.stdout, /^test_rain lies in this checkout's v2\/addons/, 'a bare name is the one in v2/addons, whatever lies where one stands');
   assert.match(w.say('up').said, /rule on <name/);

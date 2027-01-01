@@ -7,7 +7,7 @@
 //   <folder>/rule on <file.wasm>        a module alone, as a friend passes it on; what it is asked is found by the engine's checks
 //   <folder>/rule look <any of these>   what it is, what it may do and what it will do; nothing is switched on
 //   <folder>/rule off [weather|pace|act] the world's own again: every rule, or the one for that question
-//   <folder>/rule                       how it stands: used since when, or skipped since when and why
+//   <folder>/rule                       how it stands: used since when, or skipped since when and why; and which ones lie here
 //
 // `on` runs the engine's own checks first (`worldd addon --check`) and changes nothing when one does not hold. Then it
 // sets the rule, has run.sh start the world again (SIGUSR1), waits until the world itself says that it goes by the rule,
@@ -20,9 +20,10 @@
 // Only a world on this computer has the command: it reads and writes the world's folder and signals its run.sh. Nothing here
 // runs a rule: only the engine does, by its limits of steps and memory, and gives it no file, network or clock.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { HANDED_IN, saysOf, TESTS } from '../../../tools/lib/addons.mjs';
 import { isMain } from '../../../tools/lib/is-main.mjs';
 import { canTell, holder } from './copy.mjs';
 import { asWord, noted } from './stays.mjs';
@@ -32,11 +33,11 @@ import { asWord, noted } from './stays.mjs';
  *  is said of the days ahead, for the weather read off them, for the others that nobody can know. */
 const WHO = 'the date, the hour, the weather, the world\'s seed, and of the body its number, its place and how many things it holds', NOR = 'nothing of this computer or the network';
 const QUESTIONS = {
-  weather: { test: 'days.json', does: 'makes the weather', may: 'what weather each day has', told: 'the date and the world\'s seed, and nothing of this computer, the network or a Soul', own: 'the world\'s own weather',
+  weather: { test: TESTS.weather, does: 'makes the weather', may: 'what weather each day has', told: 'the date and the world\'s seed, and nothing of this computer, the network or a Soul', own: 'the world\'s own weather',
     fails: (n) => `skipped since ${n.skipped_since}, because ${n.because}; the world's own weather instead`, next: ahead },
-  pace: { test: 'paces.json', does: 'sets how fast Souls go', may: 'how fast a Soul goes on foot, from half to twice the world\'s own pace', told: `${WHO}, and whether it walks, jogs or runs, so it can treat one Soul otherwise than another, and ${NOR}`, own: 'the world\'s own pace',
+  pace: { test: TESTS.pace, does: 'sets how fast Souls go', may: 'how fast a Soul goes on foot, from half to twice the world\'s own pace', told: `${WHO}, and whether it walks, jogs or runs, so it can treat one Soul otherwise than another, and ${NOR}`, own: 'the world\'s own pace',
     fails: (n) => `it fails since ${n.skipped_since}, because ${n.because}; such a walk goes at the world's own pace`, next: 'it is asked at each walk, by who walks, where and when, so its next time cannot be said: have a Soul walk' },
-  act: { test: 'acts.json', does: 'may say no to an act', may: 'whether an act of a Soul\'s is refused, and the words of the no, at most 120 bytes; never a walk, steering, rising, leaving or putting down. Those words are the rule\'s own: the refused Soul\'s agent reads them, in quotes, and nobody can list them beforehand', told: `${WHO}, what it stands or sits on, the act and the things in it, so it can treat one Soul otherwise than another, and ${NOR}`, own: 'every act as the world has it',
+  act: { test: TESTS.act, does: 'may say no to an act', may: 'whether an act of a Soul\'s is refused, and the words of the no, at most 120 bytes; never a walk, steering, rising, leaving or putting down. Those words are the rule\'s own: the refused Soul\'s agent reads them, in quotes, and nobody can list them beforehand', told: `${WHO}, what it stands or sits on, the act and the things in it, so it can treat one Soul otherwise than another, and ${NOR}`, own: 'every act as the world has it',
     fails: (n) => `it fails since ${n.skipped_since}, because ${n.because}; such an act is not refused by it`, next: 'it is asked at each act, by who does what, where and when, so its next no cannot be said: have a Soul try' },
 };
 const KINDS = ['clear', 'cloudy', 'rain', 'wind', 'fog', 'storm', 'snow'];
@@ -132,12 +133,20 @@ async function again(w, there) {
 
 // ---- the three things it does
 
+/** The add-ons of this checkout, each with what it is for and its own first lines; and where others hand theirs in. */
+function here() {
+  const all = readdirSync(ADDONS, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync(join(ADDONS, d.name, 'rule.rs'))).map(({ name }) => {
+    const [question] = Object.keys(QUESTIONS).filter((q) => existsSync(join(ADDONS, name, QUESTIONS[q].test)));
+    return `  ${name}${question ? ` (${question})` : ''}: ${saysOf(readFileSync(join(ADDONS, name, 'rule.rs'), 'utf8')) || 'its rule.rs does not say what it does'}`;
+  });
+  return [all.length ? 'In this checkout\'s v2/addons:' : 'None lies in this checkout\'s v2/addons.', ...all, `Handed in by others, and not accepted: ${HANDED_IN}. One of those is switched on by its folder or its .wasm file`].join('\n');
+}
 /** The add-on `given` names: {file, folder, questions, build, stale, theirs}. `questions`: what it may be for, by its folder's own
  *  test; for a module alone (`folder` is null) all the engine takes, or the one `word` names. `theirs`: it does not lie among this
  *  checkout's. */
 function find(given, word, w) {
   const named = /^[\w-]+$/.test(given), at = resolve(named ? join(ADDONS, given) : given);
-  if (!existsSync(at)) refuse(named ? `no add-on is called ${given} in ${ADDONS}: give a name from there, or the path of a folder or a .wasm file (./${given} for one that lies here)` : `${at}: no such file or folder`);
+  if (!existsSync(at)) refuse(named ? `no add-on is called ${given} in ${ADDONS}: give a name from there, or the path of a folder or a .wasm file (./${given} for one that lies here).\n${here()}` : `${at}: no such file or folder`);
   const alone = statSync(at).isFile(), folder = alone ? dirname(at) : at, name = basename(folder), build = `v2/addons/build.sh ${name}`;
   const file = alone ? at : join(at, `${name.replaceAll('-', '_')}.wasm`);
   if (!existsSync(file)) refuse(`${folder} has no ${basename(file)}: build it first, with its folder in v2/addons: ${build} (it needs rustup)`);
@@ -223,7 +232,7 @@ function state(w) {
     const at = mkdtempSync(join(tmpdir(), 'rule-')), copy = join(at, `${now.name}.wasm`);
     try { copyFileSync(file, copy); return [`${now.name}: ${foretell(w, q, copy)}`]; } finally { rmSync(at, { recursive: true, force: true }); }
   });
-  return [said, ...more].join('\n');
+  return [said, ...more, here()].join('\n');
 }
 
 export async function rule(dir, startedBy, [what, ...rest]) {

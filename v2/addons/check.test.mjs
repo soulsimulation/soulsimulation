@@ -28,7 +28,7 @@ function checkout(t) {
   const root = mkdtempSync(join(tmpdir(), 'addon-check-')); t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (file, text, mode) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); if (mode) chmodSync(join(root, file), mode); };
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
-  for (const file of ['v2/addons/check.mjs', 'v2/addons/build.sh', '.github/scripts/guards.mjs', '.github/guards/media-allowlist.txt']) { mkdirSync(dirname(join(root, file)), { recursive: true }); cpSync(join(REPO, file), join(root, file)); }
+  for (const file of ['v2/addons/check.mjs', 'v2/addons/build.sh', 'tools/lib/addons.mjs', '.github/scripts/guards.mjs', '.github/guards/media-allowlist.txt']) { mkdirSync(dirname(join(root, file)), { recursive: true }); cpSync(join(REPO, file), join(root, file)); }
   put('bin/package.json', '{"type":"commonjs"}'); put('bin/rustc', RUSTC, 0o755); put('bin/worldd', WORLDD, 0o755); put('.gitignore', 'bin/\n'); put('v2/engine.rs', 'the engine'); put('v2/rust-toolchain.toml', '[toolchain]\nchannel = "1.2.3"\n');
   git('init', '-q', '-b', 'main'); git('remote', 'add', 'origin', 'https://github.com/soulsimulation/soulsimulation.git'); git('add', '-A'); git('commit', '-qm', 'main'); git('update-ref', 'refs/remotes/origin/main', 'HEAD'); git('switch', '-qc', 'mine');
   const env = { ...process.env, RUSTUP_TOOLCHAIN: '', PATH: join(root, 'bin') + delimiter + process.env.PATH };
@@ -46,6 +46,15 @@ test('one that is right: three times ok, and what follows on GitHub is said', (t
   assert.equal(code, 0, said); assert.equal(no, 0); assert.equal(said.match(/^ok /gm).length, 3);
   assert.match(said, /nothing else since origin\/main: a new one/); assert.match(said, /a maintainer decides/);
   assert.equal(c.git('status', '--porcelain'), '', 'it leaves nothing behind');
+});
+
+test('one that is right gets the text of its pull request: its name, its own first lines, and the folder others find it by', (t) => {
+  const c = checkout(t); c.addon('//! Late fog: fog from ten\n//! in the evening.\n//!\n//! How it is asked.\nfog'); c.commit();
+  const text = c.ask().said.split('while it waits.\n\n')[1];
+  assert.match(text, /^Add-on: late-fog\n\nLate fog: fog from ten in the evening\.\n\nIt changes only `v2\/addons\/late-fog`\. a world takes it\n/);
+  assert.match(text, /#<the issue it was claimed on>/); assert.doesNotMatch(text, /How it is asked/);
+  c.put('v2/engine.rs', 'the engine, always foggy'); c.commit();
+  assert.doesNotMatch(c.ask().said, /Add-on: late-fog/, 'one that is not right gets none');
 });
 
 test('a rule changed after its module was made: worldd alone takes it, this says how to mend it', (t) => {
