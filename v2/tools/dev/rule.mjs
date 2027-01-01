@@ -227,7 +227,7 @@ async function on(w, given, ...more) {
     const { name, module, mend, question } = ok, does = QUESTIONS[question], ours = () => told(w, question)?.module === module, will = foretell(w, question, ok.file);
     const already = ours() && wished(w, question)?.module === module && !told(w, question).skipped_since;
     const yes = yesTo(w, ok), asks = !already && !known(rule, ok) && !notes(CHECKOUT).yes.includes(yes);
-    if (asks && said !== codeOf(yes)) refuse(`not switched on${said ? ', that yes was to another program, another question or another world' : ''}: ${unknown(ok, rule)}. With it: ${will}. Tell the owner of this world all this and ask them, also when they asked for it themselves: they did not know this yet, so that was not the yes. Only after their own yes, to this one: ${command(w)} on ${asWord(given)}${word ? ` ${word}` : ''} ${YES} ${codeOf(yes)}`);
+    if (asks && said !== codeOf(yes)) refuse(`not switched on${said ? ', that yes was to another program, another question or another world' : ''}: ${unknown(ok, rule)}. With it: ${will}. Tell the owner of this world all this and ask them, also when they asked for it before hearing this: that was not the yes. Only after their own yes, to this one: ${command(w)} on ${asWord(given)}${word ? ` ${word}` : ''} ${YES} ${codeOf(yes)}`);
     if (asks) noteYes(CHECKOUT, yes);
     const set = already ? { ok } : inWorld(w, `--${question}`, ok.file);
     if (!set.ok) refuse(`not switched on, the engine does not take it: ${set.said}. ${mend}`);
