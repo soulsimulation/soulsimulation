@@ -1,5 +1,7 @@
 //! Activities read again from a checkpoint: what each held is claimed again, or it ends with the reason.
 
+use replica::activity::F_AGREED;
+
 use super::*;
 
 impl Activities {
