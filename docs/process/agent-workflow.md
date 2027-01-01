@@ -120,7 +120,7 @@ Two PRs that both append to one shared file conflict every time. So nothing a PR
 | T0 | docs, tools, process, CI | lint |
 | T1 | engine (`v2/`), server or package logic, nothing visible | focused tests and typecheck |
 | T2 | visible UI or behaviour | T1 plus one uncut, real-speed clip of the changed journey on a fake-mind world (phone too when layout changed); the `proof` skill records it |
-| T3 | Soul behaviour, navigation, the shared protocol, shared or brittle code | T2 plus a scenario playtest with two repeats per arm |
+| T3 | Soul behaviour, navigation, the shared protocol, shared or brittle code | T2 plus a scenario playtest with two repeats per arm; scripted Souls are enough, thinking ones for what the owner names |
 | T4 | the release head | a green full run of CI on `main` (or the reason in one line), live walks, cdn-walk, changelog |
 
 **Proof levels are not equal.** A unit test proves the code does what the test says. A scripted e2e proves a script

@@ -17,7 +17,7 @@ launcher (`tools/world-launcher`). The page and its renderer are `apps/web` (its
 
 ## Where the project is
 
-- **Pre-alpha.** Use isolated data for experiments. Do not add migrations for disposable test worlds.
+- **Alpha.** Use isolated data for experiments. Do not add migrations for disposable test worlds.
   Production changes and deletes need explicit owner authority. Fix broken core paths promptly.
 - **Purpose.** Read the [constitution](docs/design/constitution.md) before development. Name the resident,
   owner or contributor journey the task improves. Keep ordinary play from a fresh chat independent of

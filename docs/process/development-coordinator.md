@@ -41,8 +41,7 @@ with half the limit. The coordinator chooses and writes the line.
   something a player would notice outside the zone; it names the feature it came from and why.
 - Files that several zones need have one holder at a time, through a claim.
 - At most one lane looks for faults. Its finds are lines on a list until the coordinator puts one on the route.
-- Start with six lanes. Add one, up to eight, only for an independent zone, while fewer than five read changes wait and measured friction is
-  under 10 %. Take one away when friction is above 10 %. Friction is the share of tokens spent on storing memory again, summaries and joining.
+- Six to eight lanes, each with an independent zone. Take one away when friction is above 10 %. Friction is the share of tokens spent on storing memory again, summaries and joining.
 - The owner names the pace at the start of a session: conserve, normal or burn. Burn means as fast as possible within that 10 %.
 - A lane is a fresh agent of type `lane`; a review is a fresh agent of type `reviewer`, one for each change or series.
 

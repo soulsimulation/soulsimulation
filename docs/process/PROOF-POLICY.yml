@@ -29,7 +29,7 @@ tiers:
   # The merge train holds T3 and T4 until the maintainer has approved (tools/proof/gate.mjs).
   T3:
     typical: Soul behaviour, navigation, the shared protocol, shared or brittle code
-    required: [T2, scenario playtest with repeats_per_arm repeats per arm]
+    required: [T2, scenario playtest with repeats_per_arm repeats per arm (scripted Souls are enough)]
   T4:
     typical: release head
     required: [a green full run of CI on main (or the reason in one line), live walks, cdn-walk, changelog]

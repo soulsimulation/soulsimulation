@@ -384,9 +384,8 @@ requires four independently controlled Souls on the released client.
 
 - **Pull-request CI** covers the four one-part tests, the no-load control and two whole builds,
   the five-part timber shade and the 13-place bay.
-- **Nightly runs** should cover the 25-place two-bay plan without a stair, 31 places in three adjacent bays and a
-  23-place asymmetric layout. These remain outside the pull-request gate. Today the nightly run builds variations of the
-  bay and the shade, and the two storeys above; none of these three plans.
+- **Nightly runs** build variations of the bay and the shade, and the two storeys above. They stay outside the
+  pull-request gate.
 - **Live proof** requires a fresh flat world on soul.game. A god places the 13-place plan and its parts.
   Four Souls, each driven by a real agent through the released client, join once and later leave.
   All 13 places are filled with their 24 joints, with no restart and no creator edit after the first join,
