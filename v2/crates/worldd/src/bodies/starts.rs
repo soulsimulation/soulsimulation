@@ -462,6 +462,12 @@ impl Bodies {
                 sits.push((w, thing, stance));
                 continue;
             }
+            // #12300: who stands in its way makes room first.
+            let c = &mut self.runner.controller;
+            if (self.slots).waits_for_room(c, &self.town, w.body, now) {
+                self.waiting.push(w);
+                continue;
+            }
             let reach = Reached {
                 cache: &self.reached,
                 order: Some(w.id),

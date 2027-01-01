@@ -219,6 +219,8 @@ impl Bodies {
             }
             // The never-stuck ladder (0.133 N1): walk-outs, then each walker's rungs; its records are the world's.
             self.keep_in_place();
+            let ladder = &mut self.unstuck.ladder;
+            ladder.room_to_rise(&mut self.runner, &self.town, &mut self.slots);
             let rungs = self.unstuck.after(&mut self.runner, &mut self.town);
             self.wind_log.extend(rungs);
             wants.lines.append(&mut self.unstuck.ladder.way_asks);

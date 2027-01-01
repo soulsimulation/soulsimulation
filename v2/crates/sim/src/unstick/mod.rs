@@ -84,6 +84,7 @@ use crate::ground::exits::{self, Finding};
 use crate::host::{Runner, lies_on_floor, named, waiting};
 use crate::links::turns::ROOM;
 use crate::routes::Mask;
+use crate::slots::Slots;
 use crate::walk::stall::OnLine;
 use crate::walk::town::{Found, LYING_NEAR, Town};
 use crate::walk::{Leg, World, node_of};
@@ -512,6 +513,8 @@ const SHUT_BY: usize = 3;
 /// Of those asked to step for another this many look for a place in one tick ([`Ladder::step_for_others`]): one look
 /// among fifty who stand crowded takes up to a third of a millisecond.
 const LOOKS: usize = 2;
+/// How many at most look a tick for where to make room for those who get up ([`Ladder::room_to_rise`]).
+const ROOM_LOOKS: usize = 8;
 /// Each of [`BACK_TURNS`] alone.
 const AS_THEY_ARE: &[(i64, i64)] = &[(1000, 0)];
 /// Each of [`BACK_TURNS`] and those up to 15° to its sides, so every 5°: for a strip of ground too narrow for steps 30°
@@ -2008,6 +2011,86 @@ impl Ladder {
             moved.push((id, from, to));
         }
         moved
+    }
+
+    /// Who stands in the way of somebody getting up out of a place makes room (#12300, [`Slots::waits_for_room`]): each in
+    /// that way is stepped straight out of it, away from it, to where a walk may end with everybody's room, coming no
+    /// nearer to anybody than two bodies' room. One whom others shut in has them asked first: each steps off the spot it
+    /// is on, away from the way, so a crowd opens from outside inwards. Asked are only those a make-way may ask
+    /// ([`Ladder::may_step`]); when none of them can, and nobody walks there, the one who waits is told so and gets up as it
+    /// is. At most [`ROOM_LOOKS`] look a tick, whoever waits, in the order of those who wait.
+    pub fn room_to_rise(&mut self, runner: &mut Runner, town: &Town, slots: &mut Slots) {
+        let waits = slots.shut_in();
+        if waits.is_empty() {
+            return;
+        }
+        let running = runner.running_bodies();
+        let mut looks = 0;
+        for (&riser, w) in waits.iter_mut().filter(|(_, w)| !w.given_up) {
+            let size = size_of(runner, riser);
+            while looks < ROOM_LOOKS
+                && let Some(id) = w.ask.pop()
+            {
+                let Some(b) = runner.controller.body(id).copied() else {
+                    continue;
+                };
+                let goes = (runner.controller.input(id)).is_some_and(|i| i.velocity != Vec3::ZERO);
+                if goes || runner.controller.carried(id) {
+                    w.moving = true;
+                    continue;
+                }
+                if !self.may_step(runner, &running, id) {
+                    continue;
+                }
+                looks += 1;
+                let at = b.pose.position;
+                let (from, to) = w.line;
+                let on = crate::spots::on_segment(at, from, to);
+                let on = Vec3::new(on.x, at.y, on.z);
+                let apart = size_of(runner, id).apart_mm(size) * 1000;
+                let others = self.rooms_about(runner, id, None, BACK_MAX);
+                let mut taken = others.clone();
+                // Out of the way; or, for one who only shuts another in, off the spot it is on.
+                let in_way = len(at, on) < apart;
+                taken.push((if in_way { on } else { at }, size));
+                let may = |p: Vec3| {
+                    to_segment(from, to, p) >= apart
+                        && (others.iter())
+                            .all(|&(t, _)| to_segment(at, p, t) >= len(t, at).min(APART))
+                };
+                let out = way_out(runner, town, id, on, &taken, (FOR_ANOTHER, None), may);
+                let by = (riser, riser, crate::gaits::WALK.speed);
+                let step = out.and_then(|to| self.led_along(runner, by, id, vec![to]));
+                let Some((node, from, to)) = step else {
+                    // Those beyond it are asked, the farthest first.
+                    let far = len(at, on);
+                    let mut beyond: Vec<(i64, Id)> = (runner.controller.near())
+                        .bodies_within(node_of(&b), [at.x, at.z], 2 * APART)
+                        .into_iter()
+                        .filter(|(o, _)| *o != riser && !w.seen.contains(o))
+                        .filter_map(|(o, _)| runner.controller.body(o))
+                        .filter(|o| node_of(o) == node_of(&b) && o.pose.support != Support::Slot)
+                        .map(|o| (len(o.pose.position, on), o.id))
+                        .filter(|&(d, _)| d > far)
+                        .collect();
+                    beyond.sort_unstable();
+                    w.seen.extend(beyond.iter().map(|&(_, o)| o));
+                    w.ask.extend(beyond.into_iter().map(|(_, o)| o));
+                    continue;
+                };
+                w.moving = true;
+                self.gone_for.insert(id);
+                self.guard_step(runner, town, id);
+                let rung = Rung::StepAside {
+                    body: id,
+                    node,
+                    from,
+                    to,
+                };
+                self.record(runner.now, riser, riser, rung);
+            }
+            w.given_up = w.ask.is_empty() && !w.moving;
+        }
     }
 
     /// `who`, whose walk ended inside another body's room with no straight way out ([`Ladder::step_back`]), goes back
