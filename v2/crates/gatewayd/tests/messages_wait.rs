@@ -481,60 +481,68 @@ async fn the_directory_tells_the_messages_of_the_souls_it_is_asked_for() {
 }
 
 /// Each release sends one message through every world's gateway (release.sh, `mailbox check`), and no Soul will ever
-/// answer it. In a world with a creator and in one without, however often it is done, it is taken, and it is closed when
-/// the check ends; so are those that checks stopped on the way left, as many as may wait.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_releases_own_message_is_taken_in_every_world_and_none_is_left() {
-    for creator in [false, true] {
-        let site = Site::open(&format!("release-{creator}")).await;
-        let (gw, url) = site.start_gateway().await;
-        if creator {
-            let _ = gw.exchange.set(gatewayd::creator::Exchange {
-                creator: Id::new(Scope([9; 16]), 0).unwrap(),
-                directory: site.at.clone(),
-                authority_required: false,
-            });
-        }
-        let etc = site.dir.join("etc");
-        std::fs::create_dir_all(&etc).unwrap();
-        std::fs::write(etc.join("view.key"), to_hex(&KEY)).unwrap();
-        std::fs::write(etc.join("mailbox.key"), "k\n").unwrap();
-        let listen = url.strip_prefix("ws://").unwrap().split('/').next();
-        let args = format!(
-            "GATEWAYD_ARGS=--listen {} --view-key {} --mailbox {} --mailbox-key {}\n",
-            listen.unwrap(),
-            etc.join("view.key").display(),
-            site.at,
-            etc.join("mailbox.key").display()
-        );
-        std::fs::write(etc.join("gateway-w.env"), args).unwrap();
-        let script = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tools/ops/release/release.sh"
-        );
-        let nobody = format!("soul-{}-0", "f".repeat(32));
-        for _ in 0..WAITING_MOST {
-            let left = site.store().mail_put(&nobody, "left", unix_now());
-            left.unwrap().unwrap();
-        }
-        let owners = site.store().mail_put(&soul(1).to_text(), "come", unix_now());
-        let owners = owners.unwrap().unwrap();
-        for n in 1..=25 {
-            let mut check = std::process::Command::new("bash");
-            check.args([script, "mailbox", "check"]);
-            check.env("RELEASE_ETC", &etc);
-            let said = tokio::task::spawn_blocking(move || check.output());
-            let said = said.await.unwrap().unwrap();
-            let out = String::from_utf8_lossy(&said.stdout);
-            assert!(
-                said.status.success() && out.contains("an owner send is accepted"),
-                "creator {creator}, check {n}: {out}{}",
-                String::from_utf8_lossy(&said.stderr)
-            );
-            let open = site.store().mail_open(unix_now()).unwrap();
-            let open: Vec<&str> = open.iter().map(|m| m.id.as_str()).collect();
-            assert_eq!(open, [owners.as_str()], "creator {creator}, check {n}: what waits");
-        }
-        let _ = std::fs::remove_dir_all(&site.dir);
+/// answer it. However often that is done, it is taken, and it is closed when the check ends; so are those that checks
+/// stopped on the way left, as many as may wait.
+async fn the_releases_own_message(creator: bool) {
+    let site = Site::open(&format!("release-{creator}")).await;
+    let (gw, url) = site.start_gateway().await;
+    if creator {
+        let _ = gw.exchange.set(gatewayd::creator::Exchange {
+            creator: Id::new(Scope([9; 16]), 0).unwrap(),
+            directory: site.at.clone(),
+            authority_required: false,
+        });
     }
+    let etc = site.dir.join("etc");
+    std::fs::create_dir_all(&etc).unwrap();
+    std::fs::write(etc.join("view.key"), to_hex(&KEY)).unwrap();
+    std::fs::write(etc.join("mailbox.key"), "k\n").unwrap();
+    let listen = url.strip_prefix("ws://").unwrap().split('/').next();
+    let args = format!(
+        "GATEWAYD_ARGS=--listen {} --view-key {} --mailbox {} --mailbox-key {}\n",
+        listen.unwrap(),
+        etc.join("view.key").display(),
+        site.at,
+        etc.join("mailbox.key").display()
+    );
+    std::fs::write(etc.join("gateway-w.env"), args).unwrap();
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tools/ops/release/release.sh"
+    );
+    let nobody = format!("soul-{}-0", "f".repeat(32));
+    for _ in 0..WAITING_MOST {
+        let left = site.store().mail_put(&nobody, "left", unix_now());
+        left.unwrap().unwrap();
+    }
+    let me = soul(1).to_text();
+    let owners = site.store().mail_put(&me, "come", unix_now());
+    let owners = owners.unwrap().unwrap();
+    for n in 1..=25 {
+        let mut check = std::process::Command::new("bash");
+        check.args([script, "mailbox", "check"]);
+        check.env("RELEASE_ETC", &etc);
+        let said = tokio::task::spawn_blocking(move || check.output());
+        let said = said.await.unwrap().unwrap();
+        let out = String::from_utf8_lossy(&said.stdout);
+        assert!(
+            said.status.success() && out.contains("an owner send is accepted"),
+            "check {n}: {out}{}",
+            String::from_utf8_lossy(&said.stderr)
+        );
+        let open = site.store().mail_open(unix_now()).unwrap();
+        let open: Vec<&str> = open.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(open, [owners.as_str()], "check {n}: what waits");
+    }
+    let _ = std::fs::remove_dir_all(&site.dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_releases_own_message_is_taken_and_none_is_left() {
+    the_releases_own_message(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_releases_own_message_is_taken_and_none_is_left_in_a_world_with_a_creator() {
+    the_releases_own_message(true).await;
 }
