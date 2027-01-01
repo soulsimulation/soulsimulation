@@ -28,9 +28,9 @@ test('Broadcast\'s camera planner does not come the first time: it is asked for 
 });
 
 // #11100: what the page fetches late, by file: how many of its parts are loaded alone, how many reload a page that takes its code from the CDN
-// when they do not come, and why those do. A new one has to choose: alone, if nobody asked for it and the page goes on without it.
+// when they do not come, and why those do. A new one has to choose: alone, if nobody asked for it and the page goes on without it (how a body is drawn: `drawnPart`, which asks for it again).
 const ASKED = 'somebody pressed for it, or its place in the page is empty without it', PICTURE = 'the picture is wrong without it, from the start', WORLD = 'the page has no world, or cannot act in it, without it';
-const TOOL = 'only by a word in the address', BODY = 'a body is drawn plainer without it; not loaded alone yet (this list did not read these files before #12300)';
+const TOOL = 'only by a word in the address';
 const LATE: Record<string, readonly [alone: number, reloads: number, why?: string]> = {
   'hud/GodPanel.tsx': [0, 3, ASKED], 'account/WorldApprovals.tsx': [0, 1, ASKED], 'hud/Shell.tsx': [0, 8, ASKED], 'souls/SoulHome.tsx': [0, 1, ASKED],
   'god-ui/HomeSoulCards.tsx': [0, 1, ASKED], 'god-ui/HomeSouls.tsx': [1, 1, ASKED], 'god-ui/OfferCard.tsx': [0, 1, ASKED], 'god-ui/god-panel-part.tsx': [0, 1, ASKED],
@@ -46,13 +46,13 @@ const LATE: Record<string, readonly [alone: number, reloads: number, why?: strin
   'start/early-entry.ts': [0, 1, WORLD], 'god-ui/god-api.ts': [0, 1, ASKED], 'god-ui/edit-preview-part.ts': [0, 1, 'none: it is loaded alone too, by the name `load`'], 'god-ui/join-api.ts': [0, 2, ASKED], 'humanoid/lab.ts': [0, 1, TOOL],
   'v2-engine/bridge.ts': [2, 0], 'v2-engine/creator-catalogue.ts': [0, 1, ASKED], 'v2-engine/creator-socket.ts': [0, 1, ASKED], 'v2-engine/history.ts': [5, 0], 'v2-engine/kind-entries.ts': [0, 1, 'only in a development build'], 'v2-engine/owner-mailbox.ts': [1, 5, ASKED],
   'v2-engine/replica-served.ts': [0, 1, WORLD], 'v2-engine/use-v2-souls.ts': [0, 4, WORLD],
-  'people/activity-poses.ts': [0, 1, BODY], 'people/floaters.ts': [0, 1, BODY], 'people/human-appearance.ts': [0, 3, PICTURE], 'people/humans.ts': [0, 6, BODY], 'people/lie-in.ts': [0, 1, BODY], 'replay/take-replay.ts': [0, 2, BODY],
+  'people/activity-poses.ts': [1, 0], 'people/floaters.ts': [1, 0], 'people/human-appearance.ts': [0, 3, PICTURE], 'people/humans.ts': [6, 0], 'people/lie-in.ts': [1, 0], 'replay/take-replay.ts': [2, 0],
 };
 test('#11100: every part the page fetches late has chosen whether its failure reloads the page', () => {
   const src = new URL('../', import.meta.url), found: Record<string, number[]> = {};
   for (const f of readdirSync(src, { recursive: true }) as string[]) { if (!/(?<!\.test)\.(tsx?|mjs)$/.test(f)) continue;
     const code = readFileSync(new URL(f, src), 'utf8').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
-    const all = code.match(/(?<!typeof )\bimport\((?:\/\*.*?\*\/ ?)?['"\w][^()]*\)(?!\.[A-Z])/g)?.length ?? 0, alone = code.match(/loadAlone\(\(\) ?=> ?import\(/g)?.length ?? 0;
+    const all = code.match(/(?<!typeof )\bimport\((?:\/\*.*?\*\/ ?)?['"\w][^()]*\)(?!\.[A-Z])/g)?.length ?? 0, alone = code.match(/(?:loadAlone\(|drawnPart\('[^']+', ?)\(\) ?=> ?import\(/g)?.length ?? 0;
     if (all) found[f] = [alone, all - alone]; }
   assert.deepEqual(found, Object.fromEntries(Object.entries(LATE).map(([f, [alone, reloads]]) => [f, [alone, reloads]])), 'a new late part: loadAlone (quietly.ts), or a word here on why its failure reloads the page');
   for (const [f, [, reloads, why]] of Object.entries(LATE)) assert.equal(!!why, reloads > 0, f);
