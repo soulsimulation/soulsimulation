@@ -5,7 +5,7 @@
 
 use super::*;
 use archive::live::{Edge, Found, Minutes};
-use archive::{R, WINDOW, seek};
+use archive::{R, seek};
 use directoryd::directory::store::{Tag, md5};
 use replica::history::{DAY, DayIndex, day_of, seek::nearest};
 use replica::views::Redactions;
@@ -178,6 +178,11 @@ struct Round<'a> {
     sure: Cell<bool>,
     /// Else: up to where the last run that had caught up had published.
     until: Cell<i64>,
+    /// How many writes the store took, and the last look: nothing else changes what it shows.
+    written: Cell<u64>,
+    looked: Cell<Option<(u64, bool, i64)>>,
+    /// The days' indexes at that look.
+    days: RefCell<BTreeMap<i64, DayIndex>>,
     /// What was found right already: a minute as it was stored, and a moment of it.
     right: RefCell<BTreeSet<(String, String, i64)>>,
     /// The files that a stored minute names.
@@ -189,7 +194,16 @@ struct Round<'a> {
 impl Round<'_> {
     /// What a viewer is shown now.
     fn looks(&self, what: &str) {
-        let days: BTreeMap<i64, DayIndex> = days(&self.store);
+        let now = (self.written.get(), self.sure.get(), self.until.get());
+        let before = self.looked.replace(Some(now));
+        if before == Some(now) {
+            return;
+        }
+        if before.is_none_or(|b| b.0 != now.0) {
+            *self.days.borrow_mut() = days(&self.store);
+        }
+        let days = self.days.borrow();
+        let mut there = BTreeMap::new();
         for (at, is) in &self.log.truth {
             if !self.sure.get() && *at >= self.until.get() {
                 continue;
@@ -218,16 +232,27 @@ impl Round<'_> {
                 say("nothing");
                 continue;
             };
-            let Some(minute) = self.store.get(key).expect("get") else {
-                say("its minute is gone");
-                continue;
+            // Each minute is read once a look: how it is stored, or what is wrong with it.
+            let minute = there.entry(key.clone()).or_insert_with(|| {
+                let minute = self.store.get(key).expect("get");
+                let minute = minute.ok_or("its minute is gone")?;
+                let of = (key.clone(), minute.etag);
+                let mut files = self.files.borrow_mut();
+                let files = files.entry(of.clone());
+                let files = files.or_insert_with(|| named(&self.store, &minute.bytes));
+                let lacks = |f: &String| self.store.get(f).expect("get").is_none();
+                match files.iter().any(lacks) {
+                    true => Err("a ground's file lacks"),
+                    false => Ok(of),
+                }
+            });
+            let of = match minute {
+                Ok(of) => of.clone(),
+                Err(why) => {
+                    say(why);
+                    continue;
+                }
             };
-            let of = (key.clone(), minute.etag.clone());
-            let mut files = self.files.borrow_mut();
-            let files = files.entry(of.clone()).or_insert_with(|| named(&self.store, &minute.bytes));
-            if files.iter().any(|f| self.store.get(f).expect("get").is_none()) {
-                say("a ground's file lacks");
-            }
             let done = (of.0, of.1, *at);
             if !self.right.borrow().contains(&done) {
                 match seek(&self.store, PREFIX, &self.log.header, *at) {
@@ -251,6 +276,7 @@ impl Round<'_> {
             Some(0) => return Err(killed()),
             Some(1) if self.lost.get() => {
                 done()?;
+                self.written.set(self.written.get() + 1);
                 self.left.set(Some(0));
                 self.looks("its answer lost");
                 return Err(killed());
@@ -258,6 +284,7 @@ impl Round<'_> {
             left => self.left.set(left.map(|n| n - 1)),
         }
         let done = done()?;
+        self.written.set(self.written.get() + 1);
         self.looks("between two writes");
         self.goes_on(4);
         Ok(done)
@@ -500,6 +527,9 @@ fn round(seed: u64) -> ((u64, u64, u64), Vec<String>) {
         edge: RefCell::new(None),
         sure: Cell::new(false),
         until: Cell::new(i64::MIN),
+        written: Cell::default(),
+        looked: Cell::default(),
+        days: RefCell::default(),
         right: RefCell::default(),
         files: RefCell::default(),
         seen: Cell::default(),
