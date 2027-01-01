@@ -4,11 +4,14 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { EntityInstancer } from '../../drawing/EntityInstancer.ts';
 import { ScatterPools } from '../../drawing/ScatterPools.ts';
-import { partOf, type GrownKind } from './growth/plan.ts';
-import { grownPlants } from './grown-plants.ts';
+import type { GrownKind } from './growth/plan.ts';
+import { partOf } from './growth/shapes.ts';
+import { grownPlants, growHere } from './grown-plants.ts';
 import { sortScene } from './ground-light.ts';
 import { setTextureRenderer } from '../../gen-mesh/texture-budget.ts';
 import type { LookFrameContext } from './registry.ts';
+
+await growHere();   // no worker here: the page grows them itself
 
 const kind: GrownKind = { of: 'made-up*', part: 'kit:ceramic:0*', variants: 2, lean: 2, stray: 0, size: 0.1, rules: [{ from: { kind: 'sphere' }, as: 'crown', extra: 0 }, { from: { kind: 'sweep' }, as: 'stem' }] };
 const def = { name: 'made-up', make: { kind: 'gen', args: { v: 2, shapes: [{ kind: 'sphere', at: [0, 2, 0], r: 1, scale: [1, 0.3, 1], color: '#86a271', material: 'ceramic' }, { kind: 'sweep', path: [[0, 0, 0], [0, 1, 0.1], [0, 2, 0]], r: 0.1, color: '#a8b994', material: 'ceramic' }] } } };

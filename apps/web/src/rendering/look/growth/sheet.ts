@@ -20,17 +20,6 @@ export type Point = {
 export const SKIN = { stem: 0, petal: 1, leaf: 2, bud: 3 } as const;
 export type Skin = (typeof SKIN)[keyof typeof SKIN];
 
-/** Deterministic numbers from a text: every viewer grows the same plant. */
-export type Dice = { (): number; between(a: number, b: number): number; /** another, independent of how far this one has been read */ fork(of: string | number): Dice };
-export function dice(seed: string): Dice {
-  let h = 2166136261; for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
-  let a = h >>> 0;
-  const next = (() => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), a | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }) as Dice;
-  next(); next();
-  next.between = (lo, hi) => lo + (hi - lo) * next();
-  next.fork = (of) => dice(`${seed}/${of}`);
-  return next;
-}
 export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 export const clamp = (x: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
 export const smooth = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };

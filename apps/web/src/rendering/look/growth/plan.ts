@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { Curve } from './curve.ts';
 import { lookMatches } from '../groups/subjects.ts';
 import { BUD, bud, CROWN, crown as leaves, FOLIAGE, foliage, leaf, ROSETTE, rosette, STEM, stem, stemStrays, type BudLook, type CrownLook, type FoliageLook, type RosetteLook, type StemLook, type Stalk, type StemShape, type V3 } from './forms.ts';
-import { blend, dice, Growth, rgb, type Dice, type Rgb, type Sheet } from './sheet.ts';
+import { dice, partOf, shapesOf, unitOf, type Dice } from './shapes.ts';
+import { blend, Growth, rgb, type Rgb, type Sheet } from './sheet.ts';
 
 /** Which published shapes a rule is for: the first rule that fits one takes it. */
 type From = { /** 'sphere', 'sweep', 'capsule' ... */ kind: string; /** repeated round an axis */ radial?: boolean; /** least and most radius, in the kind's own metres */ r?: readonly [number, number] };
@@ -42,23 +43,6 @@ export type GrownKind = {
 /** One published shape, as far as it is read here (packages/generators, kit). */
 export type Shape = { kind: string; at: V3; r?: number; r2?: number; h?: number; scale?: V3; color?: string; material?: string; glow?: number; path?: readonly V3[]; profile?: readonly (readonly [number, number])[]; from?: V3; to?: V3; /** turned, radians */ pitch?: number; yaw?: number; roll?: number; /** the parameter that colours it */ tint?: string; radial?: { n: number; r: number }; when?: unknown };
 
-const numbers = (x: unknown): boolean => typeof x === 'number' ? Number.isFinite(x) : Array.isArray(x) && x.every(numbers);
-/** The kind's shapes, or null when one of them is not plain numbers (a shape worked out from a thing's own values). */
-export function shapesOf(args: unknown): Shape[] | null {
-  const all = (args as { shapes?: unknown } | null)?.shapes; if (!Array.isArray(all)) return null;
-  const out: Shape[] = [];
-  for (const s of all as Record<string, unknown>[]) {
-    const ok = typeof s.kind === 'string' && s.when === undefined && (['at', 'from', 'to', 'path', 'profile', 'scale', 'r', 'r2', 'h'].every((k) => s[k] === undefined || numbers(s[k]))) && (s.color === undefined || typeof s.color === 'string');
-    if (!ok) return null;
-    out.push({ at: [0, 0, 0], ...s } as unknown as Shape);
-  }
-  return out;
-}
-/** The kind's arguments with each shape's colour written in, where a parameter of the kind gives it. */
-export function painted(args: unknown, colours: Readonly<Record<string, unknown>>): unknown {
-  const all = (args as { shapes?: unknown } | null)?.shapes; if (!Array.isArray(all) || !all.some((s) => typeof colours[(s as Shape).tint ?? ''] === 'string')) return args;
-  return { ...args as object, shapes: (all as Shape[]).map((s) => typeof colours[s.tint ?? ''] === 'string' ? { ...s, color: colours[s.tint!] } : s) };
-}
 /** A cylinder that grows as a stem, as the line in its middle: an upright one is a trunk, and goes on into the crown it ends under. */
 function lined(s: Shape, balls: readonly Shape[]): Shape {
   if (s.kind !== 'cyl' || !s.h || s.path || s.from) return s;
@@ -68,8 +52,6 @@ function lined(s: Shape, balls: readonly Shape[]): Shape {
   return { ...s, at: [0, 0, 0], path: over ? [...path, blendAt(top, over.at, 0.75)] : path };
 }
 const girthed = (s: Shape, by: number): Shape => ({ ...s, ...(s.r === undefined ? {} : { r: s.r * by }), ...(s.r2 === undefined ? {} : { r2: s.r2 * by }), ...(s.profile ? { profile: s.profile.map(([w, h]) => [w * by, h] as const) } : {}) });
-/** The page's own name for the part a shape is drawn in (kit.mesh.ts, classOf). */
-export const partOf = (s: Shape) => `kit:${s.material ?? 'paint'}:${s.glow ? Math.min(4, Math.ceil(s.glow * 4)) : 0}`;
 export function ruleFor(s: Shape, rules: readonly GrowthRule[]): GrowthRule | null {
   return rules.find(({ from: f }) => f.kind === s.kind && (f.radial === undefined || f.radial === !!s.radial) && (!f.r || ((s.r ?? 0) >= f.r[0] && (s.r ?? 0) <= f.r[1]))) ?? null;
 }
@@ -227,20 +209,6 @@ function layLines(mine: readonly { s: Shape; rule: GrowthRule | null }[], d: Dic
 }
 const mixed = (a: number, b: number, t: number) => a + (b - a) * t;
 
-/** The balls of a part as round ones; `like` is the published shape, whose one colour they keep. Null: it has none. */
-export function balls(shapes: readonly Shape[], part: string, like: THREE.BufferGeometry): THREE.BufferGeometry | null {
-  const all = shapes.filter((s) => s.kind === 'sphere' && !s.radial && lookMatches([part], { name: partOf(s) } as THREE.Material, null)); if (!all.length) return null;
-  const own = like.getAttribute('color') as THREE.BufferAttribute | undefined, place: number[] = [], normal: number[] = [], color: number[] = [], index: number[] = [], v = new THREE.Vector3();
-  for (const s of all) {
-    const g = new THREE.SphereGeometry(1, 32, 18), p = g.attributes.position, first = place.length / 3, [x, y, z] = s.scale ?? [1, 1, 1], r = s.r ?? 0.5;
-    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); place.push(s.at[0] + v.x * r * x, s.at[1] + v.y * r * y, s.at[2] + v.z * r * z); v.set(v.x / x, v.y / y, v.z / z).normalize(); normal.push(v.x, v.y, v.z); if (own) for (let k = 0; k < own.itemSize; k++) color.push(own.getComponent(0, k)); }
-    for (const i of g.index!.array) index.push(first + i);
-  }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(place, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3)); if (own) g.setAttribute('color', new THREE.Float32BufferAttribute(color, own.itemSize)); g.setIndex(index);
-  return g;
-}
-/** Metres that hold every plant of a kind: its places are kept as fractions of it (sheet.ts). */
-export const unitOf = (shapes: readonly Shape[]) => 1.4 * Math.max(0.5, ...shapes.map((s) => { const r = (s.r ?? 0) * Math.max(...(s.scale ?? [1])) + (s.radial?.r ?? 0), h = (s.h ?? 0) / 2, far = (p: readonly number[], more: number) => Math.max(...p.map((x) => Math.abs(x) + more)); return Math.max(far(s.at, r + h), ...(s.path ?? []).map((p) => far(p, r) + Math.max(...s.at.map(Math.abs))), ...(s.profile ?? []).map((p) => far(p, 0) + Math.max(...s.at.map(Math.abs))), s.from ? far(s.from, r) : 0, s.to ? far(s.to, r) : 0); }));
 /** The room a group takes at a fineness, without growing it. */
 export function* measure(group: Group, fine: number): Generator<void, { points: number; corners: number }> { const g = new Growth(); for (const job of group.jobs) { yield* job(g, fine) ?? []; yield; } return { points: g.points, corners: g.corners }; }
 /** All of a growth at once. */
@@ -262,9 +230,4 @@ export function packed(args: unknown, rule: GrownKind, levels: readonly number[]
     out.push(groups.map((group) => ({ error: group.error, sooner: group.sooner, levels: levels.map((fine) => { const g = whole(grow(group, fine, unit)); return { ...g, index: own(g.index), parts: Object.fromEntries(Object.entries(g.parts).map(([name, a]) => [name, { ...a, array: own(a.array) }])) }; }) })));
   }
   return out;
-}
-/** Its bounds come with it: nobody need read the points again. */
-export function unpacked({ parts, index, low, high, radius }: Sheet): THREE.BufferGeometry {
-  const g = new THREE.BufferGeometry(); for (const [name, { array, size, share }] of Object.entries(parts)) g.setAttribute(name, new THREE.BufferAttribute(array, size, share));
-  g.setIndex(new THREE.BufferAttribute(index, 1)); g.boundingBox = new THREE.Box3(new THREE.Vector3(...low), new THREE.Vector3(...high)); g.boundingSphere = new THREE.Sphere(g.boundingBox.getCenter(new THREE.Vector3()), radius); return g;
 }

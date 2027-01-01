@@ -27,15 +27,22 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { EntityInstancer } from '../../drawing/EntityInstancer.ts';
 import { pickLevel } from './detail-levels.ts';
 import { compileObject } from '../../gen-mesh/texture-budget.ts';
+import { settlesWith } from '../../gen-mesh/gltf-assets.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { arrivalOver } from '../../start/arrival-marks.ts';
 import { BEHIND_MS, behindCard } from './behind-card.ts';
 import { GrowAway } from './growth/away.ts';
-import { balls, grow, measure, painted, plan, shapesOf, unitOf, unpacked, type GrownKind, type Packed } from './growth/plan.ts';
-import { dice } from './growth/sheet.ts';
+import type { GrownKind, Packed } from './growth/plan.ts';
+import { balls, dice, painted, shapesOf, unitOf, unpacked } from './growth/shapes.ts';
 import { grownAs, Leaving, shapedAbout, Turns, type Changing } from './grown-swap.ts';
 import { GROWN, GROWN_PLAIN, surfaceUniforms } from './plant-surface.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
+
+/** What grows a plant on the page itself: a file of its own, for a page without workers, one whose worker failed, and a `?shot` page,
+ *  which waits for it (settlesWith) and then has all its plants in its first picture. */
+let garden: typeof import('./growth/plan.ts') | null = null;
+export const growHere = async () => garden ??= await import('./growth/plan.ts');
+if (new URLSearchParams(globalThis.location?.search ?? '').has('shot')) settlesWith(growHere());
 
 type Pool = ReturnType<EntityInstancer['placed']> extends Iterable<infer P> ? P : never;
 type Def = { name?: unknown; palette?: Record<string, unknown>; make?: { kind?: unknown; args?: unknown } };
@@ -150,8 +157,13 @@ class Kind {
   constructor(pool: Pool, rule: GrownKind, surfaces: Surfaces, afar: GrowAway | null, private readonly sight: Sight, before: boolean) {
     this.state = before ? 'before' : 'here';
     this.pool = pool; this.rule = rule; this.plain = rule.woods ? surfaces.far : null; const material = rule.woods ? surfaces.near : surfaces.patterned, def = pool.def as Def, args = this.args = painted(def.make?.args, coloursOf(def, pool.key));
-    if (!afar || !shapesOf(args)) { this.steps = this.growAll(material); return; }
-    this.away = true; void afar.grow(args, rule, LEVELS).then((plants) => { this.away = false; if (!this.gone) this.steps = plants ? this.gather(plants, material) : this.growAll(material); });
+    if (!shapesOf(args)) return; if (!afar) { this.here(material); return; }
+    this.away = true; void afar.grow(args, rule, LEVELS).then((plants) => { this.away = false; if (this.gone) return; if (plants) this.steps = this.gather(plants, material); else this.here(material); });
+  }
+  /** Grown by the page. If the file for it doesn't come, the published plants stay. */
+  private here(material: THREE.Material) {
+    if (garden) { this.steps = this.growAll(garden, material); return; }
+    this.away = true; growHere().then((g) => { this.away = false; if (!this.gone) this.steps = this.growAll(g, material); }, () => { this.away = false; });
   }
   private gone = false;
   /** In front of everybody: the published plants stand ('before'), change one by one, and throw the shadows until this kind's are drawn too. */
@@ -170,7 +182,7 @@ class Kind {
     return mesh;
   }
 
-  private *growAll(material: THREE.Material): Generator<void, THREE.BatchedMesh | null> {
+  private *growAll({ grow, measure, plan }: typeof import('./growth/plan.ts'), material: THREE.Material): Generator<void, THREE.BatchedMesh | null> {
     const shapes = shapesOf(this.args); if (!shapes) return null;
     this.unit = unitOf(shapes);
     const plants = []; let points = 0, corners = 0, mesh: THREE.BatchedMesh | null = null;

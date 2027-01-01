@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { SEATS, seat } from '../worker-seats.ts';
 import { GrowAway } from './away.ts';
-import { grow, packed, partOf, measure, painted, plan, ruleFor, shapesOf, unitOf, unpacked, whole, type GrownKind, type Packed, type Shape } from './plan.ts';
+import { grow, packed, measure, plan, ruleFor, whole, type GrownKind, type Packed, type Shape } from './plan.ts';
 import { Curve } from './curve.ts';
-import { dice } from './sheet.ts';
+import { dice, painted, partOf, shapesOf, unitOf, unpacked } from './shapes.ts';
 
 /** A made-up kind: a flower of two rings and a heart, a stem with a bud, a cap on a trunk, and a glass ball. */
 const args = { v: 2, shapes: [
