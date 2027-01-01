@@ -3009,7 +3009,7 @@ impl Acts {
         })
     }
 
-    /// #10165: what an act is told whose source `from` has none of `field` to give: that, and the nearest thing its
+    /// #11753: what an act is told whose source `from` has none of `field` to give: that, and the nearest thing its
     /// argument may be instead that has some, however far, or that none is out in the world. None when `from` is no
     /// argument of the act. Every node is walked over once, only for these words.
     fn stocked_near(
@@ -3031,6 +3031,19 @@ impl Acts {
         let none = sim::forms::amounts::none_to_give(from, field);
         let show = replica::world_model::show;
         let who = (soul_of(tree, body), body);
+        // One whose amount is not the asker's to read is never named as having some.
+        let kept = |id: Id| {
+            let Some(n) = tree.handle(id).and_then(|h| tree.node(h)) else {
+                return true;
+            };
+            let kind = import_eden::entry_name(n.kind().as_str(), n.fields());
+            let kind = kind.split_once('@').map_or(kind, |(k, _)| k);
+            let field = field.as_str();
+            let field = field.split_once(':').map_or(field, |(_, f)| f);
+            (self.kinds.get(kind)).is_some_and(|e| {
+                crate::closed::field_kept(tree, (kind, e), field, id, Some(who.0))
+            })
+        };
         let may = |id: Id| {
             id != from
                 && id != node
@@ -3038,6 +3051,7 @@ impl Acts {
                 && replica::who_may::kept_from(tree, id, who).is_none()
                 && self.closed.tells_of(tree, id, Some(body))
                 && self.forms.gives(tree, id, field)
+                && !kept(id)
         };
         let pose = bodies.runner.controller.body(body).map(|b| b.pose);
         let at = body_where(tree, &self.kinds, body, pose.as_ref(), now);

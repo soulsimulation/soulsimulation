@@ -423,7 +423,7 @@ impl Bodies {
     }
 
     /// Where a walk of `body` sets out from: where it stands, or, for one the world itself is moving onto a floor (the step
-    /// off a seat, a climb out), where that lands (#10165). On the way there it is over the seat, where nobody stands, so
+    /// off a seat, a climb out), where that lands (#12433). On the way there it is over the seat, where nobody stands, so
     /// from there the map knows no way to anywhere.
     fn sets_out_from(&self, body: Id) -> Option<(Id, Vec3)> {
         let c = &self.runner.controller;
@@ -434,7 +434,7 @@ impl Bodies {
         .or_else(|| self.pose(body))
     }
 
-    /// #10165: where `body`, whose walk to place `node` (a lawn, a square, a wood, a lake) has ended, is to go on to: what a
+    /// #12433: where `body`, whose walk to place `node` (a lawn, a square, a wood, a lake) has ended, is to go on to: what a
     /// walk there from here aims at now, when that is nearer the place than here by more than [`OFF_PLACE_MM`]. None on
     /// the place, as near it as a walk gets (a lake's shore), and for a walk to anything else.
     pub(super) fn place_goes_on(

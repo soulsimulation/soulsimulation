@@ -340,7 +340,7 @@ impl Forms {
                 kinds: &fr.kinds,
                 rules: &self.hand_rules,
             };
-            // #10165: as it lands too, an act that only moves amounts and would move none is refused, never called done.
+            // #11753: as it lands too, an act that only moves amounts and would move none is refused, never called done.
             if n == 0
                 && !fr.noted.leave
                 && let Some((_, r)) = cx.nothing_to_move(&fr.effects)

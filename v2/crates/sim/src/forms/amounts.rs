@@ -853,7 +853,7 @@ impl Cx<'_> {
     }
 
     /// What an act made of transfers alone is refused for when they would all move nothing though it asks for some
-    /// (#10165), with the first such transfer's number: a can filled at a dry barrel, a bed at its most watered. It would be
+    /// (#11753), with the first such transfer's number: a can filled at a dry barrel, a bed at its most watered. It would be
     /// called done with nothing changed. None when any of them moves something, when it asks for none, and when it has
     /// another effect, which stands by itself (a place left, a plant fed).
     pub fn nothing_to_move(&self, effects: &[Bound]) -> Option<(usize, Refusal)> {

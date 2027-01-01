@@ -1527,7 +1527,7 @@ fn a_blend_of_no_mint_moves_the_green_and_leaves_the_mint() {
 /// #4103 review: a blend of four green and no mint leaves the mint well empty; the recover after it moves the green
 /// back and nothing of the mint, writing the mint's two fields as they are, never refused (the reference's `measure`
 /// takes the least of what is asked and what is there, and only `no_room` refuses), and the caddy blends again. An act
-/// that moves nothing at all is not done (#10165): a pour from an empty source ends by name and writes nothing.
+/// that moves nothing at all is not done (#11753): a pour from an empty source ends by name and writes nothing.
 #[test]
 fn a_recover_with_nothing_of_one_leaf_moves_the_other_and_the_caddy_blends_again() {
     let mut b = Bench::new(1, 1, &[8]);

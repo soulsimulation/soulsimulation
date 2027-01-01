@@ -2439,10 +2439,10 @@ fn walk_to(body: Id, node: Id) -> Asked {
     }
 }
 
-/// #10165: a walk to a lawn sent while the walker is still stepping off its bench goes to the lawn. Before, no way was
+/// #12433: a walk to a lawn sent while the walker is still stepping off its bench goes to the lawn. Before, no way was
 /// found from over the bench, where nobody stands, so it was sent to where it was and called done there.
 #[test]
-fn i10165_a_walk_sent_while_stepping_off_a_seat_ends_on_the_lawn() {
+fn i12433_a_walk_sent_while_stepping_off_a_seat_ends_on_the_lawn() {
     let (mut b, live, closed) = bench_at(&lawn_and_bench(), [(25_000, 5_000), (28_000, -28_000)]);
     b.closed = Arc::new(closed);
     let n = |name: &str| live.nodes[name];
@@ -2501,10 +2501,10 @@ fn i10165_a_walk_sent_while_stepping_off_a_seat_ends_on_the_lawn() {
     assert_eq!(b.away_of.get(&walk), Some(&(lawn, 0)), "on the lawn");
 }
 
-/// #10165: whatever a walk to a lawn was sent by, where it ends is read again: short of the lawn with a way on, it goes
+/// #12433: whatever a walk to a lawn was sent by, where it ends is read again: short of the lawn with a way on, it goes
 /// on, and is done on the lawn.
 #[test]
-fn i10165_a_walk_that_ended_short_of_a_lawn_goes_on_to_it() {
+fn i12433_a_walk_that_ended_short_of_a_lawn_goes_on_to_it() {
     let (mut b, live, closed) = bench_at(&lawn_and_bench(), [(25_000, 5_000), (28_000, -28_000)]);
     b.closed = Arc::new(closed);
     let n = |name: &str| live.nodes[name];

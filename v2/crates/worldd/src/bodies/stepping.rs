@@ -509,7 +509,7 @@ impl Bodies {
                         }
                     }
                 }
-                // #10165: a walk to a place (a lawn, a square, a lake) is done only where it can come no nearer it. One that
+                // #12433: a walk to a place (a lawn, a square, a lake) is done only where it can come no nearer it. One that
                 // can is sent on, at most [`WALK_AGAIN`] times; then it ends stopped short, unless others stand there.
                 if how.is_ok()
                     && !behind

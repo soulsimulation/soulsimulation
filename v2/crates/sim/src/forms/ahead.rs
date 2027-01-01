@@ -70,7 +70,7 @@ impl Forms {
         self.refused_on(out, tree, controller, mint, act, now)
     }
 
-    /// Whether `node` has any of its amount `field` to give, as `tree` stands after this tick's entries (#10165).
+    /// Whether `node` has any of its amount `field` to give, as `tree` stands after this tick's entries (#11753).
     pub fn gives(&self, tree: &Tree, node: Id, field: &Name) -> bool {
         let out = self.out.as_slice();
         amounts::gives(&amounts::View { tree, out }, &self.limits, node, field)
@@ -140,7 +140,7 @@ impl Forms {
                 kinds: &kinds,
                 rules: &self.hand_rules,
             };
-            // #10165: nothing of it would move, and nothing makes room by itself on the way.
+            // #11753: nothing of it would move, and nothing makes room by itself on the way.
             if n == 0
                 && !act.effects.iter().any(|e| cx.changes_by_itself(e))
                 && let Some(none) = cx.nothing_to_move(act.effects)

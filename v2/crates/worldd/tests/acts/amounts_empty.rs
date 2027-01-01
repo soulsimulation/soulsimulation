@@ -594,10 +594,10 @@ fn a_bed_is_watered_with_what_is_in_the_can_and_an_empty_can_is_refused() {
     r.world.stop();
 }
 
-/// #10165: a can filled at a rain barrel with nothing in it is not filled, and is not told so: it says the barrel is
+/// #11753: a can filled at a rain barrel with nothing in it is not filled, and is not told so: it says the barrel is
 /// dry and which one has water, whether the barrel was named or picked as the nearest; filled there, it holds more.
 #[test]
-fn i10165_a_can_is_not_filled_at_a_dry_barrel() {
+fn i11753_a_can_is_not_filled_at_a_dry_barrel() {
     let (can, dry, wet) = (it(), beside(), id(133));
     let wet_at = Vec3::new(at1().x + 1_000_000, 0, at1().z + 1_500_000);
     let mut r = Round::new(vec![

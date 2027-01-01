@@ -117,7 +117,7 @@ What the body does, one step after the other, and what then changes. Who may do 
   deleted. The card table's `leave` puts the cards
   left in the hand back in the pack and then removes the hand if it is empty. With the thing itself taken out of the
   world while its leave ran, there is nothing left to give back to: what is held of the kind is removed as it is.
-  An act whose effects are transfers alone and would move nothing though it asks for some is never done (#10165): with
+  An act whose effects are transfers alone and would move nothing though it asks for some is never done (#11753): with
   nothing in the source it is refused `nothing-to-move`, which names the nearest thing its argument may be that has some;
   with a `"room"` target already full, `no-room`. Both are told before anybody walks, and asked again as it lands.
 
