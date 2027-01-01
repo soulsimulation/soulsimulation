@@ -133,6 +133,8 @@ fn i11243_one_asleep_on_the_ground_is_not_turned() {
         assert_eq!(facing(bodies), south, "it stands free");
         bodies.lie_ground(body);
         assert!(bodies.sleeping.contains_key(&body), "it lies asleep");
+        // #8136: nor does what it agreed to before begin with it.
+        assert!(bodies.at_own(body), "who sleeps is not free");
         turn_free(&mut bodies.runner.controller, body, north);
         assert_eq!(facing(bodies), south, "asleep it keeps its facing");
     });
