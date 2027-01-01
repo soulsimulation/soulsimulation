@@ -251,7 +251,7 @@ export function fetchInWorker(url: string, signal?: AbortSignal, early?: (bytes:
     if (signal?.aborted) { cancel(); return; }
     void cdnRoute(abs).catch(() => null).then((cdn: CdnRoute | null) => {
       if (jobs.get(id) !== job) return;   // cancelled or the worker failed while the manifest was loading
-      giveBack = sculptureTurn(() => {   // on a slow line, after what the first picture needs
+      giveBack = sculptureTurn(abs, () => {   // on a slow line, after what the first picture needs
         try { job.posted = true; w.postMessage({ id, url: abs, ...(cdn ? { cdn } : {}), images: !NO_IMAGES && !early, ...(modelLoads.cap ? { cap: modelLoads.cap } : {}) }); }
         catch {
           jobs.delete(id); cleanup(); assetBytes.done(abs, false);
