@@ -42,8 +42,8 @@ const HANDS_ON=.4;
 /** #4932: the two hand targets (world m) of a body that steers a thing, on the grip the world's entry declares (`steersBy`: how
  *  far ahead of the body's ground point, how high, how far to its right), and how far they have come to it. #11076: where its entry draws a round thing there (`rounds`, left and
  *  right, in the same axes: a wheel's rim, a handlebar), each hand is on that, and which way it runs and how thick it is goes along. */
-export function steeringHands(state:Readonly<Record<string,unknown>>,timeUs:number,p:readonly number[],yaw:number):{hands:{left?:[number,number,number];right:[number,number,number]};carryWeight:number;rounds?:{left:Round|null;right:Round|null}}|null{
- const s=state.steersBy as {at?:unknown;since?:unknown;rounds?:unknown}|null|undefined;
+export function steeringHands(state:Readonly<Record<string,unknown>>,timeUs:number,p:readonly number[],yaw:number):{hands:{left?:[number,number,number];right:[number,number,number]};carryWeight:number;rounds?:{left:Round|null;right:Round|null};rider?:true}|null{
+ const s=state.steersBy as {at?:unknown;since?:unknown;rounds?:unknown;rider?:unknown}|null|undefined;
  if(!s||!Array.isArray(s.at)||s.at.length!==3||!s.at.every(finite)||!finite(s.since))return thrownHands(state,timeUs,p,yaw); // #12206
  const [ahead,up,right]=s.at as [number,number,number],[c,n]=[Math.cos(yaw),Math.sin(yaw)];
  const at=(side:number):[number,number,number]=>{const r=right+side*STEERING_HANDS/2;return [p[0]+c*ahead-n*r,p[1]+up,p[2]+n*ahead+c*r];};
@@ -51,7 +51,7 @@ export function steeringHands(state:Readonly<Record<string,unknown>>,timeUs:numb
  const three=(v:unknown):v is [number,number,number]=>Array.isArray(v)&&v.length===3&&v.every(finite);
  const round=(v:unknown):Round|null=>{const q=v as Round|null;return q&&three(q.at)&&three(q.along)&&finite(q.r)?{at:[p[0]+c*q.at[0]-n*q.at[2],p[1]+q.at[1],p[2]+n*q.at[0]+c*q.at[2]],along:[c*q.along[0]-n*q.along[2],q.along[1],n*q.along[0]+c*q.along[2]],r:q.r}:null;};
  const [left,far]=Array.isArray(s.rounds)?[round(s.rounds[0]),round(s.rounds[1])]:[null,null];
- return {hands:{left:left?.at??at(-1),right:far?.at??at(1)},carryWeight:k*k*(3-2*k),...(left||far?{rounds:{left,right:far}}:{})};
+ return {hands:{left:left?.at??at(-1),right:far?.at??at(1)},carryWeight:k*k*(3-2*k),...(left||far?{rounds:{left,right:far}}:{}),...(s.rider===true?{rider:true}:{})};
 }
 /** #10414: the two foot targets (world m) of a body that pedals a thing: the points of its pedals the world's entry declares
  *  (`pedals`, each as `steersBy` has its grip, and where the thing's own middle is: how far ahead, how far to the right),

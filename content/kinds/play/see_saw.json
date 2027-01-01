@@ -17,7 +17,11 @@
   },
   "points": {
     "by_end_1": { "role": "stand", "at_mm": [0, 0, -1900] },
-    "by_end_2": { "role": "stand", "at_mm": [0, 0, 1900] }
+    "by_end_2": { "role": "stand", "at_mm": [0, 0, 1900] },
+    "handle_1_left": { "role": "contact", "at_mm": [25, 835, -1066] },
+    "handle_1_right": { "role": "contact", "at_mm": [-25, 660, -1120] },
+    "handle_2_left": { "role": "contact", "at_mm": [-25, 835, 1066] },
+    "handle_2_right": { "role": "contact", "at_mm": [25, 660, 1120] }
   },
   "slots": {
     "end_1": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 530, -1600], "stand": "by_end_1" },

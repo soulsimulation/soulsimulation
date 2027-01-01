@@ -162,24 +162,21 @@ export function spineOf(rig: Rig): Spine | undefined {
 const V = () => new THREE.Vector3();
 export const UP = new THREE.Vector3(0, 1, 0);
 const _s = V(), _e = V(), _w = V(), _t = V(), _d = V(), _n = V(), _pole = V(), _c = V(), _elbow = V(), _end = V(), _goal = V(), _tmp = V();
-const _q = new THREE.Quaternion(), _qs = new THREE.Quaternion(), _qw = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _id = new THREE.Quaternion();
+const _scale = V(), _qm = new THREE.Quaternion(), _ql = new THREE.Quaternion(), _inv = new THREE.Matrix4(), _q = new THREE.Quaternion(), _qs = new THREE.Quaternion(), _qw = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _id = new THREE.Quaternion();
 export const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 export const smooth = (k: number) => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k));
 
 /** Rotate `bone` (world space) so the direction from its origin to `from` turns toward `to`, by `weight`. */
 export function swing(bone: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3, weight: number) {
-  bone.getWorldPosition(_c);
-  const a = _d.subVectors(from, _c).normalize(), b = _n.subVectors(to, _c).normalize();
-  if (a.lengthSq() < 1e-8 || b.lengthSq() < 1e-8) return;
-  _q.setFromUnitVectors(a, b);
-  _qs.slerpQuaternions(_id, _q, weight); // (not in place: slerpQuaternions copies its first argument into `this`)
+  bone.updateWorldMatrix(true, false); _c.setFromMatrixPosition(bone.matrixWorld);
+  swung(_c, from, to, weight);
   applyWorld(bone, _qs);
 }
 
 /** Pre-multiply a world-space rotation onto `bone`. Without `below`, what hangs on it is brought along by a later call. */
 export function applyWorld(bone: THREE.Object3D, q: THREE.Quaternion, below = true) {
-  bone.getWorldQuaternion(_qw);
-  bone.parent!.getWorldQuaternion(_qp);
+  bone.updateWorldMatrix(true, false); // (once for both: each of three's own readers walks up to the root)
+  bone.matrixWorld.decompose(_tmp, _qw, _scale); bone.parent!.matrixWorld.decompose(_tmp, _qp, _scale);
   bone.quaternion.copy(_qp.invert().multiply(_qa.copy(q).multiply(_qw)));
   if (below) bone.updateMatrixWorld(true);
 }
@@ -257,25 +254,36 @@ export function place(bone: THREE.Object3D, world: THREE.Vector3) {
  * chain length (no locked-straight joint); bone lengths never change. Leaves the achieved end in `end`.
  */
 export function ik(upper: THREE.Object3D, lower: THREE.Object3D, end: THREE.Vector3, goal: THREE.Vector3, poleDir: THREE.Vector3, weight: number, maxExt: number) {
-  lower.updateMatrixWorld(true);
-  const endLocal = lower.worldToLocal(_tmp.copy(end)).clone();
-  upper.getWorldPosition(_s);
-  lower.getWorldPosition(_e);
-  const a = _s.distanceTo(_e), b = _e.distanceTo(end), len = a + b;
-  const c = Math.max(Math.abs(a - b) + 0.02, Math.min(len * maxExt, _s.distanceTo(goal)));
-  _t.subVectors(goal, _s).normalize();
+  lower.updateWorldMatrix(true, false);
+  const endLocal = _tmp.copy(end).applyMatrix4(_inv.copy(lower.matrixWorld).invert()).clone();
+  _s.setFromMatrixPosition(upper.matrixWorld);
+  _e.setFromMatrixPosition(lower.matrixWorld);
+  elbowAt(_s, _s.distanceTo(_e), _e.distanceTo(end), goal, poleDir, maxExt, _elbow, _goal);
+  // both turns are worked out first, and the chain is brought along once
+  upper.parent!.matrixWorld.decompose(_tmp, _qp, _scale); upper.matrixWorld.decompose(_tmp, _qw, _scale); lower.parent!.matrixWorld.decompose(_tmp, _qm, _scale); lower.matrixWorld.decompose(_tmp, _ql, _scale);
+  const half = swung(_s, _e, _elbow, weight);
+  _qw.premultiply(half); _qm.premultiply(half); _ql.premultiply(half); end.sub(_e).applyQuaternion(half); _e.sub(_s).applyQuaternion(half).add(_s); end.add(_e);
+  _ql.premultiply(swung(_e, end, _goal, weight));
+  upper.quaternion.copy(_qp.invert().multiply(_qw)); lower.quaternion.copy(_qm.invert().multiply(_ql));
+  upper.updateMatrixWorld(true);
+  end.copy(endLocal).applyMatrix4(lower.matrixWorld);
+}
+/** The turn by `weight` of what points from `from` to `a` toward `b`. */
+function swung(from: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, weight: number) {
+  _d.subVectors(a, from).normalize(); _n.subVectors(b, from).normalize();
+  return _d.lengthSq() < 1e-8 || _n.lengthSq() < 1e-8 ? _qs.identity() : _qs.slerpQuaternions(_id, _q.setFromUnitVectors(_d, _n), weight);
+}
+
+/** Where the middle joint (`elbow`) and the end (`to`) of a two-bone chain come, from its root `s`, its lengths `a` and `b`. */
+function elbowAt(s: THREE.Vector3, a: number, b: number, goal: THREE.Vector3, poleDir: THREE.Vector3, maxExt: number, elbow: THREE.Vector3, to: THREE.Vector3) {
+  const c = Math.max(Math.abs(a - b) + 0.02, Math.min((a + b) * maxExt, s.distanceTo(goal)));
+  _t.subVectors(goal, s).normalize();
   const cosA = Math.max(-1, Math.min(1, (a * a + c * c - b * b) / (2 * a * c)));
   _pole.copy(poleDir).addScaledVector(_t, -poleDir.dot(_t));
   if (_pole.lengthSq() < 1e-6) _pole.set(0, -1, 0).addScaledVector(_t, _t.y);
   _pole.normalize();
-  _elbow.copy(_s).addScaledVector(_t, a * cosA).addScaledVector(_pole, a * Math.sqrt(1 - cosA * cosA));
-  swing(upper, _e, _elbow, weight);
-  end.copy(endLocal);
-  lower.localToWorld(end);
-  _goal.copy(_s).addScaledVector(_t, c);
-  swing(lower, end, _goal, weight);
-  end.copy(endLocal);
-  lower.localToWorld(end);
+  elbow.copy(s).addScaledVector(_t, a * cosA).addScaledVector(_pole, a * Math.sqrt(1 - cosA * cosA));
+  to.copy(s).addScaledVector(_t, c);
 }
 
 /**
@@ -288,26 +296,50 @@ export function palm(arm: Arm, out: THREE.Vector3) {
 
 /** Arm chain length (shoulder→elbow→palm) in world metres. */
 export function armLen(arm: Arm) {
-  arm.upper.getWorldPosition(_s);
-  arm.lower.getWorldPosition(_e);
-  palm(arm, _w);
+  palm(arm, _w); // (brings the bones above the hand up to date)
+  _s.setFromMatrixPosition(arm.upper.matrixWorld);
+  _e.setFromMatrixPosition(arm.lower.matrixWorld);
   return _s.distanceTo(_e) + _e.distanceTo(_w);
 }
 
 /** Elbow pole: down plus outward from the body centre (plus `back` × the person's backward direction). */
 export function elbowPole(arm: Arm, body: THREE.Object3D, out: THREE.Vector3, fwd?: THREE.Vector3, back = 0) {
-  arm.upper.getWorldPosition(_s);
-  body.getWorldPosition(_c);
-  out.set(_s.x - _c.x, 0, _s.z - _c.z).normalize().multiplyScalar(0.5);
-  out.y = -1;
+  downAndOut(arm.upper.getWorldPosition(_s), body, out);
   if (fwd && back) out.addScaledVector(fwd, -back);
+  return out;
+}
+
+/**
+ * `armTo` in full `rounds` times over, each time for the hand's turn (world) and the palm's goal that `ask` gives for the way the forearm
+ * then points (a unit vector; null ends it). The arm's matrices are up to date, as `armTo` leaves them; the fingers' are left to the caller. Worked out from the arm's three joints alone, and written once at the end, where
+ * each turn of a joint by itself walks up to the root and down to every finger.
+ */
+export function foldArm(arm: Arm, maxExt: number, body: THREE.Object3D, pole: THREE.Vector3 | undefined, rounds: number, ask: (fore: THREE.Vector3) => { q: THREE.Quaternion; goal: THREE.Vector3 } | null) {
+  const { upper, lower, hand } = arm, [root, qu, ql, qh, by] = [0, 1, 2, 3, 4].map(() => new THREE.Quaternion()), [s, e, w, end, to, bendTo, way, fore] = [0, 1, 2, 3, 4, 5, 6, 7].map(V);
+  upper.parent!.matrixWorld.decompose(w, root, e); upper.matrixWorld.decompose(s, qu, e); lower.matrixWorld.decompose(e, ql, to); hand.matrixWorld.decompose(w, qh, way);
+  const size = way.x, below = to.x, long = s.distanceTo(e), out = pole ?? downAndOut(s, body, V());
+  for (let i = 0; i < rounds; i++) {
+    const next = ask(fore.subVectors(w, e).normalize()); if (!next) break;
+    end.copy(arm.palmLocal).multiplyScalar(size).applyQuaternion(qh.copy(next.q)).add(w);
+    elbowAt(s, long, e.distanceTo(end), next.goal, out, maxExt, bendTo, to);
+    by.copy(swung(s, e, bendTo, 1)); qu.premultiply(by); ql.premultiply(by); end.sub(e).applyQuaternion(by); e.sub(s).applyQuaternion(by).add(s); end.add(e);
+    ql.premultiply(swung(e, end, to, 1)); w.copy(hand.position).multiplyScalar(below).applyQuaternion(ql).add(e);
+  }
+  upper.quaternion.copy(root.invert().multiply(qu)); lower.quaternion.copy(qu.invert().multiply(ql)); hand.quaternion.copy(ql.invert().multiply(qh));
+  for (const o of [upper, lower, hand]) o.updateWorldMatrix(false, false);
+}
+
+function downAndOut(shoulder: THREE.Vector3, body: THREE.Object3D, out: THREE.Vector3) {
+  body.getWorldPosition(_c);
+  out.set(shoulder.x - _c.x, 0, shoulder.z - _c.z).normalize().multiplyScalar(0.5);
+  out.y = -1;
   return out;
 }
 
 /** Arm IK onto `goal` by `weight` (palm = end effector). */
 export function armTo(arm: Arm, goal: THREE.Vector3, weight: number, maxExt: number, body: THREE.Object3D, pole?: THREE.Vector3) {
   palm(arm, _end);
-  ik(arm.upper, arm.lower, _end, goal, pole ?? elbowPole(arm, body, V()), weight, maxExt);
+  ik(arm.upper, arm.lower, _end, goal, pole ?? downAndOut(_s.setFromMatrixPosition(arm.upper.matrixWorld), body, V()), weight, maxExt);
 }
 
 /**
