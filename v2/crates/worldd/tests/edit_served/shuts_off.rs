@@ -239,13 +239,38 @@ fn i11342_a_boat_on_the_landing_says_which_one_nobody_boards() {
     ] {
         assert!(said.contains(&part), "{part:?} in {said:?}");
     }
-    let got = ada.act("eden:ride", boat, BTreeMap::new());
-    let refused = (got.kind, got.reason.as_str());
-    assert_eq!(refused, (2, sim::moves::NO_PLACE_TO_STAND), "{got:?}");
+    // Which places nobody can take is judged off the clock, a moment after the edit's answer: a ride asked for before
+    // is walked to and ends with no way there.
+    let asked = (0..40).map(|_| {
+        let got = ada.act("eden:ride", boat, BTreeMap::new());
+        assert_eq!(got.kind, 2, "nobody boards it: {got:?}");
+        got
+    });
+    let mut asked = asked.skip_while(|got| {
+        let early = [sim::slots::PLACE_JUDGING, "souls:no-way"].contains(&got.reason.as_str());
+        early.then(|| pass(&s.w, Duration::from_millis(250))).is_some()
+    });
+    let got = asked.next().expect("judged");
+    assert_eq!(got.reason, sim::moves::NO_PLACE_TO_STAND, "{got:?}");
     let free = made.values().map(|&id| Op::Remove {
         node: Ref::Node(id),
     });
     let (said, _) = s.says("the shore is free again", &free.collect::<Vec<_>>());
     assert_eq!(said, "", "nothing is shut");
+    // #12300: judged again off the clock too. Until that is back she is told to ask again, never refused on what was
+    // so before the shore was free.
+    let judged = (0..40).any(|_| {
+        let got = ada.act("eden:ride", boat, BTreeMap::new());
+        println!("#12300 asked for again: {} {}", got.reason, got.detail);
+        if got.kind == 1 {
+            return true;
+        }
+        assert_eq!(got.reason, sim::slots::PLACE_JUDGING, "{got:?}");
+        pass(&s.w, Duration::from_millis(250));
+        false
+    });
+    assert!(judged, "boarded once it is judged");
+    s.rises(&mut ada);
+    pass(&s.w, Duration::from_secs(4));
     s.boards("off the shore again", (&mut ada, a), boat);
 }
