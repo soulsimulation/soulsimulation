@@ -4,6 +4,7 @@
 import { FloorShots, FLOOR, type FloorShot, type FloorTalk } from './floor-shots.ts';
 import type { ActivityFloor, WorldFacts } from './world-facts.ts';
 import type { Entity } from './follow-page.ts';
+import type { GroupIn } from './planner/subject-group.ts';
 import type { Beat } from './broadcast-sequences.ts';
 import type { ProgrammeChoice } from './broadcast-programme.ts';
 
