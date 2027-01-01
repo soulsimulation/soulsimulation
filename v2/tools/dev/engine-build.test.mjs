@@ -127,7 +127,7 @@ const cargoLike = (calls) => (co, target) => {
 test('#6691: a target another checkout built last is not published as this checkout\'s version', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'engine-build-')); t.after(() => rmSync(root, { recursive: true, force: true }));
   const saved = { ...process.env }; t.after(() => { process.env = saved; });
-  process.env.SOULS_ENGINE_BUILDS = join(root, 'shared'); process.env.CARGO_TARGET_DIR = join(root, 'one-target');
+  process.env.SOULS_ENGINE_BUILDS = join(root, 'shared'); process.env.CARGO_TARGET_DIR = join(root, 'one-target'); delete process.env.CARGO_BUILD_BUILD_DIR;
   const main = checkout(root, 'main'), branch = checkout(root, 'branch'), calls = [];
   // main's files are older than anything built; a branch edits v2/ and builds first, into the same target
   const past = new Date('2026-01-01T00:00:00Z'); utimesSync(join(main, 'v2/crates/a.rs'), past, past);
