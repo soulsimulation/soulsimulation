@@ -1876,7 +1876,11 @@ fn i12168_the_latest_minutes_are_there_soon_after_a_start() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     let now = index();
-    assert!(whole(&now), "after {taken} of {all} parts: {:?}", now.unsure);
+    assert!(
+        whole(&now),
+        "after {taken} of {all} parts: {:?}",
+        now.unsure
+    );
     assert!(now.bundles.len() > was.bundles.len() + 2);
     for (_, key, _) in &now.bundles {
         assert!(public.join(key).is_file(), "{key} is named and there");

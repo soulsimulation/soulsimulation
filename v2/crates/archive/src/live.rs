@@ -242,7 +242,7 @@ impl<S: Store> Archiver<S> {
 
 impl<S: Store> Shelf<S> {
     /// Where the newest minute starts that the store has and a day's index names.
-    fn newest_named(&self) -> R<Option<i64>> {
+    pub(super) fn newest_named(&self) -> R<Option<i64>> {
         let days: BTreeSet<i64> = self.stale.values().map(|f| day_of(f.start)).collect();
         for day in days.into_iter().rev() {
             let stored = self.store.get(&self.index_key(day))?;
@@ -294,7 +294,6 @@ impl<S: Store> Shelf<S> {
                 let tag = Tag(Some((b.stored.len() as u64, md5)));
                 let start = b.start;
                 self.stale.insert(key.clone(), super::Found { start, tag });
-                self.newest_found = self.newest_found.max(Some(start));
                 rows.push(Shelved {
                     start,
                     key,
@@ -304,7 +303,10 @@ impl<S: Store> Shelf<S> {
             // Everything before the next one that is not stored is there now.
             let next = days.values().flatten().map(|b| b.start).next();
             self.told = self.told.max(Some(next.unwrap_or(m.to)));
-            if !rows.is_empty() {
+            // The run may have made the day's last minutes itself and not named them yet.
+            let runs = self.day.as_ref().is_some_and(|(ix, _)| ix.day == day);
+            if !rows.is_empty() || runs {
+                self.last_named = self.last_named.max(rows.last().map(|row| row.start));
                 self.name_live(day, rows)?;
             }
         }

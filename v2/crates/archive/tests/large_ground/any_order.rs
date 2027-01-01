@@ -136,7 +136,10 @@ impl Log {
             let is = seek(&whole, PREFIX, &log.header, at).expect("it is whole");
             log.truth.push((at, is.state));
         }
-        log.days = days(&whole).into_iter().map(|(d, ix)| (d, ix.bundles)).collect();
+        log.days = days(&whole)
+            .into_iter()
+            .map(|(d, ix)| (d, ix.bundles))
+            .collect();
         log
     }
 }
@@ -261,7 +264,11 @@ impl Round<'_> {
                     Ok(s) if s.state == *is => {
                         self.right.borrow_mut().insert(done);
                     }
-                    Ok(_) => say("another moment"),
+                    Ok(_) => {
+                        let rows = days.values().map(|ix| (ix.bundles.len(), &ix.unsure));
+                        let rows: Vec<_> = rows.collect();
+                        say(&format!("another moment, of {key}, {at} in {rows:?}"));
+                    }
                     Err(e) => say(&format!("{}: {}", e.name, e.detail)),
                 }
             }
@@ -347,7 +354,13 @@ impl Round<'_> {
                 let mut tree = base.tree().expect("a tree");
                 sim::checkpoint::replay(&mut tree, &log.header, parts, 0).expect("replays");
                 let words = Redactions::default();
-                Edge::based(tree.to_state(), &log.header, Default::default(), words, &found)
+                Edge::based(
+                    tree.to_state(),
+                    &log.header,
+                    Default::default(),
+                    words,
+                    &found,
+                )
             }
             None => {
                 let mut state = State::start(log.of.0, log.of.1.clone());
@@ -400,7 +413,10 @@ impl Round<'_> {
         {
             a.follow(rx);
         }
-        let (mut next, mut caught) = (a.source_cursor() as usize * usize::from(a.is_based()), false);
+        let (mut next, mut caught) = (
+            a.source_cursor() as usize * usize::from(a.is_based()),
+            false,
+        );
         loop {
             self.goes_on(3);
             if last && next == self.has.get() {
@@ -546,7 +562,8 @@ fn round(seed: u64) -> ((u64, u64, u64), Vec<String>) {
     let lives = 2 + dice.below(5);
     for life in 0..=lives {
         let last = life == lives;
-        r.left.set((!last && !dice.one_in(5)).then(|| dice.below(60)));
+        r.left
+            .set((!last && !dice.one_in(5)).then(|| dice.below(60)));
         r.lost.set(dice.one_in(3));
         let ended = r.lives(last);
         r.edge.take();
@@ -594,6 +611,10 @@ fn i12168_whatever_happens_in_whatever_order_no_moment_is_shown_wrongly() {
     for (seed, wrong) in bad.iter().take(12) {
         println!("seed {seed}: {} wrong, first {}", wrong.len(), wrong[0]);
     }
-    assert!(bad.is_empty(), "{} of {rounds} rounds show a wrong past", bad.len());
+    assert!(
+        bad.is_empty(),
+        "{} of {rounds} rounds show a wrong past",
+        bad.len()
+    );
     assert!(shown > not_yet / 20 && not_yet > 0, "both were asked");
 }

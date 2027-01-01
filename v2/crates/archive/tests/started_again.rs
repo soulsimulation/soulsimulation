@@ -752,7 +752,10 @@ fn i12168_between_two_writes_about_midnight_no_moment_is_told_as_still() {
     a.follow(rx);
     tx.send(edge(&w, all / 4 - 3, to).1).unwrap();
     a.push(0, w.parts[0].clone()).unwrap();
-    assert!(writes.get() > 10 && shown.get() > to - 3, "both days are told of");
+    assert!(
+        writes.get() > 10 && shown.get() > to - 3,
+        "both days are told of"
+    );
     for (n, p) in w.parts[..to].iter().enumerate().skip(1) {
         a.push(n as u64, p.clone()).unwrap();
     }
@@ -777,5 +780,8 @@ fn i12168_an_archiver_that_ends_leaves_no_word_that_grows_wrong() {
     }
     assert!(a.push(5, vec![0xff]).is_err(), "a refusal ends it");
     drop(a);
-    assert!(says(&index(&store), &truth) + 200 < was, "its edge had told");
+    assert!(
+        says(&index(&store), &truth) + 200 < was,
+        "its edge had told"
+    );
 }

@@ -1571,9 +1571,10 @@ pub struct Shelf<S: Store> {
     /// #8939: the bundle objects a start found that this run has not made again. Once the run has passed a window it did
     /// not make, its object is gone from its day's index and the store ([`Shelf::drop_stale`]).
     stale: BTreeMap<String, Found>,
-    /// #12168: where the newest bundle that a start found begins, how far this run has come, whether it is still making
-    /// again what was there ([`Archiver::catching_up`]), and the days whose stored index says so.
-    newest_found: Option<i64>,
+    /// #12168: where the newest minute begins that a start found named in a day's index, or an edge has named since; how far
+    /// this run has come, whether it is still making again what was there ([`Archiver::catching_up`]), and the days whose
+    /// stored index says so.
+    last_named: Option<i64>,
     reached: Option<i64>,
     catching: bool,
     unsure: BTreeSet<i64>,
@@ -1605,7 +1606,7 @@ impl<S: Store> Shelf<S> {
             found: 0,
             based: false,
             stale: BTreeMap::new(),
-            newest_found: None,
+            last_named: None,
             reached: None,
             catching: false,
             unsure: BTreeSet::new(),
@@ -1634,7 +1635,6 @@ impl<S: Store> Shelf<S> {
     /// #8939: notes every bundle that is there now, for the remake that begins ([`Shelf::drop_stale`]).
     fn find_bundles(&mut self) -> R<()> {
         self.stale = self.bundle_objects()?;
-        self.newest_found = self.stale.values().map(|f| f.start).max();
         Ok(())
     }
 
@@ -1658,10 +1658,10 @@ impl<S: Store> Shelf<S> {
             .map(|(_, found)| found.start)
             .filter(|s| !named.contains(s) && !passed(*s) && !self.thins(*s))
             .collect();
-        // Where the run goes past the store into another day, this one is the last until the other has a row: no list would say
-        // otherwise that the other's first minute is not there yet.
+        // A day is the last until another one has a row, also where the store has a minute of the other: this one's last row may
+        // be half a minute, and no list would say that the other's first one is not there yet.
         let indexed = self.day.as_ref().map(|(ix, _)| ix.day);
-        let last_day = self.newest_found.map(day_of).max(indexed);
+        let last_day = self.last_named.map(day_of).max(indexed);
         if last_day == Some(ix.day) {
             lacks.extend(self.told.max(named.last().copied()));
         }
@@ -1678,12 +1678,13 @@ impl<S: Store> Shelf<S> {
     /// #12168: the run begins to make again what was there: each day's index says from now on which times it may not tell
     /// of yet. One read for each day, and a write only where that says something new.
     fn catching_up(&mut self) -> R<()> {
-        if self.newest_found.is_none() {
+        if self.stale.is_empty() {
             return Ok(());
         }
         self.catching = true;
+        self.last_named = self.last_named.max(self.newest_named()?);
         let days = self.stale.values().map(|f| f.start);
-        let days: BTreeSet<i64> = days.chain(self.newest_found).map(day_of).collect();
+        let days: BTreeSet<i64> = days.chain(self.last_named).map(day_of).collect();
         for day in days {
             self.say_unsure(day)?;
         }
