@@ -130,15 +130,21 @@ async fn a6480_an_outlined_thing_s_slots_are_on_its_outline_and_buildsafe_still_
                 .collect(),
         )
     };
-    // a plain bench, and one whose outline overflows whole µm. (An outlined thing stands no solids, #6732, so there is
-    // nothing of it to bury anyone: that gap is reported on #6480, not tested here as if intended.)
-    let huge = i64::MAX / 1000;
+    // a plain bench, one whose outline overflows whole µm (each point fits, the box they span does not), and one with a
+    // number no command may name, refused before the outline is read. (An outlined thing stands no solids, #6732, so
+    // there is nothing of it to bury anyone: that gap is reported on #6480, not tested here as if intended.)
+    let (wide, past) = (9_000_000_000_000_000, i64::MAX / 1000);
     for (n, fields, reason) in [
         (2, BTreeMap::new(), "edit.would-bury"),
         (
             3,
-            BTreeMap::from([(import_eden::F_OUTLINE, ring(huge))]),
+            BTreeMap::from([(import_eden::F_OUTLINE, ring(wide))]),
             "edit.outline-out-of-range",
+        ),
+        (
+            4,
+            BTreeMap::from([(import_eden::F_OUTLINE, ring(past))]),
+            "intent.int-out-of-range",
         ),
     ] {
         let (got, _) = send(
