@@ -1,5 +1,5 @@
 //! What a kind's entry says a thing of it is walked on and up (racks T9, T6): `geometry.floors`, `geometry.stairs` and
-//! `geometry.ladders` (`docs/soul-actions/entry-format.md`, section 7). A thing placed of the kind gets them as a
+//! `geometry.ladders` (`docs/soul-actions/entry/shape.md`, section 7). A thing placed of the kind gets them as a
 //! building's are given from a world's facts: a floor child per floor, and a stair or ladder row from the ground's
 //! level to the floor its top is at, or to a level of its own with no floor to stand on (a flight's top then lands on
 //! the floor it meets at its height: a deck's). Every length is whole mm in the thing's own frame.

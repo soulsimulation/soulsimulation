@@ -42,6 +42,7 @@ import { existsSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, s
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMain } from '../../../lib/is-main.mjs';
+import { help } from '../../../lib/help.mjs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { sleep } from '../../lib/clock.mjs';
 import { WORLD, freePorts, startWorld, stopWorld, runOwnedCommand } from './world.mjs';
@@ -386,6 +387,7 @@ async function withCreate({ world, genesis, maker, dir, marsWeb, launcher, front
 }
 
 if (isMain(import.meta.url)) {
+  help(import.meta.url);
   const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
   const run = await startOldPage({ template: opt('template'), dir: opt('dir', join(REPO_ROOT, '.local/old-page', stamp)), marsWeb: opt('mars-web', MARS_WEB), create: argv.includes('--create'), maker: opt('maker', null), bodies: opt('bodies', null), log: (s) => console.error(`old-page: ${s}`) })

@@ -1,6 +1,6 @@
 ---
 name: entry
-description: Author a kind as data (an entry in content/kinds) for the Soul Actions tranche and prove it with one command, `pnpm entry prove <family>` — write the entry and its cases, prove, look at the sheets, revise up to three times, attach the verdict and sheets to the pull request. Use when asked to write, add or fix an entry, a kind, a thing's forms or a form's cases, or when a Soul Actions task says "an entry".
+description: Use when asked to write, add or fix an entry, a kind, a thing's forms or a form's cases, or when a Soul Actions task says "an entry". Authors a kind as data (content/kinds) and proves it with one command, `pnpm entry prove <family>` - write the entry and its cases, prove, look at the sheets, revise up to three times, attach the verdict and sheets to the pull request.
 ---
 
 # entry — write a kind, prove it, look at it, attach
@@ -8,7 +8,8 @@ description: Author a kind as data (an entry in content/kinds) for the Soul Acti
 One way in, the same for every lane. An entry is a kind written as data for Engine v2: what it is, the state it
 keeps, where it can be held, stood at or sat in, and what can be done with it. The format is
 [docs/soul-actions/entry-format.md](../../../docs/soul-actions/entry-format.md); what a form needs and does is
-[packages/form-rules/README.md](../../../packages/form-rules/README.md). Read both once. Copy from the examples:
+[packages/form-rules/README.md](../../../packages/form-rules/README.md). Read the format's index, then only the page it
+names for your part. Copy from the examples:
 [the kettle](../../../content/kinds/kitchen/kettle.json), [a bench](../../../content/kinds/seating/bench.json),
 [a lecture](../../../content/kinds/gathering/lecture.json), and their cases in `packages/form-rules/cases/`.
 
@@ -55,7 +56,7 @@ case is `{name, state, do: [{act, receipt, expect}], after}`, each act with its 
 the keys you want compared (`verdict`, `reason`, `need`, `detail`, `fix`, `read`, `changes`, `events`, `timers`);
 copy the shape of `detail` for each reason from the examples' cases. An effect case's `changes` and `after` hold
 values as the world stores them (a bool is `1` or `0`); a `timer` effect is an event with `"changes": []` and one
-entry of `timers`. [Writing a case by hand](../../../docs/soul-actions/entry-format.md#writing-a-case-by-hand) has
+entry of `timers`. [Writing a case by hand](../../../docs/soul-actions/entry/checking.md#writing-a-case-by-hand) has
 every encoding.
 
 **An activity as one short file** (`content/activities/<name>.json`, `souls-activity/1`): `node

@@ -39,14 +39,14 @@ One row per contract. A path is in this repository unless it starts with `soul:`
 | C4 | engine | `v2/docs/effects.md`, `v2/docs/views.md`, `v2/docs/viewer-cache.md`, `v2/crates/replica/src/effects.rs`, `v2/crates/replica/src/views.rs`, `v2/crates/replica/src/stream/`, `v2/crates/replica/fixtures/effects/`, `v2/crates/replica/fixtures/views/`, `v2/tools/origin/origin.mjs`, `v2/tools/origin/cache.mjs` |
 | C5 | search | `v2/docs/world-model.md`, `v2/docs/ids.md`, `v2/crates/replica/src/kinds/`, `v2/crates/replica/src/world_model.rs`, `v2/crates/replica/fixtures/world-model/`, `v2/crates/replica/fixtures/kinds/`, `content/kinds/` |
 | C6 | engine | `v2/docs/bodies.md`, `v2/docs/pose.md`, `v2/crates/replica/src/bodies.rs`, `v2/crates/replica/src/pose.rs`, `v2/crates/replica/src/moves.rs`, `v2/crates/skills/src/` |
-| C7 | activities | `docs/soul-actions/entry-format.md`, `tools/entry/format.mjs`, `tools/entry/check.mjs`, `packages/form-rules/`, `v2/crates/replica/src/activity.rs`, `v2/crates/replica/src/group/`, `v2/crates/replica/fixtures/activities/` |
+| C7 | activities | `docs/soul-actions/entry-format.md`, `docs/soul-actions/entry/`, `tools/entry/format.mjs`, `tools/entry/check.mjs`, `packages/form-rules/`, `v2/crates/replica/src/activity.rs`, `v2/crates/replica/src/group/`, `v2/crates/replica/fixtures/activities/` |
 | C8 | god | `soul: docs/creator-verbs.md`, `soul: src/creator/`, `v2/crates/replica/src/edit/`, `v2/crates/gatewayd/src/creator.rs`, `v2/crates/gatewayd/src/bulk.rs`, `v2/crates/gatewayd/src/uploads.rs` |
 | C9 | search | `soul: src/find/`, `v2/crates/replica/src/query.rs`, `v2/crates/replica/src/select/`, `v2/crates/replica/src/index/` |
 | C10 | page | `apps/web/src/v2-engine/`, `docs/architecture/camera-and-page.md` |
 | C11 | server | `v2/crates/directoryd/`, `v2/crates/gatewayd/src/token.rs`, `v2/tools/origin/owner-auth.mjs` |
 | C12 | release | `v2/tools/origin/world-routes.mjs`, `v2/tools/origin/site.mjs`, `v2/tools/ops/proxy/`, `tools/world-launcher/launcher.mjs` |
-| C13 | release | `v2/client/release.json`, `.github/workflows/release-v2.yml`, `docs/release.md`, `soul: kit.pin.json` |
-| C14 | release | `v2/tools/ci.sh`, `.github/workflows/ci.yml`, `.github/workflows/contracts.yml`, `.github/scripts/ci-scope.mjs`, `docs/testing.md`, `tools/proof/`, `tools/check/contracts/` |
+| C13 | release | `v2/client/release.json`, `.github/workflows/release-v2.yml`, `docs/release.md`, `docs/release/`, `soul: kit.pin.json` |
+| C14 | release | `v2/tools/ci.sh`, `.github/workflows/ci.yml`, `.github/workflows/contracts.yml`, `.github/scripts/ci-scope.mjs`, `docs/testing.md`, `docs/testing/ci.md`, `docs/testing/engine-tests.md`, `docs/testing/gates.md`, `tools/proof/`, `tools/check/contracts/` |
 | C15 | speed | `tools/page/speed/` |
 | C16 | server | `v2/docs/runbook/`, `v2/tools/ops/install.sh`, `v2/tools/ops/runbook-check.mjs`, `v2/crates/supervisor/` |
 

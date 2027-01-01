@@ -15,6 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { help } from '../../../tools/lib/help.mjs';
 
 export const HERE = fileURLToPath(new URL('.', import.meta.url));
 export const ROOT = resolve(HERE, '../../..');
@@ -98,6 +99,7 @@ export const baselineFile = (name) => join(HERE, 'baseline', `${name}.json`);
 export const readBaseline = (name) => JSON.parse(readFileSync(baselineFile(name), 'utf8'));
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  help(import.meta.url);
   const a = process.argv.slice(2), write = a.includes('--write');
   const only = a.includes('--template') ? a[a.indexOf('--template') + 1].split(',') : null;
   const list = templates().filter((t) => !only || only.includes(t.name));

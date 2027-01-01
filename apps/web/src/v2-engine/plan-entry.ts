@@ -1,5 +1,5 @@
 // Which kinds are building plans, by their entry alone (#5508). A plan's slots are its places, and their `joins` say
-// which places' parts join (docs/soul-actions/entry-format.md, "Plans: joins and braces"). Its own module with no
+// which places' parts join (docs/soul-actions/entry/plans.md, "Plans: joins and braces"). Its own module with no
 // imports, so the build (vite.config.ts) and the page read it alike.
 
 const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);

@@ -269,8 +269,8 @@ case. Its three examples, a private workbench, a chess move and a lecture speech
 A kind may carry `reactions`: named rules, each `{"when": <trigger>, "do": [<effect>, ...]}`, that answer what
 happens to a thing, or to a thing linked to it, with no Soul acting. The trigger and the effects come from two closed
 lists in [`content/reactions.json`](../../content/reactions.json), the one file shared with the engine, which runs those
-of `world_runs` ([#11548](https://github.com/soulsimulation/soulsimulation/issues/11548); [the entry
-format](../../docs/soul-actions/entry-format.md), "Things that begin something by themselves", says what a creator writes).
+of `world_runs` ([#11548](https://github.com/soulsimulation/soulsimulation/issues/11548); [reactions](../../docs/soul-actions/entry/reactions.md)
+says what a creator writes).
 
 - **Triggers** (`when.on`): `changed` (a `field` of this thing), `linked_changed` (a `field` of a thing at the other
   end of a `link`), `support_changed` (a `field` of the thing it rests on, or it comes to rest on a thing where that
@@ -375,7 +375,7 @@ names a body that is neither the actor nor a member.
 `looks(input)` in `src/looks.ts` (SA-D1a, [#2885](https://github.com/soulsimulation/soulsimulation/issues/2885)) turns a kind's
 looks table, a state and the time since it changed into where each part of its model is: rotate and slide in whole
 millidegrees and millimetres, scale and glow in permille, show, tint, and pick by choice. The table is written in
-[the entry format](../../docs/soul-actions/entry-format.md#the-looks-table); `checkTable` names what is wrong with one.
+[the entry format](../../docs/soul-actions/entry/looks.md#the-looks-table); `checkTable` names what is wrong with one.
 Its cases are `cases/looks/` (kinds in `cases/looks/kinds/`); `node --test packages/form-rules/src/looks.test.ts` runs
 them and `node packages/form-rules/bin/looks-browser-check.mjs` checks Node against a browser build. The page
 calls it for a def whose `make.args.looks_table` carries a table (`apps/web/src/gen-mesh/vocab-look.ts`).

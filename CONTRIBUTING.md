@@ -52,14 +52,14 @@ node tools/playtest/arena/new-engine/old-page.mjs
 
 The last command builds the engine the first time, starts one small world and prints `ready` and its address: open
 it. Details, environment variables and other worlds are in
-[docs/development.md](docs/development.md); the repository map is in [docs/README.md](docs/README.md).
+[local world](docs/development/local-world.md); the folders are in the [repository map](docs/repository-map.md).
 
 ## An add-on: a change for the worlds that want it
 
 An add-on is a small program that answers one question of the engine, in a world whose creator switches it on. Three
-questions are open today: what weather a day has ([how to make one](docs/development.md#a-weather-rule-of-its-own)), how
-fast a Soul goes on a walk ([how that differs](docs/development.md#a-pace-rule-of-its-own)), and whether it may do an act
-([how that differs](docs/development.md#a-rule-of-its-own-that-says-no)). Run yours in a world of your own first. Handed in
+questions are open today: what weather a day has ([how to make one](docs/development/own-world.md#a-weather-rule-of-its-own)), how
+fast a Soul goes on a walk ([how that differs](docs/development/own-world.md#a-pace-rule-of-its-own)), and whether it may do an act
+([how that differs](docs/development/own-world.md#a-rule-of-its-own-that-says-no)). Run yours in a world of your own first. Handed in
 and accepted, it is part of the official sources, and off in every world.
 
 An add-on that changes only its own folder does not wait for a reply. Say on an issue that you are taking it, then send

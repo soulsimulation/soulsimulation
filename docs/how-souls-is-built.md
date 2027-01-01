@@ -51,7 +51,7 @@ drew wrongly. Finding out which is the first step of a fix. More in [architectur
 What you find there may not run in any world yet. Swimming has a speed in `v2/crates/sim/src/gaits`, and only tests let a
 body into the water. Before you change a number, look for what calls it outside `tests/`.
 
-Folder by folder: [the repository map](README.md#repository-map).
+Folder by folder: [the repository map](repository-map.md).
 
 ## Set up and test, by the kind of change
 

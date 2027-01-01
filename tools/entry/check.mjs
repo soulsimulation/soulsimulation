@@ -9,8 +9,9 @@
 // same shape: true of a correct entry, worth a look, and never a refusal. Everything the format (format.mjs) already refuses
 // is reported under the rule it breaks; the rules the format cannot see are checked here. Nothing here reads a
 // float or a clock, and nothing here names a part of today's engine. Rules, and which the format already makes
-// impossible to break: docs/soul-actions/entry-format.md ("The check gate").
+// impossible to break: docs/soul-actions/entry/checking.md ("The check gate").
 import { isMain as isMainModule } from '../lib/is-main.mjs';
+import { help } from '../lib/help.mjs';
 import {existsSync, readFileSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -487,6 +488,7 @@ export function checkFiles(files, all = files) {
 }
 
 const isMain = isMainModule(import.meta.url);
+if (isMain) help(import.meta.url);
 // `entry prove <family>` runs every gate that needs no engine (prove.mjs, SA-P8).
 if (isMain && process.argv[2] === 'prove') import('./prove.mjs').then(m => { process.exitCode = m.main(process.argv.slice(3)); });
 // `entry run <family>` plays the family's cases on the engine's form runner (run.mjs, SA-P3a).

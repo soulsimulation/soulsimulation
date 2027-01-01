@@ -113,7 +113,7 @@ the file comes later or not at all, and whoever wants it asks for it by its name
 - **They are the kit's programs.** The build is of the kit's own commit, and the pack refuses it when its `sources` are
   not the kit's. A file once published is never replaced, because pins name it by hash.
 - **They are not signed.** An Apple developer's signature needs an account and a key. Programs fetched by a program
-  start without one ([development](../development.md#a-first-copy-without-a-build)). The `.sha256` finds a broken
+  start without one ([development](../development/engine-change.md#a-first-copy-without-a-build)). The `.sha256` finds a broken
   download, no more.
 
 **Its version** is `<protocol>.<n>`. The first number is the wire protocol the library speaks (`PROTOCOL` in

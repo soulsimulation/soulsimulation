@@ -1,6 +1,7 @@
 # Engine v2 runbook
 
-Engine v2 O13 (#2829). This is the worlds' half of [operations](../../../docs/operations.md), which has everything else:
+**For whoever runs a release or mends a live world.** For a change to the code, read the
+[contracts](../../../docs/README.md#the-engines-contracts) instead. This is the worlds' half of [operations](../../../docs/operations.md), which has everything else:
 what runs, the site's health, the launcher, the CDN, sign-in, and what to do when a machine or the disk is lost or full.
 The situations an operator of the new system meets, in the order they meet them: one line
 each, with what you see, the one command, and the page that says what you then see and how to undo it. Read the

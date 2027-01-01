@@ -16,6 +16,7 @@
 // 2 KB chunk gaining 300 bytes is noise, not a failure); the total has no slack. A key absent from the baseline fails only
 // at >= NEW_CHUNK_BYTES raw; smaller new keys and removed keys are reported, never failed.
 import { isMain } from '../../lib/is-main.mjs';
+import { help } from '../../lib/help.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
@@ -158,5 +159,6 @@ export function main(argv = process.argv.slice(2), log = console.log) {
 }
 
 if (isMain(import.meta.url)) {
+  help(import.meta.url);
   try { process.exitCode = main(); } catch (e) { console.error(`budget: ${e.message}`); process.exitCode = 2; }
 }

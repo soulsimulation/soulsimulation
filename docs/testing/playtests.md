@@ -10,6 +10,13 @@ shows. It is never part of CI.
 - **Several Souls directed from a console**: [the swarm director](swarm-director.md).
 - **A first day on soul.game** with a live agent that knows nothing: the `first-day` skill.
 
+## Rules
+
+- Batteries, personas and casts live in `tools/playtest/`. Measure on a quiet machine only, two repeats per arm.
+  Seats use one relative command per call.
+- Directed live casts: `node tools/playtest/playtest.mjs direct <cast>`, or the `souls-director` skill from a chat
+  session. [docs/testing/swarm-director.md](swarm-director.md)
+
 ## Running
 
 - **Use a quiet machine.** Arrival times, acknowledgement latency and frame-rate bars move a lot under load. Nothing

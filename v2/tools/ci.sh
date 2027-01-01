@@ -15,6 +15,7 @@
 # A leg builds what its own steps read: the WASM package (wasm_pkg) where a step loads it, the binaries the client
 # tests start, and the Rust test that writes a file a later step reads (rules and hatch: sim leg).
 set -euo pipefail
+case ${1:-} in --help | -h) sed -n '2,/^set /p' "$0" | sed -n 's/^# \{0,1\}//p'; exit 0 ;; esac
 leg=${1:-all}
 case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[0-2] | worldd-nightly | worldd-nightly-storeys | worldd-slots | goes-back-[0-4] | wasm | client | optimised | speed-bars | facts-sim-[0-4] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 # V2_SKIP: steps the change cannot reach, as ci-scope.mjs says (NOT_SIM): `sim-tests` is the sim crate's tests and the hatch.

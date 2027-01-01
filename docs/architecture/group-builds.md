@@ -20,6 +20,20 @@ A Soul's agent chooses what to take part in. It does not have to choose each obv
 - The single moves (take, lift, carry, put, raise, lower, hold, set down) stay as commands a Soul can send itself.
   Free building and moving furniture use the same machinery as a world-run build.
 
+## Rules that bind joined work
+
+- **Taking part is a fifth order.** A Soul that joins a started activity asks for that activity's moves until it
+  leaves. Each move the world gives it names its join as the cause. Leave is always accepted. Joined construction
+  may keep it pending until the next physically safe operation checkpoint through general activity/entry
+  semantics, not until the whole building finishes or merely an animation ends while support still needs the
+  member. A stalled operation needs tested safe recovery or abort. Specify the concrete boundary before code;
+  this contract adds no policy field or API. Ordinary carry and unrelated activities and commands keep their
+  existing leave semantics, including final-holder safe lowering and a visible reason if lowering is blocked.
+  Never invent a remaining holder. See [V1](#safety-and-departure).
+- **Joined-build V1:** [the approved scope](#supported-delivery) requires actual-state progress,
+  safe recoverable pauses and consistent restart of physical work. It narrows completion scenarios, not safety;
+  the specification is acceptance, not evidence that a runner has landed or passed.
+
 ## Three layers
 
 1. **Moves.** In `v2/crates/worldd/src/` (`assembly.rs`, `engine.rs`, `engine/raise.rs`) and
@@ -194,7 +208,7 @@ authored staging is legitimate. Arbitrary immediate departure and guaranteed aut
 
 A put the world refuses while its crew holds the part is a wait with an end. The build's own node says why, and what is
 in the way, as long as it lasts (field 162, `souls:member-waiting`; the record is in
-[entry-format.md](../soul-actions/entry-format.md), "What a member reads while a build waits"). After 10 s of world time
+[plans.md](../soul-actions/entry/plans.md#what-a-member-reads-while-a-build-waits)). After 10 s of world time
 for a thing nobody can carry away, or 60 s for a body, a loose thing or a reason that names neither, the world sets the
 part down by the ordinary lowering, says which place it passed over, and goes on to its next ready place. A lowering
 that is refused keeps the part held and is the wait until it is safe. A put that is let begin and turned back is

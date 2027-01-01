@@ -326,7 +326,7 @@ impl Load {
             .map(|i| sides[i])
             .max()
             .unwrap_or(0);
-        // The entry's frame: x and z centred, y from the floor up (entry-format.md, section 5).
+        // The entry's frame: x and z centred, y from the floor up (docs/soul-actions/entry/places.md).
         let middle = if axis == 1 { h / 2 } else { 0 };
         // Each grip along its length from its middle, and its point in its own frame (µm), in order along it.
         let mut points: Vec<(i64, Vec3)> = grips_mm

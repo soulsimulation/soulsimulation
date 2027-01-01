@@ -1,9 +1,6 @@
----
-name: triage
-description: Triage this repo's GitHub issues using only the gh api REST endpoints — list open issues not yet labelled status:triaged, search for duplicates, apply type/area/tier/readiness/status labels, try a reproduction on a local fake-mind world with a recorded clip, and leave one findings comment per issue. Use when asked to "triage issues", "go through the new issues", "label the backlog", or to look at a specific issue number before work starts.
----
+# Triage: new issues to labelled, reproduced, actionable
 
-# triage — new issues to labelled, reproduced, actionable
+Open this when you are asked to triage issues, to label the backlog, or to look at an issue before work starts.
 
 `gh pr` and `gh issue` return 403 in cloud sessions: everything below is `gh api` REST.
 
@@ -50,7 +47,7 @@ maintainer or the reporter closes.
 | `type:*` | `type:bug` (behaves wrong), `type:feature` (new capability), `type:perf`, `type:docs`, `type:question`, as they exist |
 | `area:*` | the part of the product: match against existing `area:` labels by the paths the fix would touch (`v2/`, `apps/web`, `packages/*`, `tools/`, `worlds/`, `docs/`) |
 | `tier:T0..T4` | the proof the fix will need, per `docs/process/PROOF-POLICY.yml`: T0 docs and tools only; T1 contained logic with focused tests; T2 a user-visible journey (needs a clip); T3 Soul/mind behavior, multi-actor or world-semantics changes (needs a scenario playtest); T4 release-only. When in doubt, the higher tier |
-| `agent:ready` | clear expected vs. actual (or a clear spec), reproducible or obviously located, tier T2 or lower, no product decision, no secrets/infra/deploy/spend involved |
+| `agent:ready` | clear expected vs. actual (or a clear spec), reproducible or obviously located, tier T3 or lower, no product decision, no secrets/infra/deploy/spend involved |
 | `needs:gene` | needs the maintainer: a product or design decision, a change only the maintainer merges, security, infra or deploy, anything touching accounts or payments, or genuinely ambiguous scope |
 | `status:*` | `status:triaged` always when done; plus `status:needs-info` (cannot act without the reporter), `status:repro-confirmed`, `status:cannot-repro`, `status:duplicate` as they exist |
 
@@ -63,7 +60,7 @@ physical device, a GPU, a specific account, or live model calls; say so in the c
 2. Boot an isolated fake-mind world with the template closest to the report:
    `node tools/playtest/dev-world.mjs triage-$N 4730 --genesis worlds/templates/<t>.json --fresh`
    (the new engine through `v2/tools/dev/run.sh`, on four ports from 4730: `BRAIN_MODE=fake`, dev sign-in, its own
-   data dir; it prints the page's URL and run.sh's pid). See [development](../../../docs/development.md#a-local-world-on-the-new-engine).
+   data dir; it prints the page's URL and run.sh's pid). See [local world](../development/local-world.md).
 3. Follow the reporter's steps with real input. If the behavior reproduces, record it with the `proof` skill
    (`.claude/skills/proof/record.mjs`, phone viewport if the report is from a phone) so the comment can show it.
 4. `kill -- -<pid>` (run.sh's process group) when done. Non-UI bugs: a focused `node --test` or a short script under `.e2e/triage/` that shows the

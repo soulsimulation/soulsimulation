@@ -64,7 +64,7 @@
 #   --page  with --copy: its address draws the world as soul.game does. The page (`apps/web`) is built from this checkout,
 #           in seconds and 30 MB, again only when something in the checkout changed; it needs `pnpm install` (600 MB)
 #           and `pnpm assets:pull` (270 MB, no account) first. So a kind whose own shape you changed is drawn changed;
-#           one the page has an older drawing of is not (docs/development.md, "Try an engine change"). One more program,
+#           one the page has an older drawing of is not (docs/development/engine-change.md). One more program,
 #           the page's launcher, on port + 4, ends with the copy (copy-page.mjs, #9856).
 #   --with-soul  with --copy, or the --dir of a copy that stays: starts the test Soul's client with the copy.
 #   --at    with an export file, where Souls arrive (`<x>,<z>` in metres), in place of where the file has it.
@@ -74,7 +74,7 @@
 # The world is at <url>/w/dev/: its agents' paths, its pairing and its stream, as soul.game's front door routes them.
 # The world page (apps/web, what soul.game draws) is here only for a copy (--page): on soul.game the launcher serves it, and locally
 # `tools/playtest/arena/new-engine/old-page.mjs` runs this command with the launcher and the front door in front of it
-# (#7508; docs/development.md, "A local world on the new engine"). Its creator is the test person Ada (any other
+# (#7508; docs/development/local-world.md). Its creator is the test person Ada (any other
 # name is a test person who owns nothing). V2_SEED_SOULS=<n> seeds n test Souls on its open ground (a viewer bench's
 # bodies; default 0). V2_CREATOR=<name> makes another test person the creator in Ada's place, read only when the folder
 # holds no world yet (the old page's dev sign-in gives lower-case names: old-page.mjs --create --maker). Otherwise no

@@ -4,8 +4,8 @@ This page takes one activity from nothing to Souls doing it together on a local 
 drawing when no move fits, the cases, the proof, a served test, a still from the real page and a run with two live
 seats. It is followed step by step; each step says what to run and what you should see. The
 [`activity` skill](../../.claude/skills/activity/SKILL.md) is the same path for an agent. The formats are the
-[entry format](entry-format.md) (its sections "An activity", "An activity from a short file", "A move" and "How a move
-is drawn"); this page does not repeat them.
+[entry format](entry-format.md)'s pages [activities](entry/activities.md) and [moves](entry/moves.md); this page does
+not repeat them.
 
 A toast-sized activity (one thing, two roles, one shared move, a timer) takes about two hours by this page. The
 clock times measured when it was followed are in [Times](#times).
@@ -199,7 +199,7 @@ The first writes the entry (`content/kinds/<family>/<name>.json`, first key `"fr
 (`packages/form-rules/cases/<name>.json` and `effects/<name>.json`): each role joined, refused when full, and left;
 each form you added with every need met, each need unmet, and done. It answers `{"ok": true, "files": [...]}`; a
 form it could not write cases for is listed under `cases_not_written`, and those you write by hand
-([Writing a case by hand](entry-format.md#writing-a-case-by-hand)). Never edit a written case to make it pass; fix
+([Writing a case by hand](entry/checking.md#writing-a-case-by-hand)). Never edit a written case to make it pass; fix
 the short file and write again.
 
 An activity whose entry was written by hand (the party, the hall lecture: no `"from"` key) is refused:
