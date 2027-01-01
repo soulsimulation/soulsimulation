@@ -188,7 +188,7 @@ impl Seats {
         assert!(shore.contains(&off.x), "a boat {what}: off it at {off:?}");
     }
 
-    fn rises(&self, soul: &mut Hand) {
+    pub(super) fn rises(&self, soul: &mut Hand) {
         soul.send_to("eden:rise", None, BTreeMap::new());
         let got = socket_end(&mut soul.s);
         assert_eq!(got.kind, 1, "it gets up: {got:?}");
