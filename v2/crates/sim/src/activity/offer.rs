@@ -1594,7 +1594,19 @@ impl Activities {
                             intent,
                             at: now,
                         };
-                        match self.start(tree, c, ask, pair) {
+                        // Who still makes its last move in one it has left is not free yet: its hand would be missing.
+                        let moving = self.leaving.values().map(|lv| lv.body);
+                        let last = moving.into_iter().find(|b| {
+                            members.is_some_and(|ms| ms.iter().any(|m| m.body == *b))
+                        });
+                        let begun = match last {
+                            Some(b) => refuse(
+                                "body-in-activity",
+                                format!("{} ends its last move in the one it left", show(b)),
+                            ),
+                            None => self.start(tree, c, ask, pair),
+                        };
+                        match begun {
                             Ok(()) => true,
                             Err(r) => {
                                 self.offers.why.insert(pair, r);
