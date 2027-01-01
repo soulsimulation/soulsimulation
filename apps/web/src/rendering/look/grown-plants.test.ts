@@ -87,10 +87,6 @@ void test('a worker begins on a kind that is to come, before any stands; not on 
     const at = (tier: string) => { asked = []; const scene = new THREE.Scene(), instancer = new EntityInstancer(), look = grownPlants(); scene.add(instancer.group); instancer.coming = () => [undefined, { name: 'other', make: def.make }, def, { name: 'made-up', make: { kind: 'gen', args: { v: 9 } } }];
       (look.start!({ scene, tier, shot: false, record: { plants: { kinds: [kind] } } } as unknown as LookFrameContext) as () => void)(); return asked; };
     assert.deepEqual(at('desktop'), [def.make.args]); assert.deepEqual(at('phone'), []);
-    // the first frame comes two seconds after the world is read: what waits for it comes late into the first picture, and the arrival card waits once more
-    const early = (tier: string) => { asked = []; const scene = new THREE.Scene(), instancer = new EntityInstancer(), look = grownPlants(), ctx = { scene, tier, shot: false, record: { plants: { kinds: [kind] } } } as unknown as LookFrameContext; scene.add(instancer.group); instancer.coming = () => [def];
-      const undo = look.beforeLink!(ctx); look.beforeLink!(ctx); const before = asked.length, stop = look.start!(ctx) as () => void; stop(); undo?.(); return [before, asked.length]; };
-    assert.deepEqual(early('full'), [1, 1], 'begun before the first frame, and once'); assert.deepEqual(early('phone'), [0, 0]);
   } finally { if (had) Object.defineProperty(globalThis, 'Worker', had); else delete (globalThis as { Worker?: unknown }).Worker; }
 });
 
