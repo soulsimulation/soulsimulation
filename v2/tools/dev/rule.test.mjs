@@ -259,7 +259,7 @@ test('one\'s own stays that only until somebody else can have changed it', async
   // What the Finder and editors leave there says nothing of whose it is; a folder of such a name does.
   mine(); for (const left of ['.DS_Store', '._rule.rs', '.rule.rs.swp', 'rule.rs~', '#rule.rs#']) writeFileSync(join(SNOW, left), 'left'); symlinkSync('pat@example.com.1', join(SNOW, '.#rule.rs'));
   assert.match(w.say().said, /\n {2}new-snow \(weather\), begun here: "Mine/, 'while an editor has it open'); rmSync(join(SNOW, '.#rule.rs')); assert.match(w.say('on', 'new-snow').said, /^on: new_snow/);
-  mkdirSync(join(SNOW, 'old~')); asks('a folder called like one', MORE);
+  w.say('off'); mkdirSync(join(SNOW, 'old~')); asks('a folder called like one', MORE);
   mine(); mkdirSync(join(SNOW, 'src')); asks('a folder in it', MORE);
   // An example somebody else changed is not what one's own begins from.
   writeFileSync(join(ADDONS, 'evening-rain/rule.rs'), '//! Not rain.\n'); assert.match(w.say('new', 'my-sun').said, /git does not show that evening-rain here is as the official main has it/); assert.ok(!existsSync(join(ADDONS, 'my-sun')));
