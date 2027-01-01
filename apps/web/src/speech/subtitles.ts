@@ -2,6 +2,7 @@
  *  Which conversation is shown, who speaks and until when are read from the lines the page already holds and from the
  *  world's time, live, paused and when looking back. */
 import {local} from '../start/browser-storage.ts';
+import {addInExchange,BEHIND_MS,readMs,type Exchange} from './scene-lines.ts';
 
 /** The choice in the Camera menu, kept in this browser. */
 export const CONVERSATION_CHOICES=['automatic','subtitles','bubbles','off'] as const;
@@ -78,13 +79,11 @@ export function besideWords(button:Box,words:readonly Box[],was=0,gap=12,hold=8,
 /** The world's voice: letters a second, and the shortest line (v2/crates/replica/src/speech.rs RATE, SHORTEST). */
 export const LETTERS_PER_S=15,VOICE_MIN_MS=500;
 export const voiceMs=(text:string)=>Math.max(VOICE_MIN_MS,[...text].length/LETTERS_PER_S*1000);
-/** A part of a line stands as long as it takes to read while one also looks at the picture: so many letters a second (a wide letter
- *  counts two), and never under PART_MIN_MS. Slower than the voice: what can't be read in time is left out, never hurried (`addLine`). */
-export const READ_PER_S=12,PART_MIN_MS=2_500;
-export const partMs=(text:string)=>Math.max(PART_MIN_MS,textWidth(text)/READ_PER_S*1000);
-/** The widest part, in letters: read in 7 s. */
+/** A part of a line stands this long: 3 to 8 s by its length, always longer than it takes to say. */
+export const PART_MIN_MS=3_000,PART_MAX_MS=8_000;
+export const partMs=(text:string)=>Math.min(PART_MAX_MS,Math.max(PART_MIN_MS,1_000+voiceMs(text)));
+/** The widest part, in letters (a wide letter counts two): never more than can be said, and read, in PART_MAX_MS. */
 export const PART_WIDTH=84;
-const PART_MAX_MS=PART_WIDTH/READ_PER_S*1000;
 const WIDE=/[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|\p{Extended_Pictographic}/u;
 export const textWidth=(text:string)=>{let n=0;for(const c of text)n+=WIDE.test(c)?2:1;return n;};
 /** Where a text may be broken: at a space, and beside a letter of a script without spaces. */
@@ -116,44 +115,42 @@ export function cutLine(text:string,fits:(part:string)=>boolean=()=>true):string
 
 /* ---- the lines of one conversation, in time ---- */
 export type Spoken={key:string;tick:number;soulId:string;name:string;text:string;private?:boolean;/** The panel's thread that holds it. */thread?:string};
-export type Timed={line:Spoken;/** World time, ms. */from:number;until:number;parts:{text:string;from:number}[];/** It has been on this screen. */seen?:boolean};
+export type Timed={line:Spoken;/** World time, ms. */from:number;until:number;row:0|1;/** From when it stands in the upper row, if it moves there. */rises:number|null;parts:{text:string;from:number}[];/** It has been on this screen. */seen?:boolean};
 type Cut=(line:Spoken)=>readonly string[];
 const whole:Cut=l=>cutLine(l.text);
-/** Between two lines nothing stands for this long. A line waits at most WAIT_MS for the one before it, and is read to its end at most
- *  BEHIND_MS after it was said: else the whole line is left out (the log of the conversation holds it). */
-export const REST_MS=1_000,WAIT_MS=5_000,BEHIND_MS=8_000;
-/** Where nothing has stood or waited for so long there is room: every line is shown, also one that begins BEHIND_MS late. Leaving out is for crowded moments. */
-export const ROOM_MS=2_000;
-/** Who says something within this long after another in the same conversation answers them, or goes on. */
-export const ANSWER_MS=10_000;
-const partsFrom=(texts:readonly string[],from:number,until:number)=>{const all=texts.reduce((n,x)=>n+partMs(x),0);let t=from;return texts.map(text=>{const p={text,from:t};t+=partMs(text)/all*(until-from);return p;});};
-/** Finds `line` its time after the lines of `out`, which keep theirs: one line at a time, each read to its end; false: it is left out.
+/** A line waits at most this long for a place; after that it is left out (it is in the conversation's panel). */
+export const WAIT_MS=6_000;
+/** The earliest a line may leave for a newer one: it has been said, and its last part has stood PART_MIN_MS and as long as it takes to say. */
+const least=(t:Timed)=>Math.min(t.until,Math.max(t.from+voiceMs(t.line.text),t.parts.at(-1)!.from+Math.max(PART_MIN_MS,voiceMs(t.parts.at(-1)!.text))));
+export const partsFrom=(texts:readonly string[],from:number,until:number,ms=partMs)=>{const all=texts.reduce((n,x)=>n+ms(x),0);let t=from;return texts.map(text=>{const p={text,from:t};t+=ms(text)/all*(until-from);return p;});};
+/** Finds `line` its time and place after the lines of `out`, which keep theirs (one may leave a little sooner, for this one). At most
+ *  two speakers at once, the newest below, and one line a speaker. A line leaves early only for a newer one, and never before `least`:
+ *  the newer one waits. The second line comes in under the first, so nothing moves then; a third moves the one that stays up a row.
  *  `since`: nothing begins before it (the moment last drawn), so what has been on the screen never changes afterwards. */
-export function addLine(out:Timed[],line:Spoken,tickMs:number,cut:Cut=whole,since=-Infinity,wait=WAIT_MS,room=false):boolean{
- const at=line.tick*tickMs,last=out.at(-1),from=Math.max(at,since,last?last.until+REST_MS:-Infinity);
- if(from-at>wait)return false;
- const texts=cut(line),until=from+texts.reduce((n,x)=>n+partMs(x),0);
- if(!texts.length||!room&&until-at-voiceMs(line.text)>BEHIND_MS&&from>at+PART_MIN_MS)return false;
- out.push({line,from,until,parts:partsFrom(texts,from,until)});return true;
+export function addLine(out:Timed[],line:Spoken,tickMs:number,cut:Cut=whole,since=-Infinity){
+ const at=line.tick*tickMs;let from=Math.max(at,since,out.at(-1)?.from??-Infinity),up=out.filter(t=>t.until>from);
+ const own=up.find(t=>t.line.soulId===line.soulId);if(own)from=Math.max(from,least(own));
+ up=up.filter(t=>t!==own&&t.until>from);
+ if(up.length>1)from=Math.max(from,Math.min(...up.map(least)));
+ if(from-at>WAIT_MS)return;
+ const texts=cut(line);if(!texts.length)return;
+ const leaves=up.length>1?up.reduce((a,b)=>least(a)<=least(b)?a:b):null;
+ if(own)own.until=Math.min(own.until,from);if(leaves)leaves.until=Math.min(leaves.until,from);
+ const stays=up.find(t=>t!==leaves&&t.until>from);
+ if(stays&&stays.row===1&&stays.rises===null)stays.rises=from;
+ const until=from+texts.reduce((n,x)=>n+partMs(x),0);
+ // alone after its own last line: it stays in that line's row
+ const row=stays?1:own&&own.until===from&&own.row===1&&own.rises===null?1:0;
+ out.push({line,from,until:Math.max(until,from+voiceMs(line.text)),row,rises:null,parts:partsFrom(texts,from,until)});
 }
 /** `lines`, in the order they were said, each with its time and place. */
 export function timeLines(lines:readonly Spoken[],tickMs:number,cut:Cut=whole):Timed[]{const out:Timed[]=[];for(const l of lines)addLine(out,l,tickMs,cut);return out;}
-export type Up={key:string;soulId:string;name:string;text:string;whole:string;part:number;from:number;until:number;private:boolean;thread:string};
-/** Whole exchanges are left out, not single lines of them. An answer to a line that is shown is waited for longer (still at most
- *  BEHIND_MS behind); what is said to a line that was left out goes with it, and after that answer another exchange may begin.
- *  `last`: each conversation's last line. */
-export type Exchange=Map<string,{soul:string;at:number;shown:boolean;/** An answer, or what goes on after one. */answer:boolean}>;
-export function addInExchange(last:Exchange,out:Timed[],line:Spoken,tickMs:number,cut:Cut=whole,since=-Infinity):boolean{
- const at=line.tick*tickMs,id=line.thread??'',b=last.get(id),to=b&&at-b.at<ANSWER_MS?b:null,same=to?.soul===line.soulId;
- const room=!out.length||Math.max(at,since)-out.at(-1)!.until>=ROOM_MS;
- const lost=!!to&&!to.shown&&(same?!room:!to.answer),shown=!lost&&addLine(out,line,tickMs,cut,since,room||to?.shown?BEHIND_MS:WAIT_MS,room);
- last.set(id,{soul:line.soulId,at,shown,answer:!!to&&(same?to.answer:lost||to.shown&&shown)});return shown;
-}
-/** What stands at world time `now` (ms). */
+export type Up={key:string;soulId:string;name:string;text:string;whole:string;part:number;row:0|1;from:number;until:number;private:boolean;thread:string};
+/** What stands at world time `now` (ms), the upper row first. */
 export const upAt=(timed:readonly Timed[],now:number):Up[]=>timed.filter(t=>t.from<=now&&now<t.until).map(t=>{
  const part=t.parts.filter(p=>p.from<=now).length-1;
- return {key:t.line.key,soulId:t.line.soulId,name:t.line.name,text:t.parts[part].text,whole:t.line.text,part,from:t.from,until:t.until,private:!!t.line.private,thread:t.line.thread??''} as Up;
-});
+ return {key:t.line.key,soulId:t.line.soulId,name:t.line.name,text:t.parts[part].text,whole:t.line.text,part,row:t.rises!==null&&now>=t.rises?0:t.row,from:t.from,until:t.until,private:!!t.line.private,thread:t.line.thread??''} as Up;
+}).sort((a,b)=>a.row-b.row);
 
 /* ---- which conversation ---- */
 /** Where a speaker is, for this camera. */
@@ -176,7 +173,7 @@ export function speakersLately(threads:Threads,now:number,tickMs:number,past:boo
  return [...last].sort((a,b)=>b[1]-a[1]).map(([id])=>id);
 }
 
-/** What is shown: one conversation's line (none in a pause), and who has spoken in it lately. */
+/** What is shown: one conversation's lines, the upper row first (none in a pause), and who has spoken in it lately. */
 export type Shown={id:string;speakers:string[];up:Up[]};
 /** The conversation shown is still the one to come back to after a pause this long. Words of another go before a pause. */
 export const PAUSE_MS=5_000;
@@ -223,7 +220,8 @@ export class SubtitleStage{
   const {threads,places,tickMs,past}=by,cut=by.cut??whole;
   if(by.now<this.now-BACK_MS||past!==this.past)this.reset();
   const since=this.now,now=this.now=Math.max(by.now,this.now);this.past=past;
-  if(cut!==this.cut){this.cut=cut;for(const k of this.talks)for(const t of k.out)if(t.until>now){const texts=cut(t.line);if(texts.length)t.parts=partsFrom(texts,t.from,t.until);}}
+  if(cut!==this.cut){this.cut=cut;for(const k of this.talks)for(const t of k.out)if(t.until>now){const texts=cut(t.line);if(texts.length)t.parts=partsFrom(texts,t.from,t.until);}
+   if(this.scene)for(const t of this.scene.out)if(t.until>now){const texts=cut(t.line);if(texts.length)t.parts=partsFrom(texts,t.from,t.until,readMs);}}
   if(by.scene)return this.ofScene(by,by.scene,now,since);
   this.scene=null;
   const aloud:Spoken[]=[],heard=new Set<string>(),lead=by.followed??by.subject;let held=false;
@@ -282,7 +280,7 @@ export class SubtitleStage{
    for(const l of t.lines){
     const at=l.tick*tickMs,age=now-at;
     if(!(l.tick>0)||age<0||age>=RECENT_MS||!scene.has(l.soulId)||!allowed(sealed,l.replay,past))continue;
-    if((s.spoke.get(l.soulId)??-Infinity)<at)s.spoke.set(l.soulId,at);
+    if((!sealed||places.get(l.soulId)?.seen)&&(s.spoke.get(l.soulId)??-Infinity)<at)s.spoke.set(l.soulId,at);
     if(age>BEHIND_MS||this.placed.has(l.key)||sealed&&(this.closed.has(l.key)||l.text==='…'||!places.get(l.soulId)?.seen))continue;
     this.placed.add(l.key);
     news.push({key:l.key,tick:l.tick,soulId:l.soulId,name:l.name,text:l.text,thread:t.id,...(sealed?{private:true}:{})});
@@ -336,7 +334,7 @@ export class SubtitleStage{
    const mind=!followed?0:own?100:k.heardBy?50:0,words=lines.some(t=>t.line.text!=='…');
    if(!seen.length&&!mind&&!(mine&&clock-this.seenAt<GONE_MS))continue;
    if(!lines.length&&!(mine&&k.out.some(t=>t.until<=now&&now-t.until<PAUSE_MS)))continue;
-   const v=(words?0:lines.length?-500:-1000)+mind+(own&&!followed?10:0)+(!mine?0:lines.length?NEARER_MID_LINE:NEARER)
+   const v=(words?0:lines.length?-500:-1000)+mind+(own&&!followed?10:0)+(!mine?0:lines.some(t=>now<least(t))?NEARER_MID_LINE:NEARER)
     -Math.min(2,...seen.map(id=>places.get(id)!.off));
    if(v>worth){worth=v;best={talk:k,lines,speakers};seenAt=seen.length||mind?clock:this.seenAt;}
   }
@@ -358,7 +356,7 @@ let sceneNow:SceneOnAir|null=null;
 export const sceneOnAir=()=>sceneNow;
 export const setSceneOnAir=(v:SceneOnAir|null)=>{sceneNow=v;};
 /** For a page's record (`__soulsSubtitles`): each line of the scenes followed, and whether it was shown. */
-const told=(l:Spoken,shown:boolean)=>{const all=((globalThis as {__soulsSubtitles?:{tick:number;who:string;text:string;shown:boolean}[]}).__soulsSubtitles??=[]);all.push({tick:l.tick,who:l.name,text:l.text,shown});if(all.length>2000)all.shift();};
+const told=(l:Spoken,shown:boolean)=>{if(l.private)return;const all=((globalThis as {__soulsSubtitles?:{tick:number;who:string;text:string;shown:boolean}[]}).__soulsSubtitles??=[]);all.push({tick:l.tick,who:l.name,text:l.text,shown});if(all.length>2000)all.shift();};
 
 /** For Broadcast: which conversation the subtitles show, who speaks in it and until when (world ticks); null while none shows. */
 export type OnAir={speakers:string[];speaking:{soulId:string;from:number;until:number}[]};

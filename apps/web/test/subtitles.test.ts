@@ -6,7 +6,8 @@ import { createDialogueStore, ingestDialogue, type DialogueThread } from '../src
 import { headPlaces, paintSpeakingDot, placeHeads, showSpeech, speakingClock, speakingNow, speakNow } from '../src/speech/dialogue-speaking.ts';
 import { SpectatorSpeechLayer } from '../src/speech/WorldSpectatorSpeech.ts';
 import { alike, COLOURS, coloursFor, SoulColours } from '../src/souls/soul-colours.ts';
-import { arrowOf, arrowStands, ARROW_MS, besideWords, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, PART_MIN_MS, BEHIND_MS, REST_MS, WAIT_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, addInExchange, type Exchange, type Timed, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/speech/subtitles.ts';
+import { arrowOf, arrowStands, ARROW_MS, besideWords, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken, type Timed } from '../src/speech/subtitles.ts';
+import { addInExchange, BEHIND_MS, readMs, READ_MIN_MS, REST_MS, ROOM_MS, type Exchange } from '../src/speech/scene-lines.ts';
 
 const TICK = 50, sec = (s: number) => Math.round(s * 1000 / TICK);
 const line = (soulId: string, at: number, text: string): Spoken => ({ key: `${soulId}@${at}`, tick: sec(at), soulId, name: soulId, text });
@@ -54,28 +55,44 @@ test('a long line is cut into parts that lose no word and fit their rows; a part
 test('rows are counted as they are drawn: words stay whole, a word wider than a row is broken', () => {
   assert.deepEqual([rowsOf('one two', 7, textWidth), rowsOf('one two', 6, textWidth), rowsOf('one two three', 7, textWidth), rowsOf('a'.repeat(20), 7, textWidth)], [1, 2, 2, 3]);
 });
-test('a line stands as long as it takes to read beside the picture, 12 letters a second, 2.5 s at least, and never less than it takes to say', () => {
+test('a line stands 3 to 8 s by its length, and never less than it takes to say (15 letters a second)', () => {
+  assert.ok(partMs('x'.repeat(70)) > partMs('x'.repeat(40)));
   for (const text of ['Hi.', 'All aboard, off we go!', LONG, 'x'.repeat(400), LONG.repeat(3)]) for (const fits of [undefined, phone]) {
     const [t] = timeLines([line('a', 10, text)], TICK, (l) => cutLine(l.text, fits));
     assert.ok(t.until - t.from >= voiceMs(text), `${text.length} letters: ${t.until - t.from} of ${voiceMs(text)}`);
-    t.parts.forEach((p, i) => { const ms = (t.parts[i + 1]?.from ?? t.until) - p.from; assert.ok(ms >= PART_MIN_MS - 1e-6 && ms >= textWidth(p.text) / 12 * 1000 - 1e-6, `${ms} for ${p.text.length}`); });
+    t.parts.forEach((p, i) => { const ms = (t.parts[i + 1]?.from ?? t.until) - p.from; assert.ok(ms >= 3000 && ms <= 8000 && ms >= voiceMs(p.text), `${ms}`); });
   }
 });
 
 /* the lines of one conversation */
-test('one line at a time, a second between two; who would come too late is left out, never hurried', () => {
-  const lines = [line('a', 10, 'Shall we go to the lake before it gets dark tonight?'), line('b', 11, 'Yes, let me fetch my coat and the lantern first.'), line('c', 12, 'Wait for me, I am coming along with you both!'), line('a', 17, 'Bring the rope.')];
-  const timed = timeLines(lines, TICK);
-  assert.deepEqual(timed.map((t) => [t.line.soulId, t.from]), [['a', 10_000], ['b', timed[0].until + REST_MS], ...(timed[1].until + REST_MS - 17_000 <= WAIT_MS ? [['a', timed[1].until + REST_MS]] : [])]);
+test('at most two speakers, the newest below; the first line does not move when the second comes', () => {
+  const lines = [line('a', 10, 'Shall we go to the lake before it gets dark tonight?'), line('b', 11, 'Yes, let me fetch my coat and the lantern first.'), line('c', 12, 'Wait for me, I am coming along with you both!')];
+  const timed = timeLines(lines, TICK), rows = (t: number) => upAt(timed, t * 1000).map((u) => [u.soulId, u.row]);
+  assert.deepEqual(rows(10.5), [['a', 0]]); assert.deepEqual(rows(11.5), [['a', 0], ['b', 1]]);
+  assert.deepEqual(rows(12.5), [['a', 0], ['b', 1]], 'the third waits until the first has been said');
+  const c = timed[2], a = timed[0]; assert.equal(c.from, a.until); assert.ok(a.until - a.from >= Math.max(voiceMs(a.line.text), PART_MIN_MS));
+  assert.deepEqual(rows(c.from / 1000 + 0.1), [['b', 0], ['c', 1]]);
 });
-test('whatever they say and when: one line at a time, each read to its end, none far behind the voice', () => {
+test('whatever they say and when: never three lines, never one speaker twice, never cut off before it is said', () => {
   let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
   for (let round = 0; round < 60; round++) {
-    let t = 10; const lines = Array.from({ length: 25 }, () => line('abcde'[Math.floor(rnd() * 5)], t += rnd() * 5, 'word '.repeat(1 + Math.floor(rnd() * 30)).trim())), timed = timeLines(lines, TICK);
-    assert.ok(timed.length > 3);
-    timed.forEach((x, i) => { const at = x.line.tick * TICK; assert.ok(!i || x.from - timed[i - 1].until >= REST_MS - 1e-6); assert.ok(x.from - at <= WAIT_MS + 1e-6);
-      assert.ok(x.from === at || x.until - at - voiceMs(x.line.text) <= BEHIND_MS + 1e-6, 'behind'); });
+    let t = 10; const lines = Array.from({ length: 25 }, () => line('abcde'[Math.floor(rnd() * 5)], t += rnd() * 5, 'word '.repeat(1 + Math.floor(rnd() * 50)).trim()));
+    const timed = timeLines(lines, TICK);
+    for (const x of timed) assert.ok(x.until - x.from >= Math.max(voiceMs(x.line.text), PART_MIN_MS) - 1e-6, `cut off: ${x.until - x.from} of ${voiceMs(x.line.text)}`);
+    let before = new Map<string, number>();
+    for (let ms = 9_000; ms < 200_000; ms += 250) {
+      const up = upAt(timed, ms); assert.ok(up.length <= 2); assert.equal(new Set(up.map((u) => u.soulId)).size, up.length);
+      if (up.length === 2) { assert.deepEqual(up.map((u) => u.row), [0, 1]); assert.ok(up[0].from <= up[1].from, 'the newest below'); }
+      for (const u of up) if (before.get(u.key) === 0) assert.equal(u.row, 0, 'a line never goes down');
+      before = new Map(up.map((u) => [u.key, u.row]));
+    }
   }
+});
+
+test('the last part of a long line stands as long as it takes to say, though a third person speaks meanwhile', () => {
+  const kit = "I have three stops in mind: the old sets, then the inn, then the pipe ribs on the salt flats. We stop wherever one of you calls out, and if it gets too hot we wait at the inn until the sun is lower.";
+  const [t, bram, oona] = timeLines([line('kit', 14, kit), line('bram', 26, 'Suits me well.'), line('oona', 27.5, 'Slow down a little, I want to see the mountains from here.')], TICK, (l) => cutLine(l.text, phone));
+  const last = t.parts.at(-1)!; assert.ok(last.text.length > 60 && t.until - last.from >= voiceMs(last.text), `${last.text.length} letters: ${t.until - last.from} ms`); assert.equal(oona.from, Math.min(t.until, bram.until), 'she comes when one of the two leaves');
 });
 
 /* which conversation */
@@ -95,19 +112,19 @@ const THREE = store(say('ada', 10, 'The bread is out of the oven.'), say('kit', 
 
 test('three talk in a car, two pairs near: only the car, then only whom the camera turns to', () => {
   const here = places({ ...CAR, ...PAIRS });
-  const on = new SubtitleStage(); assert.deepEqual(who(show(THREE, here, 11, on)), ['kit']);
+  const on = new SubtitleStage(); assert.deepEqual(who(show(THREE, here, 12, on)), ['kit', 'bram']);
   const turned = places({ kit: at(0, { off: 0.9 }), oona: at(1, { off: 0.9 }), bram: at(2, { off: 0.9 }), ada: at(12, { off: 0.1 }), basil: at(13, { off: 0.1 }) });
-  assert.deepEqual(who(show(THREE, turned, 11.25, on)), ['ada']);
+  assert.deepEqual(who(show(THREE, turned, 12, on)), ['ada', 'basil']);
 });
 test('a car that stops beside another group and drives on is its own conversation again, though the panel holds one thread', () => {
   const mixed = store(say('kit', 10, 'Morning, Ada!', { heardBy: ['oona', 'bram', 'ada'] }), say('ada', 12, 'Morning! Bread?', { heardBy: ['kit', 'basil'] }), say('basil', 40, 'They are gone.'), say('kit', 41, 'What a nice morning.'), say('oona', 42, 'Left at the sign.'));
   assert.equal(mixed.length, 1, 'one thread');
-  assert.deepEqual(who(show(mixed, places({ ...CAR, ...PAIRS }), 42)), ['kit']);
+  assert.deepEqual(who(show(mixed, places({ ...CAR, ...PAIRS }), 43)), ['kit', 'oona']);
 });
 test('the followed Soul’s conversation comes first, even outside the picture; then that of Broadcast’s subject', () => {
   const here = places({ ...CAR, ...PAIRS, juno: at(-12, { seen: false, out: true, side: -1 }), otis: at(-13, { seen: false, out: true }) });
-  assert.deepEqual(who(show(THREE, here, 11, undefined, { followed: 'juno' })), ['juno']);
-  assert.deepEqual(who(show(THREE, here, 11, undefined, { subject: 'ada' })), ['ada']);
+  assert.deepEqual(who(show(THREE, here, 12, undefined, { followed: 'juno' })), ['juno']);
+  assert.deepEqual(who(show(THREE, here, 12, undefined, { subject: 'ada' })), ['ada', 'basil']);
 });
 test('for 40 s after the followed Soul, or Broadcast’s subject, has spoken its neighbours wait; what it hears is shown', () => {
   const here = places({ ...CAR, ...PAIRS }), t = store(say('kit', 10, 'Off we go!'), say('ada', 20, 'The bread is ready.'), say('oona', 30, 'Left at the sign.'), say('ada', 40, 'Who wants some?'), say('ada', 51, 'It is still warm.'));
@@ -137,37 +154,10 @@ test('nobody who is neither in the picture nor followed; a speaker outside it on
   const away = { seen: false, out: true, side: -1 as const };
   assert.equal(show(THREE, places({ kit: at(0, away), bram: at(2, away) }), 12), null);
   assert.equal(show(THREE, new Map(), 12), null, 'nor anybody whose place is not known');
-  const half = places({ kit: at(0, away), oona: at(1), bram: at(2) }), s = show(THREE, half, 11);
-  assert.deepEqual(who(s), ['kit']);
-  assert.deepEqual(s!.up.map((u) => arrowOf(half.get(u.soulId))), ['left']);
+  const half = places({ kit: at(0, away), oona: at(1), bram: at(2) }), s = show(THREE, half, 12);
+  assert.deepEqual(who(s), ['kit', 'bram']);
+  assert.deepEqual(s!.up.map((u) => arrowOf(half.get(u.soulId))), ['left', null]);
   assert.equal(arrowOf(at(0, { seen: false })), null, 'behind a wall but inside the edges: no arrow'); assert.equal(arrowOf(undefined), null);
-});
-test('with a scene that Broadcast follows: only its people, whatever conversation they are in, seen or not; nothing outlives it, and while it is left nothing new begins', () => {
-  const scene = (id: string, people: string[], leaving = false) => ({ scene: { id, leaving, has: (x: string) => people.includes(x) } }), here = places({ ...CAR, ...PAIRS }), on = new SubtitleStage();
-  const t = store(say('ada', 10, 'The bread is out of the oven.'), say('kit', 10.2, 'All aboard, off we go!'), say('bram', 11, 'Ready when you are.'), say('juno', 12.5, 'Did you water the beans?'), say('oona', 15, 'Left at the sign.'), say('kit', 21, 'Here we are.'));
-  const car = scene('1', ['kit', 'oona', 'bram']), at = (s: number, more: object = car) => who(show(t, here, s, on, more));
-  assert.deepEqual([at(10), at(11), at(12.9), at(14), at(16.5)], [[], ['kit'], [], ['bram'], []]); assert.deepEqual(at(17.6), ['oona']);
-  assert.deepEqual(at(21, scene('1', ['kit', 'oona', 'bram'], true)), []);
-  assert.deepEqual(at(21.25, scene('2', ['ada', 'juno'])), [], 'what was said long before the picture came here is not shown');
-});
-test('where a scene has room every line is shown: one that began before the picture came, one that stands as the scene begins, an answer after a pause', () => {
-  const scene = (id: string, people: string[]) => ({ scene: { id, leaving: false, has: (x: string) => people.includes(x) } }), here = places({ ...CAR, ...PAIRS });
-  const t = store(say('kit', 10, 'A heron took my seat once. I rowed him over, no fare.')), late = new SubtitleStage(); show(store(), here, 16, late, scene('2', ['ada', 'juno'])); show(store(), here, 17, late, scene('2', ['ada', 'juno']));
-  assert.deepEqual(who(show(t, here, 17.25, late, scene('1', ['kit', 'oona', 'bram']))), ['kit'], '7 s late');
-  const on = new SubtitleStage(); show(t, here, 10, on); assert.deepEqual(who(show(t, here, 11, on)), ['kit']); const was = show(t, here, 12, on)!.up[0]!;
-  const now = show(t, here, 12.25, on, scene('1', ['kit', 'oona', 'bram']))!.up[0]!; assert.deepEqual([now.key, now.from], [was.key, was.from], 'it goes on');
-  assert.deepEqual(who(show(t, here, 12.5, on, scene('2', ['ada', 'juno']))), [], 'not with others on screen');
-});
-test('whole exchanges are left out: no answer without its question, and after it another exchange begins', () => {
-  const out: Timed[] = [], last: Exchange = new Map(), says = (soul: string, s: number, text: string) => addInExchange(last, out, { ...line(soul, s, text), thread: 't' }, TICK);
-  const long = 'Shall we all go down to the lake before it gets dark tonight, all of us?';
-  assert.equal(says('a', 10, long), true); assert.equal(says('b', 12, 'Yes, let me fetch my coat first.'), true, 'an answer is waited for');
-  assert.equal(says('c', 13, 'Which way is the lake from here?'), false); assert.equal(says('a', out.at(-1)!.until / 1000 + .5, 'Past the mill.'), false, 'there was time for it, but its question was left out');
-  assert.equal(says('b', out.at(-1)!.until / 1000 + 4, 'Look, the lamps are on.'), true);
-  // (however they talk, whoever answers a line left out as the first of an exchange is left out too, and nothing is far behind)
-  let seed = 3; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648; let t = 100;
-  for (let i = 0; i < 300; i++) says('abcde'[Math.floor(rnd() * 5)], t += rnd() * 7, 'word '.repeat(2 + Math.floor(rnd() * 16)).trim());
-  for (const x of out) assert.ok(x.from - x.line.tick * TICK <= BEHIND_MS);
 });
 test('a moment out of sight does not end a line, a longer one does, and it does not come back', () => {
   const t = store(say('kit', 10, 'Off we go, all three of us, to the lake!')), on = new SubtitleStage(), here = places(CAR), gone = places(PAIRS);
@@ -223,7 +213,7 @@ test('over many minutes a line that has begun keeps its times and none returns, 
 test('a Soul that sways where earshot ends, or walks off in the middle of a line: no line is cut', () => {
   for (const sway of [0.05, 0.2, 1]) { const { shown, cutFor, ...bad } = watch(chatter(3, 3, 120), (t) => places({ s0: at(0), s1: at(1), s2: at(6.5 + sway * Math.sin(t * 2.7), { off: 0.25 }) }), 120); assert.ok(shown > 15); assert.deepEqual(bad, FINE, `${sway} m: ${cutFor}`); }
   const t = store(say('kit', 10, 'Wait there, I only want to look at the shore for a moment.'), say('bram', 11, 'We wait for you here, take your time.')), on = new SubtitleStage(), far = (x: number) => places({ ...CAR, kit: at(x) });
-  assert.deepEqual(who(show(t, far(0), 11.25, on)), ['kit']); assert.deepEqual(who(show(t, far(20), 13, on)), ['kit']);
+  assert.deepEqual(who(show(t, far(0), 11.25, on)), ['kit', 'bram']); assert.deepEqual(who(show(t, far(20), 13, on)), ['kit', 'bram']);
 });
 test('beside a followed Soul who speaks now and then: hardly a neighbour’s line is begun, and none is cut off for its next word', () => {
   const own = chatter(2, 12, 900, 5), near = chatter(2, 6, 900, 9).map((m) => ({ ...m, id: 'x' + m.id, from: { soulId: 'x' + m.from.soulId, name: 'x' }, heardBy: ['xs0', 'xs1'] }));
@@ -279,11 +269,6 @@ test('a private talk shows nothing of anybody outside the picture: no name, no d
     const on = new SubtitleStage(); assert.deepEqual(who(show(t, places(CAR), 10.5, on, { followed })), ['kit']);
     assert.deepEqual(show(t, beside, 11, on, { followed })?.up ?? [], [], 'at once'); assert.deepEqual(show(t, places(CAR), 11.5, on, { followed })?.up ?? [], []);
   }
-});
-test('no answer without its question, also where there is room for it', () => {
-  const last: Exchange = new Map(), out: Timed[] = [], line = (who: string, s: number, n: number, thread: string) => addInExchange(last, out, { key: who + s, tick: s * 20, soulId: who, name: who, text: 'word '.repeat(n / 5).trim(), thread } as Spoken, 50);
-  assert.deepEqual([line('a', 0, 80, 'x'), line('a', 5, 20, 'x'), line('b', 5.5, 80, 't'), line('c', 14, 30, 't')], [true, true, false, false]);
-  assert.equal(line('a', 25, 30, 'x'), true);
 });
 test('the arrow of a line that stands does not flicker: it changes once the speaker has been elsewhere for a while', () => {
   let a = arrowStands(undefined, 'right', 0); for (const t of [500, 1000, 1500, 2000]) { a = arrowStands(a, t % 1000 ? null : 'right', t); assert.equal(a.shown, 'right'); }
@@ -413,7 +398,8 @@ test('on the screen a speaker keeps its colour when one with the same comes from
 test('names and words can be read on bright snow and at night: 4.5 to 1 or more', () => {
   const css = readFileSync(new URL('../src/speech/Subtitles.css', import.meta.url), 'utf8'), [r, g, b, alpha] = css.match(/background:rgba\((\d+),(\d+),(\d+),([.\d]+)\)/)!.slice(1).map(Number);
   const lum = (c: number[]) => { const [x, y, z] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * x + 0.7152 * y + 0.0722 * z; };
-  for (const behind of [255, 0]) for (const c of [...COLOURS, '#ffffff']) {
+  const older = css.match(/data-older\]\{color:(#\w{6})/)![1];
+  for (const behind of [255, 0]) for (const c of [...COLOURS, '#ffffff', older]) {
     const ground = [r, g, b].map((v) => v * alpha + behind * (1 - alpha)), ratio = (lum([1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))) + 0.05) / (lum(ground) + 0.05);
     assert.ok(ratio >= 4.5, `${c} on ${behind}: ${ratio.toFixed(2)}`);
   }
@@ -424,4 +410,56 @@ test('where a head is for the camera: in the picture, beside it, behind it', () 
   const h = (id: string) => headPlaces.get(id)!;
   assert.deepEqual([h('mid').x, h('mid').ahead, h('mid').distance], [0, 5, 5]); assert.ok(h('right').x > 1); assert.ok(h('behind').ahead < 0 && h('behind').x < 0, 'behind and to the left is to the left');
   placeHeads([], camera); assert.equal(headPlaces.size, 0);
+});
+
+/* the scene Broadcast follows: one line at a time, slow enough to read (speech/scene-lines.ts) */
+test('with a scene that Broadcast follows: only its people, whatever conversation they are in, seen or not; nothing outlives it, and while it is left nothing new begins', () => {
+  const scene = (id: string, people: string[], leaving = false) => ({ scene: { id, leaving, has: (x: string) => people.includes(x) } }), here = places({ ...CAR, ...PAIRS }), on = new SubtitleStage();
+  const t = store(say('ada', 10, 'The bread is out of the oven.'), say('kit', 10.2, 'All aboard, off we go!'), say('bram', 11, 'Ready when you are.'), say('juno', 12.5, 'Did you water the beans?'), say('oona', 15, 'Left at the sign.'), say('kit', 21, 'Here we are.'));
+  const car = scene('1', ['kit', 'oona', 'bram']), at = (s: number, more: object = car) => who(show(t, here, s, on, more));
+  assert.deepEqual([at(10), at(11), at(12.9), at(14), at(16.5)], [[], ['kit'], [], ['bram'], []]); assert.deepEqual(at(17.6), ['oona']);
+  assert.deepEqual(at(21, scene('1', ['kit', 'oona', 'bram'], true)), []);
+  assert.deepEqual(at(21.25, scene('2', ['ada', 'juno'])), [], 'what was said long before the picture came here is not shown');
+});
+
+test('where a scene has room every line is shown: one that began before the picture came, one that stands as the scene begins, an answer after a pause', () => {
+  const scene = (id: string, people: string[]) => ({ scene: { id, leaving: false, has: (x: string) => people.includes(x) } }), here = places({ ...CAR, ...PAIRS });
+  const t = store(say('kit', 10, 'A heron took my seat once. I rowed him over, no fare.')), late = new SubtitleStage(); show(store(), here, 16, late, scene('2', ['ada', 'juno'])); show(store(), here, 17, late, scene('2', ['ada', 'juno']));
+  assert.deepEqual(who(show(t, here, 17.25, late, scene('1', ['kit', 'oona', 'bram']))), ['kit'], '7 s late');
+  const on = new SubtitleStage(); show(t, here, 10, on); assert.deepEqual(who(show(t, here, 11, on)), ['kit']); const was = show(t, here, 12, on)!.up[0]!;
+  const now = show(t, here, 12.25, on, scene('1', ['kit', 'oona', 'bram']))!.up[0]!; assert.deepEqual([now.key, now.from], [was.key, was.from], 'it goes on');
+  assert.deepEqual(who(show(t, here, 12.5, on, scene('2', ['ada', 'juno']))), [], 'not with others on screen');
+});
+
+test('whole exchanges are left out: no answer without its question, and after it another exchange begins', () => {
+  const out: Timed[] = [], last: Exchange = new Map(), says = (soul: string, s: number, text: string) => addInExchange(last, out, { ...line(soul, s, text), thread: 't' }, TICK);
+  const long = 'Shall we all go down to the lake before it gets dark tonight, all of us?';
+  assert.equal(says('a', 10, long), true); assert.equal(says('b', 12, 'Yes, let me fetch my coat first.'), true, 'an answer is waited for');
+  assert.equal(says('c', 13, 'Which way is the lake from here?'), false); assert.equal(says('a', out.at(-1)!.until / 1000 + .5, 'Past the mill.'), false, 'there was time for it, but its question was left out');
+  assert.equal(says('b', out.at(-1)!.until / 1000 + 4, 'Look, the lamps are on.'), true);
+  // (however they talk, whoever answers a line left out as the first of an exchange is left out too, and nothing is far behind)
+  let seed = 3; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648; let t = 100;
+  for (let i = 0; i < 300; i++) says('abcde'[Math.floor(rnd() * 5)], t += rnd() * 7, 'word '.repeat(2 + Math.floor(rnd() * 16)).trim());
+  for (const x of out) assert.ok(x.from - x.line.tick * TICK <= BEHIND_MS);
+});
+
+test('no answer without its question, also where there is room for it', () => {
+  const last: Exchange = new Map(), out: Timed[] = [], line = (who: string, s: number, n: number, thread: string) => addInExchange(last, out, { key: who + s, tick: s * 20, soulId: who, name: who, text: 'word '.repeat(n / 5).trim(), thread } as Spoken, 50);
+  assert.deepEqual([line('a', 0, 80, 'x'), line('a', 5, 20, 'x'), line('b', 5.5, 80, 't'), line('c', 14, 30, 't')], [true, true, false, false]);
+  assert.equal(line('a', 25, 30, 'x'), true);
+});
+
+test('in a followed scene, whatever they say and when: one line at a time, 12 letters a second and 2.5 s at least, a second between two, none far behind the voice; with room none is left out', () => {
+  let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let round = 0; round < 40; round++) {
+    const out: Timed[] = [], last: Exchange = new Map(); let t = 10;
+    for (let i = 0; i < 25; i++) { const l = { ...line('abcde'[Math.floor(rnd() * 5)]!, t += rnd() * 9, 'word '.repeat(1 + Math.floor(rnd() * 30)).trim()), thread: 't' + Math.floor(rnd() * 2) }, room = !out.length || l.tick * TICK - out.at(-1)!.until >= ROOM_MS, fresh = [...last.values()].every(x => l.tick * TICK - x.at >= 10_000);
+      const shown = addInExchange(last, out, l, TICK); if (room && fresh) assert.ok(shown); }
+    out.forEach((x, i) => { const at = x.line.tick * TICK; assert.ok(!i || x.from - out[i - 1]!.until >= REST_MS - 1e-6); assert.ok(x.from - at <= BEHIND_MS + 1e-6);
+      x.parts.forEach((q, n) => assert.ok((x.parts[n + 1]?.from ?? x.until) - q.from >= Math.max(READ_MIN_MS, readMs(q.text)) - 1e-6)); });
+  }
+});
+test('in a followed scene a private speaker outside the picture is not told of', () => {
+  const on = new SubtitleStage(), scene = { scene: { id: '1', leaving: false, has: () => true } }, away = places({ kit: at(0, { seen: false }) });
+  const t = store(...sealed('Meet me at nine.')); assert.deepEqual(show(t, away, 11, on, scene)?.speakers ?? [], []);
 });

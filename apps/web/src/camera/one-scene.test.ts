@@ -12,7 +12,7 @@ function run(seconds: number, on: (t: number) => { id: string; key: string; memb
     const live = on(t - 100).map(s => { const was = seen.get(s.id) ?? { born: 90 + (s.born ?? 0), place: [Number(s.id) * 100, 0, 0] } as unknown as Scene; Object.assign(was, s, { born: was.born, seen: t, place: s.place ?? was.place }); seen.set(s.id, was); return was; });
     at.push(one.pick(live, id => { const p = say(id, t - 100); return p && { awake: true, walks: false, p: [0, 0, 0], ...p, did: (p.did ?? -Infinity) + 100, said: (p.said ?? -Infinity) + 100 }; }, t, since => talking(t - 100, since - 100)));
   }
-  return { one, log: one.log.map(l => ({ id: l.id, s: (l.to ?? 100 + seconds) - l.from, why: l.why })), at };
+  return { one, log: one.log.map(l => ({ id: l.id, s: (l.to ?? 100 + seconds) - l.from, why: l.why, rank: l.rank })), at };
 }
 const A = { id: '1', key: 'soul:a', members: ['a', 'b', 'c'] }, B = { id: '2', key: 'soul:d', members: ['d', 'e'] }, C = { id: '3', key: 'soul:f', members: ['f'] };
 /** Everybody does and says something all the time. */
@@ -54,7 +54,9 @@ test('a pause between two lines is no end; after 45 s an end is left after 5 s, 
 test('nobody does anything: a calm look at somebody awake, who walks first; with all asleep the director has the camera; one who begins something is gone to', () => {
   assert.equal(run(30, () => [A, B], () => ({ awake: false })).at.at(-1), null);
   assert.deepEqual(run(170, () => [C, B], () => ({})).log.map(l => [l.id, Math.round(l.s)]), [['2', SCENE.still], ['3', SCENE.still], ['2', 20]]);
-  assert.deepEqual(run(60, () => [C, B], (id, t) => id === 'f' && t > 20 ? { did: t } : {}).log.map(l => [l.id, l.s]), [['2', 45], ['3', 15]]);
+  assert.deepEqual(run(60, () => [C, B], (id, t) => id === 'f' && t > 20 ? { did: t } : {}).log.map(l => [l.id, l.s]), [['2', 35.5], ['3', 24.5]], 'once one alone has been at it for 15 s');
+  const talks = (from: number): Say => (id, t) => 'de'.includes(id) && t > from ? { said: t } : {};
+  assert.deepEqual([3, 25].map(from => run(60, () => [A, B], talks(from)).log.map(l => [l.id, Math.round(l.s)])), [[['1', 10], ['2', 50]], [['1', 26], ['2', 35]]], 'who talks: at once, but never before 10 s');
   assert.equal(run(30, () => [C], () => ({ walks: true })).at.at(-1), '3');
   assert.equal(run(30, () => [C, B], (id, t) => id === 'f' ? { walks: true } : lively(id, t)).at.at(-1), '2');
 });
@@ -80,7 +82,7 @@ test('they part for a moment, still beside each other, and go on together: the s
   assert.ok(run(60, two(5), says).log[0]!.s >= 45, 'rackets'); assert.equal(run(60, two(40), says).log[0]!.why, 'gone');
 });
 test('a pause ends no scene before 45 s, whatever its length: a scene is its people and their place, not the last line', () => {
-  const D = { id: '4', key: 'soul:h', members: ['h', 'i'] }, short = (log: { s: number; why: string }[]) => log.slice(0, -1).filter(l => l.s < SCENE.least);
+  const D = { id: '4', key: 'soul:h', members: ['h', 'i'] }, short = (log: { s: number; rank: number }[]) => log.slice(0, -1).filter(l => l.s < SCENE.least && l.rank >= 1);
   for (const gap of [26, 30, 60, 90]) for (const shift of [0, .25, .5, .75]) {
     const talk: Say = (id, t) => { const k = 'de'.includes(id) ? 0 : shift * gap, at = Math.floor((t + k) / gap) * gap - k; return at >= 0 ? { said: at } : {}; };
     const { log } = run(600, () => [B, D], talk); assert.ok(log.length > 2 && !short(log).length, `two pairs, ${gap} s between lines: ${JSON.stringify(log)}`);
@@ -94,6 +96,10 @@ test('a pause ends no scene before 45 s, whatever its length: a scene is its peo
   assert.ok(run(40, t => t < 15 ? [B, D] : [D], lively).log[0]!.s <= 21);
   // another scene by name, of the same people at the same place: the same one
   const moved = run(44, t => [t < 15 ? { ...B, place: [0, 0, 0] } : { ...B, id: '9', place: [2, 0, 0] }, D], lively); assert.equal(moved.log.length, 1); assert.equal(moved.at.at(-1), '9');
+});
+test('one alone who is busy gives way after 30 s to some who do something together and talk, not to a talk', () => {
+  const says = (id: string, t: number) => id === 'f' ? { did: t } : t > 8 ? { said: t } : {}, log = (key: string) => run(44, t => t < 8 ? [C] : [C, { ...B, key }], says).log.map(l => [l.id, Math.round(l.s)]);
+  assert.deepEqual(log('activity:x'), [['3', 30], ['2', 14]]); assert.deepEqual(log('conversation:x'), [['3', 44]]);
 });
 test('a scene no picture is found of is given up, and not gone back to for a minute and a half, nor alone to one of its people', () => {
   const one = new OneScene(), scene = (id: string, members: string[], t: number) => ({ id, key: 'k' + id, members, born: 0, seen: t, place: [Number(id) * 100, 0, 0] }) as unknown as Scene;

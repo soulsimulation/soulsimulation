@@ -27,6 +27,9 @@ export const SCENE = {
   steady: 15,
   /** Who stands no further apart than this (m) has not parted, whatever they do in between: before `least` the scene goes on with them. */
   beside: 25,
+  /** `least` is for a scene in which something happens, or did since it was gone to: a pause in it ends nothing. One in which nobody has done
+   *  anything gives way to who talks or does something after so long (s); one alone who is busy, to some who have begun something together since, and talk. */
+  idle: 10, alone: 30,
   /** A scene no picture is found of is not chosen again for so long (s), nor what else its people do. */
   barred: 90,
   /** The one thing a scene is left for before its time: so many who do something together, `times` as many as in the scene on screen, begun
@@ -71,6 +74,8 @@ export class OneScene {
   giveUp(members: readonly string[], now: number): void { for (const id of members) this.barred.set(id, now + SCENE.barred); this.end(now, 'not to be filmed'); }
   /** These were on screen now, by whatever choice. */
   saw(ids: readonly string[], now: number): void { for (const id of ids) this.shown.set(id, now); }
+  /** Who did something together already when the scene on screen was chosen. */
+  private joint = new Set<string>();
   /** Since when each scene has somebody at something who does not only walk. */
   private readonly steady = new Map<string, number>();
   /** Where the camera was, until when, and for how long in all (s). */
@@ -112,6 +117,8 @@ export class OneScene {
     if (this.on !== null && held && !all.some(x => x.s.id === this.on)) {
       const at = this.at, to = all.filter(x => x.e.rank > 0 && by(x) && (!at || Math.hypot(x.s.place[0]! - at[0]!, x.s.place[2]! - at[2]!) < SCENE.beside)).sort((a, b) => by(b) - by(a))[0]; if (to) this.becomes(to.s.id);
     }
+    // (some who have begun something together since this one was gone to, and talk)
+    const begun = (x: typeof all[number] | null) => x?.e.rank === 4 && !this.joint.has(x.s.id);
     const cur = this.on === null ? null : all.find(x => x.s.id === this.on) ?? null, others = choose.filter(x => x.s.id !== this.on);
     const worthy = others.filter(x => x.e.rank >= 2 || busy.length === 0 || now - (this.steady.get(x.s.id) ?? now) >= SCENE.steady);
     if (this.on !== null) {
@@ -130,7 +137,7 @@ export class OneScene {
       const over = !there || !(held ? awake : beside || cur!.e.rank >= (this.rank < 1 ? .2 : near ? .5 : 1));
       this.quietAt = over ? this.quietAt ?? now : null;
       const large = others.find(x => x.e.rank >= 3 && x.e.of.length >= SCENE.big && x.e.of.length >= SCENE.times * (cur?.e.of.length ?? 0) && now - x.s.born < SCENE.fresh);
-      const why = this.quietAt !== null && now - this.quietAt >= SCENE.after ? cur && near ? 'over' : 'gone' : large ? 'big' : age >= this.length * (worthy.length ? 1 : 2) ? 'time' : !held && this.rank < 1 && busy.length && worthy.length ? 'somebody busy' : null;
+      const why = this.quietAt !== null && now - this.quietAt >= SCENE.after ? cur && near ? 'over' : 'gone' : large ? 'big' : age >= this.length * (worthy.length ? 1 : 2) ? 'time' : this.rank < 1 && age >= SCENE.idle && busy.length && worthy.length || this.rank < 2 && age >= SCENE.alone && begun(best(worthy)) ? 'somebody busy' : null;
       // (nothing else goes on: it is followed on, and with nothing left of it the director has the camera)
       if (!why || !others.length && !(this.quietAt !== null && why !== 'time' && (!cur || cur.e.rank === 0))) { this.wish = null; this.leaving = false; if (cur) this.saw(cur.s.members, now); return this.on; }
       this.wish ??= { at: now, why }; this.leaving = true; if (cur) this.saw(cur.s.members, now);
@@ -139,7 +146,7 @@ export class OneScene {
     }
     const next = (first !== null ? choose.find(x => x.s.members.includes(first) && !others.some(o => o.e.rank > x.e.rank + 1)) : null) ?? best(worthy.length ? worthy : others);
     if (next) {
-      this.on = next.s.id; this.since = now; this.length = lengthOf(next.e, next.lines); this.rank = next.e.rank; this.several = next.s.members.length > 1;
+      this.on = next.s.id; this.since = now; this.length = lengthOf(next.e, next.lines); this.rank = next.e.rank; this.several = next.s.members.length > 1; this.joint = new Set(all.filter(x => x.e.rank >= 3).map(x => x.s.id));
       this.log.push({ id: next.s.id, from: now, to: null, rank: next.e.rank, people: [...next.e.of], key: next.s.key, why: '', others: others.length - 1 }); if (this.log.length > 400) this.log.shift();
     }
     return this.on;
