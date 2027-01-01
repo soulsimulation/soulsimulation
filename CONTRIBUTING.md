@@ -148,7 +148,7 @@ program: what is built from them goes through all four steps.
 
 ```sh
 pnpm typecheck                                              # or tsc -p for the packages you touched
-node --test <the test files you touched>                    # focused tests
+node --test <the test files you touched>                    # focused tests; of apps/web: add --import=./tools/test-harness/web-loader.mjs
 node v2/tools/walk-gate/walk.mjs                            # if geometry, navigation, seats or templates can change
 node tools/test-harness/bundle-budget/budget.mjs --build --check   # if the web app changed
 pnpm --filter @souls/conformance test                       # if library defs, generators or the compiler changed

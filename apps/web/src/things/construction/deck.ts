@@ -11,7 +11,7 @@
 //     ply rated 24 in o.c.), edge overhang ≤ 12 in. Directly on a beam pair is
 //     allowed only when the beams are ≤ 24 in apart — every Mars frame is 3–4 ft
 //     deep, so in practice decks need joists (deviation from the brief's 4 ft,
-//     which would make joists optional on every bay; see PROGRESSIVE.md).
+//     which would make joists optional on every bay).
 //   * Support is a chain: sheet → joists → beams → uprights (held or stable).
 //     Supports are recorded as `bears-on` connections on the supported part.
 import { type OBB2 } from '../../../../../packages/protocol/src/math.ts';

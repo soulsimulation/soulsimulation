@@ -75,7 +75,7 @@ Apply confirmed fixes, then run the gate in order, stopping at the first failure
 | T1 | focused `node --test` for the changed logic + `pnpm typecheck`, output quoted in the PR |
 | T2 | T1 + one uncut real-speed clip of the changed journey (`proof` skill), desktop, phone too if layout changed, on a fake-mind world; run related `e2e/` scenarios (`e2e` skill) |
 | T3 | T2 + scenario playtest, 2 repeats per arm (`tools/playtest`, see the `souls-director` skill's MEASURED.md), a reviewer pass, and maintainer sign-off: open the PR and request it, do not merge |
-| T4 | release head only: the release recipe in `AGENTS.md` (full gate, live walks, CDN walk, changelog). Not something a feature PR does |
+| T4 | release head only: the steps in `docs/release.md`. Not something a feature PR does |
 
 Exercise the real flow a user takes: a change to sitting means a Soul or visitor actually sits on camera, not that
 the panel renders. Failures re-enter Phase 3.

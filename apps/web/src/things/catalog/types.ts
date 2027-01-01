@@ -85,7 +85,7 @@ export type HumanState = {
   /**
    * Hand points (world frame, metres), published every tick by engine/items while the person holds a
    * small item or an items verb drives a hand (reach, serve, eat); a hand without a point is free /
-   * at rest. Absent when neither hand is published. ITEMS.md "Hand points".
+   * at rest. Absent when neither hand is published.
    */
   hands?: { left?: Vec3; right?: Vec3 };
   /** Only opted-in world items; bounded to the two actual occupied hands. */
@@ -105,7 +105,7 @@ export type HumanState = {
    *  over the activity-derived `attention` while it lasts. Never moves or interrupts the body. */
   gaze?: { kind: string; target?: string; at?: [number, number]; until?: number };
   /**
-   * Prone receiver only (construction/handup.ts, HANDUP.md "Prone receiver"): progress 0–1 within the current hand-up
+   * Prone receiver only (construction/handup.ts): progress 0–1 within the current hand-up
    * phase (lie-down, then each receiver phase), every tick from lie-down to the release; absent otherwise.
    */
   phaseK?: number;

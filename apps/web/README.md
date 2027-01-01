@@ -19,6 +19,8 @@ Rules and test commands: [AGENTS.md](AGENTS.md).
 | `src/old-worlds/` | What only the worlds of the first engine need |
 | `src/fixtures/`, `src/media/` | Samples the tests read; a picture |
 | `test/` | Tests of several modules together, and checks a script runs (`*.cpu.mjs`) |
+| `served/` | Checks of the page against a world that runs: the stream, its decoder, the owner's message box |
+| `scripts/`, `pwa/` | Which media a first visit needs; the icons of the installed app |
 | `public/` | Files built into the page |
 | `public-assets/` | Static files the launcher serves beside the page: `/modular` (the people's character set), `/models`, `/engine` (campus scenes by year). `pnpm build:viewer` copies them to `dist-assets/` |
 

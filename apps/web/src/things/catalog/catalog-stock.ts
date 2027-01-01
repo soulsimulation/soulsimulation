@@ -7,8 +7,7 @@
 //   post base. Real frames have holes on a ~2 in pitch; the Kit's levels are photo estimates that
 //   sit on no uniform pitch (0.22 is below the stock planning seats, 2.48 / 4.757 are 4.2 / 3.2 cm
 //   off the nearest 6 in seat). The variant keeps every stock seat and adds the Kit levels, so the
-//   engine can hang beams exactly where the canonical scene has them (provisional; Questions for
-//   Gene in PROGRESS.md).
+//   engine can hang beams exactly where the canonical scene has them (provisional).
 // * Lumber: 2x4 / 2x6 in every whole foot 1–16 ft the stock catalog lacks, and 4x1…4x7 plywood panels,
 //   so stock, cut pieces and offcuts are all real catalog pieces.
 // * Bundles and stacks: ONE static obstacle entity each (kind fixture, `obstacle`), sized for its

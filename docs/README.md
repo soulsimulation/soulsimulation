@@ -34,7 +34,9 @@ docs at [soul.game/docs](https://soul.game/docs).
 | change what the page shows: the stream, the page around the view, the people | [camera and page](architecture/camera-and-page.md), [how the page draws people](architecture/people.md) |
 | change how Broadcast or Follow films | [the automatic camera](design/auto-camera.md) |
 | work on God Mode | [God Mode](architecture/godmode.md) |
-| work on worlds or the launcher | [worlds](architecture/worlds.md); a running world that grows: [growing a running world](worlds/growing-a-running-world.md) |
+| work on worlds or the launcher | [worlds](architecture/worlds.md); a running world that grows: [growing a running world](worlds/growing-a-running-world.md). `tools/world-launcher/keeper.mjs` stays byte for byte as it is: one changed comment stops the next release ([why](release.md)) |
+| find the card on which an owner approves a new Soul | in a world: `apps/web/src/god-ui/V2PairDialog.tsx`; from a link: `apps/web/pair.html`; what it asks: `v2/crates/directoryd/src/pairing` |
+| know how a world reaches the page | written by `v2/crates/worldd/src/view_out`, served by `v2/tools/origin`, read by `apps/web/src/v2-engine/source`: [views](../v2/docs/views.md), [viewer cache](../v2/docs/viewer-cache.md) |
 | change an address or an interface others depend on | [HTTP API](architecture/api.md), [contracts](architecture/contracts.md) |
 | work on the Soul client | [soulsimulation/soul](https://github.com/soulsimulation/soul); its release is pinned here: [the pin](../v2/client/README.md), [versioning](process/versioning.md). Souls [at the edge](architecture/souls.md), [several from one session](design/multi-soul-director.md) |
 | make Souls carry more Souls, agents, viewers or worlds | [scaling](architecture/scaling.md) first, then [capacity runs](architecture/capacity.md) |
@@ -71,7 +73,7 @@ docs at [soul.game/docs](https://soul.game/docs).
 | help a world in trouble, deploy one world, restore, install | [the engine's runbook](../v2/docs/runbook/README.md) |
 | use the launcher's commands, the site's switches and its backups | [the launcher's runbook](operations/runbook.md) |
 | work on media delivery, sign-in or visitor counts | [CDN](operations/cdn.md), [auth](operations/auth.md), [analytics](operations/analytics.md), [usage counts](operations/usage-counts.md) |
-| stream a world live | [streaming](operations/streaming.md) |
+| show a world as a live film on X, through OBS | [streaming](operations/streaming.md) |
 
 ## The engine's contracts
 
@@ -140,7 +142,7 @@ client's skill and help; the playtest personas and rubric) are product content, 
 | Folder | What it is |
 |---|---|
 | `camera` | Camera moves, paths and shots |
-| `client` | The page's copy of a world and its connection |
+| `client` | Connection and state of the older engine's worlds, of which the page still uses parts; the copy of a world of today is `v2/crates/replica` |
 | `conformance` | The gate that bakes, places and furnishes every library definition |
 | `engine-contract` | Types and small helpers (hash, random numbers, movement) of the older engine that the page and tools still use |
 | `form-rules` | What a form needs and does, decided from plain data |
@@ -148,7 +150,7 @@ client's skill and help; the playtest personas and rubric) are product content, 
 | `ground` | Heights, landforms and ground palettes |
 | `kernel` | Things, links and the changes that apply to them; rule cards |
 | `library` | The shared object library across worlds |
-| `music` | The procedural music and its player |
+| `music` | The procedural music; the page plays it through `apps/web/src/gen-mesh/music.ts` |
 | `protocol` | Types of what worlds, page and client say to each other |
 | `world-compiler` | Schemas, the core kit and the compiler of templates |
 
@@ -157,7 +159,7 @@ client's skill and help; the playtest personas and rubric) are product content, 
 | Folder | What it is |
 |---|---|
 | `world-launcher` | The launcher: serves the home page and the world page, binds each world to the engine; its deploy files |
-| `playtest` | Playtests, the Soul eval, the swarm director, rehearsals ([playtests](testing/playtests.md)) |
+| `playtest` | Playtests, the Soul eval, the swarm director, rehearsals, and the films made of them (`films`, `record`) ([playtests](testing/playtests.md)) |
 | `client-eval` | An agent and the pinned client measured on owners' errands, search, every act, a day |
 | `first-day` | A newcomer's first day with a fresh agent, on video |
 | `test-harness` | The web tests' loader and legs, the bundle gate, renames and skips |
@@ -174,4 +176,4 @@ client's skill and help; the playtest personas and rubric) are product content, 
 | `release`, `kit`, `ops` | Checks around a release, the world kit the client borrows, small operating tools |
 | `changelog` | The changelog's compiler |
 | `coordinator` | The development coordinator's status calls |
-| `lib`, `browser`, `context-views` | Helpers shared by tools, browser proofs' input helpers, a fixture of views |
+| `lib` | Helpers shared by tools; `lib/browser` steers a page in browser proofs |
