@@ -348,6 +348,8 @@ function holdable(v: View) {
     const update = s.update; s.update = function () { if (!v.held) update.call(s); };
   });
 }
+/** #12300: of two points the one at the body's left, then the one at its right. */
+const eachSide=<P extends readonly [number,number,number]>(a:P,b:P,{rotation:{y}}:THREE.Object3D):[P,P]=>(b[2]-a[2])*Math.cos(y)+(b[0]-a[0])*Math.sin(y)>0?[a,b]:[b,a];
 export class HumanViews {
   readonly group = new THREE.Group();
   /** #12068: how two who face each other hold hands: take-replay.ts fetches it for the first such pair. */
@@ -816,7 +818,7 @@ export class HumanViews {
     const falls=!!span&&HANGS_BY_HANDS.has(span.activity)&&spanNow>=span.end&&GAIT_ACTS.has(v.activity); // #12300: whoever hung by their hands and walks off comes down first as they who stay
     const back=(falls||v.activity==='idle'||v.activity===v.base&&v.base.startsWith('sit'))&&span&&spanNow>=span.end?(spanNow-span.end)/1e6:-1, gestureBack=back>=0&&back<GESTURE_RETURN;
     const drawnAct=RETURNS.has(v.activity)&&v.since===undefined?'idle':v.activity;
-    const meetsOf=({start,meets:m}:GestureSpan)=>m&&{meets:{contact:(m.contact-start)/1e6,leaves:(m.leaves-start)/1e6,end:(m.end-start)/1e6,...(m.at?{at:m.at,...(()=>{const tall=v.dims?v.dims.pivotH+v.dims.sh.up:1.34;return{up:(m.at[1]-h.position.y)/tall,size:tall/1.34};})()}:{})}}, meets=span&&meetsOf(span);
+    const meetsOf=({start,meets:m}:GestureSpan)=>m&&{meets:{contact:(m.contact-start)/1e6,leaves:(m.leaves-start)/1e6,end:(m.end-start)/1e6,...(m.at?{at:m.at,...(()=>{const tall=v.dims?v.dims.pivotH+v.dims.sh.up:1.34;return{up:(m.at[1]-h.position.y)/tall,size:tall/1.34,...(m.other?{each:eachSide(m.at,m.other,h)}:{})};})()}:{})}}, meets=span&&meetsOf(span);
     const holds=this.hugOf(v),hug=holds&&{hug:holds},aside=this.seatTurnOf(v);
     const left=v.prevSpan&&v.prevSpan.activity===v.prevAct?{since:(v.prevSpan.end-v.prevSpan.start)/1e6,...hug,...meetsOf(v.prevSpan)}:undefined;
     const point = v.pointAim, pointNow = v.pointAimTime;

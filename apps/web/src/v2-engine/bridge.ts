@@ -19,6 +19,7 @@ import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
 import type { Change } from './source/early-rows.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
+import { HANGS_BY_HANDS } from '../people/one-hand-gestures.ts';
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, READ_LONGEST, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, turnAtSeat, cutSeatMoves, glideOf, riseLand, type SeatMove, type Shape } from './take-gestures.ts';
 import { facingAt, facingKey, goesAt, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { isDriven } from './driven-things.ts';
@@ -491,6 +492,11 @@ export class V2Bridge {
       const touch = !g || !m.target || m.target === m.body || !m.contact ? null
         : m.touch ? this.worldMm(m.touch.on, m.touch.at, m.start) : this.touchOf(m.target, m.contact);
       if (g && touch) g.touch = touch;
+      // #12300: one whose two hands carry it has the other on the thing's other contact point of that height, where there is one
+      const pair = touch && HANGS_BY_HANDS.has(g?.activity ?? '') ? this.beside(m.target!, m.contact!) : null, other = pair && this.touchOf(m.target!, pair);
+      // (only for a body that stands between them as it begins: a broad one may find no room there)
+      const from = other && this.world(m.body, 0, m.start);
+      if (from && Math.hypot((touch![0] + other[0]) / 2 - from.p[0] / 1000, (touch![1] + other[1]) / 2 - from.p[2] / 1000) < 250) g!.other = other;
       // #11263: where the two meet; none for one who is on something under way, whom a place in the world would stay behind
       const goes = (id: string) => { const n = this.nodes.get(id); return this.aboard(id) || !!n && n.slot !== null && (this.onCourseFrame(n.parent, n.slot) || this.places.has(seatKey(n.parent ?? '', n.slot))); };
       const greet = g?.meets && !goes(m.body) && !goes(m.target!) && GREET_UP[g.activity!], meet = greet && this.handsMeet(m.body, m.target!, m.start, greet)?.[0];
@@ -690,6 +696,13 @@ export class V2Bridge {
     const p = this.pointsOf(n.kind).get(contact), at = p?.role === role ? p.at : null;
     const k = 1000 * timesOf(n);
     return at ? this.worldMm(target, [at[0] * k, at[1] * k, at[2] * k]) : null;
+  }
+
+  /** #12300: the contact point of thing `target` nearest to its contact `to` and as high; null: it has no other. */
+  private beside(target: string, to: string): string | null {
+    const points = this.pointsOf(this.nodes.get(target)?.kind ?? ''), a = points.get(to)?.at; let best: string | null = null, near = Infinity;
+    for (const [name, { role, at }] of a ? points : []) { const far = Math.hypot(at[0] - a![0], at[2] - a![2]); if (name !== to && role === 'contact' && at[1] === a![1] && far < near) { best = name; near = far; } }
+    return best;
   }
 
   /** How large thing `n` is, mm: its kind's own measures (`kind`: of the one it borrows) at its own size. */

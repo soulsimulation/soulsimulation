@@ -15,5 +15,6 @@ keepOwn(ONE_HAND, oneHanded);
 const GOES_ON = new Set(Object.values(DRAWS).filter((d) => d.loop && d.activity).map((d) => d.activity!));
 export const LOOPED: ReadonlySet<string> = GOES_ON;
 keepOwn(GOES_ON, (d) => d.loop);
-/** #12300: the activities in which both hands hold a point of a thing over the body, which hangs from it: from the move's contact until it lets go. */
-export const HANGS_BY_HANDS: ReadonlySet<string> = new Set(['pull-ups']);
+/** #12300: the activities in which both hands hold a thing and carry the whole body, which hangs from it or is held up on it: from the move's
+ *  contact until it lets go. */
+export const HANGS_BY_HANDS: ReadonlySet<string> = new Set(['pull-ups', 'dips']);
