@@ -111,9 +111,9 @@ fn a_standing_ties_links_are_those_its_own_leave_takes_down() {
 }
 
 /// #7943: a tie knows how near the thing its members belong when every link its form makes is a role whose places are
-/// near the thing in no slot of its own: a party's guest (6 m) and a shared meal's diner (6 m) are; a dancer on the
-/// floor's spots and a chess player in its seat are not. A member near so who left its seat by another act (it stood
-/// to use a thing there) keeps its tie; one gone farther, or stood up because it is away, ends it as E14b ends any.
+/// near the thing in no slot of its own: a party's guest (6 m) is; a chess player in its seat is not. #8136: so does one
+/// whose place is a slot and whose link says how far: a dancer on the floor's spots (18 m). A member near so who left
+/// its seat by another act (it stood to use a thing there) keeps its tie; one gone farther, or stood up because it is away, ends it as E14b ends any.
 #[test]
 fn i7943_a_member_near_the_thing_keeps_its_tie_off_its_seat() {
     let entry = |path: &str| {
@@ -156,7 +156,11 @@ fn i7943_a_member_near_the_thing_keeps_its_tie_off_its_seat() {
         node,
     )
     .expect("a tie");
-    assert_eq!(dancer.near, None, "a dancer's place is the floor's spots");
+    assert_eq!(
+        dancer.near,
+        Some(18_000_000),
+        "#8136: a dancer a few steps off its spot is one still, as far as the link says"
+    );
     assert_eq!(
         skills::form_runner::role_within(&entry("games/chess_table.json"), "white"),
         None,
@@ -3840,6 +3844,8 @@ fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
             own: false,
             sets: Vec::new(),
             near: None,
+            placeless: false,
+            began: None,
         },
     );
     let out = acts.untie(&tree, Some(&bodies), 0);
@@ -5130,6 +5136,8 @@ fn untied(w: &mut TableHeld, who: &[usize]) -> Untied {
                 own: false,
                 sets: Vec::new(),
                 near: None,
+                placeless: false,
+                began: None,
             },
         );
     }
