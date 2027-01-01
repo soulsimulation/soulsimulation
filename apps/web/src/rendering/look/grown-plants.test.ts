@@ -2,8 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { EntityInstancer } from '../../drawing/EntityInstancer.ts';
+import { ScatterPools } from '../../drawing/ScatterPools.ts';
 import { partOf, type GrownKind } from './growth/plan.ts';
 import { grownPlants } from './grown-plants.ts';
+import { sortScene } from './ground-light.ts';
+import { setTextureRenderer } from '../../gen-mesh/texture-budget.ts';
 import type { LookFrameContext } from './registry.ts';
 
 const kind: GrownKind = { of: 'made-up*', part: 'kit:ceramic:0*', variants: 2, lean: 2, stray: 0, size: 0.1, rules: [{ from: { kind: 'sphere' }, as: 'crown', extra: 0 }, { from: { kind: 'sweep' }, as: 'stem' }] };
@@ -18,7 +21,7 @@ function view(n: number, of: unknown = def) {
   const sun = new THREE.DirectionalLight(); sun.position.set(1, 2, 3);
   const plants = { kinds: [kind], through: 1, relief: 1, wax: 1, dust: 1, dustColour: '#a85f38', dustHigh: 0.5, strayPx: 0.7 }, record = { plants };
   const ctx = { scene, camera, record, light: { sun }, renderer: { domElement: { clientHeight: 1080 } }, shot: true, changed: true } as unknown as LookFrameContext;
-  const undo = look.start!(ctx) as () => void, run = (x = 0) => { camera.position.set(x, 2, 6); look.frame!(ctx); (ctx as { changed: boolean }).changed = false; };
+  const undo = look.start!(ctx) as () => void, run = (x = 0, z = 6) => { camera.position.set(x, 2, z); look.frame!(ctx); (ctx as { changed: boolean }).changed = false; };
   const drawn = () => { const m = instancer.group.children.find((o) => o.name === 'grown forms') as THREE.BatchedMesh | undefined; return m; };
   const [clay, glass] = instancer.group.children as THREE.InstancedMesh[];
   return { scene, instancer, stand, run, undo, drawn, clay, glass, ctx };
@@ -84,4 +87,174 @@ void test('a worker begins on a kind that is to come, before any stands; not on 
       (look.start!({ scene, tier, shot: false, record: { plants: { kinds: [kind] } } } as unknown as LookFrameContext) as () => void)(); return asked; };
     assert.deepEqual(at('desktop'), [def.make.args]); assert.deepEqual(at('phone'), []);
   } finally { if (had) Object.defineProperty(globalThis, 'Worker', had); else delete (globalThis as { Worker?: unknown }).Worker; }
+});
+
+void test('scattered things named by a kind are stood in for: same draw, own place and size; they stay for rays and come back', () => {
+  const v = view(1), world = new THREE.Group(), thing = new THREE.Group(), field = new THREE.Group(), many = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), new THREE.MeshStandardMaterial(), 3);
+  world.name = 'entity-world'; field.name = 'scatter wood'; many.name = 'scatter:made-up'; many.userData.scatter = true; for (let i = 0; i < 3; i++) many.setMatrixAt(i, new THREE.Matrix4().makeTranslation(0, 0, 20 + i * 10));
+  v.scene.add(world.add(thing.add(field.add(many)))); (kind as { also?: unknown }).also = [{ of: 'scatter:made*', size: 0.5 }];
+  try {
+    v.run(); v.run(); const m = v.drawn()!; assert.equal(m.instanceCount, 8); assert.equal(copies(many), 0); assert.equal(many.count, 3);
+    const at = new THREE.Matrix4(), size = (i: number) => { m.getMatrixAt(i, at); return at.getMaxScaleOnAxis(); }, near = size(0), there = [2, 4, 6].map(size); for (const s of there) assert.ok(s > near * 0.4 && s < near * 0.62, `${near} ${s}`);
+    const calm = v.instancer.revision; for (let i = 0; i < 50; i++) v.run(); assert.equal(v.instancer.revision, calm, 'nothing moved, nothing is placed again');
+    thing.remove(field); for (let i = 0; i < 30; i++) v.run(); assert.equal(m.instanceCount, 2); v.undo(); assert.equal(copies(many), 3);
+  } finally { delete (kind as { also?: unknown }).also; }
+});
+
+void test('a wood that is drawn anew, with as many parts, takes its grown plants along', () => {
+  const v = view(1), world = new THREE.Group(), things = new THREE.Group(), leaf = new THREE.SphereGeometry(1, 6, 4), bark = new THREE.MeshStandardMaterial(), at = new THREE.Matrix4();
+  const wood = (x: number) => { const f = new THREE.Group(), m = new THREE.InstancedMesh(leaf, bark, 3); f.name = 'wood'; m.name = 'scatter:made-up'; m.userData.scatter = true; for (let i = 0; i < 3; i++) m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, 0, 20 + i * 10)); return f.add(m); };
+  const stand = () => { const m = v.drawn()!, xs: number[] = []; for (let i = 0; i < m.instanceCount; i++) { m.getMatrixAt(i, at); xs.push(Math.round(at.elements[12])); } return xs.filter((x) => x === 40 || x === 160).sort((a, b) => a - b); };
+  const first = wood(40), moved = wood(160), other = wood(300); world.name = 'entity-world'; v.scene.add(world.add(things.add(first, other))); (kind as { also?: unknown }).also = [{ of: 'scatter:made*', size: 0.5 }];
+  try {
+    v.run(); v.run(); assert.deepEqual(stand(), Array(6).fill(40));
+    things.remove(first); things.add(moved); for (let i = 0; i < 30; i++) v.run();
+    assert.deepEqual(stand(), Array(6).fill(160)); assert.equal(copies(moved.children[0] as THREE.InstancedMesh), 0, 'and the published ones there are covered');
+    v.undo();
+  } finally { delete (kind as { also?: unknown }).also; }
+});
+
+void test('a wood that drops in takes its grown plants down with it, picture by picture', () => {
+  const v = view(1), world = new THREE.Group(), things = new THREE.Group(), wood = new THREE.Group(), many = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), new THREE.MeshStandardMaterial(), 1), at = new THREE.Matrix4();
+  wood.name = 'wood'; many.name = 'scatter:made-up'; many.userData.scatter = true; many.setMatrixAt(0, new THREE.Matrix4().makeTranslation(70, 0, 20)); world.name = 'entity-world'; v.scene.add(world.add(things.add(wood.add(many)))); (kind as { also?: unknown }).also = [{ of: 'scatter:made*', size: 0.5 }];
+  const height = () => { const m = v.drawn()!; for (let i = 0; i < m.instanceCount; i++) { m.getMatrixAt(i, at); if (Math.round(at.elements[12]) === 70) return at.elements[13]; } return NaN; };
+  try {
+    wood.position.y = 3; v.run(); assert.ok(height() > 2.9);
+    for (let y = 2.9; y > 0; y -= 0.1) { wood.position.y = y; v.run(); assert.ok(Math.abs(height() - y) < 0.01, `${height()} at ${y}`); }
+    wood.position.y = 0; v.run(); assert.ok(Math.abs(height()) < 0.01); v.run(); const calm = v.instancer.revision; for (let i = 0; i < 50; i++) v.run(); assert.equal(v.instancer.revision, calm, 'it stands: nothing is placed again');
+    wood.position.y = 2; for (let i = 0; i < 30; i++) v.run(); assert.ok(Math.abs(height() - 2) < 0.01, 'and when it is lifted later'); v.undo();
+  } finally { delete (kind as { also?: unknown }).also; }
+});
+
+void test('a scattered thing that came to rest is drawn from the shared pools: never both crowns, however often it wakes', () => {
+  const v = view(1), world = new THREE.Group(), things = new THREE.Group(), pools = new ScatterPools(), old = new THREE.SphereGeometry(1, 6, 4), bark = new THREE.MeshStandardMaterial();
+  const field = (id: string, n: number, geometry: THREE.BufferGeometry, name: string) => { const f = new THREE.Group(), m = new THREE.InstancedMesh(geometry, bark, n); f.name = id; m.name = name; m.userData.scatter = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i * 9, 0, 20)); things.add(f.add(m)); return f; };
+  const wood = field('wood', 5, old, 'scatter:made-up'), more = field('more', 40, old, 'scatter:made-up'), rocks = field('rocks', 7, new THREE.BoxGeometry(), 'scatter:rock');
+  /** Every copy of a shape that three would draw. */
+  const drawn = (g: THREE.BufferGeometry) => { let n = 0; world.traverseVisible((o) => { const m = o as THREE.InstancedMesh; if (m.isInstancedMesh && m.geometry === g) n += copies(m); }); return n; };
+  const box = (rocks.children[0] as THREE.InstancedMesh).geometry;
+  world.name = 'entity-world'; v.scene.add(world.add(things, pools.group)); (kind as { also?: unknown }).also = [{ of: 'scatter:made*', size: 0.5 }];
+  try {
+    pools.add('wood', wood); pools.add('rocks', rocks); pools.updateBounds(); assert.equal(drawn(old), 45);
+    v.run(); v.run(); assert.equal(v.drawn()!.instanceCount, 2 * 46); assert.equal(drawn(old), 0); assert.equal(drawn(box), 7, 'what nothing stands in for is drawn');
+    pools.add('more', more); pools.updateBounds(); v.run(); assert.equal(drawn(old), 0, 'the pool grew: it has a new mesh');
+    pools.remove('wood'); pools.updateBounds(); v.run(); assert.equal(drawn(old), 0, 'its own mesh shows again'); pools.add('wood', wood); v.run(); assert.equal(drawn(old), 0);
+    assert.equal(v.drawn()!.instanceCount, 2 * 46); v.undo(); assert.equal(drawn(old), 45, 'all is given back');
+  } finally { delete (kind as { also?: unknown }).also; }
+});
+
+void test('woods that come at rest, and are drawn from the shared pools in the next picture, are never gone', () => {
+  const v = view(1), world = new THREE.Group(), things = new THREE.Group(), pools = new ScatterPools(), leaf = new THREE.SphereGeometry(1, 6, 4), bark = new THREE.MeshStandardMaterial();
+  const wood = (id: string, n: number) => { const f = new THREE.Group(), m = new THREE.InstancedMesh(leaf, bark, n); f.name = id; m.name = 'scatter:made-up'; m.userData.scatter = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i * 9, 0, 20)); things.add(f.add(m)); return f; };
+  const published = () => { let n = 0; world.traverseVisible((o) => { const m = o as THREE.InstancedMesh; if (m.isInstancedMesh && m.geometry === leaf) n += copies(m); }); return n; }, grown = () => v.drawn()!.instanceCount / 2 - 1;
+  world.name = 'entity-world'; v.scene.add(world.add(things, pools.group)); (kind as { also?: unknown }).also = [{ of: 'scatter:made*', size: 0.5 }];
+  try {
+    pools.add('first', wood('first', 5)); pools.updateBounds(); v.run(); v.run(); assert.deepEqual([published(), grown()], [0, 5]);
+    for (let wait = 0; wait < 23; wait++) {   // whenever the scene was last asked
+      for (let i = 0; i < wait; i++) v.run(); const had = grown(), two = [wood(`a${wait}`, 3), wood(`b${wait}`, 4)];
+      for (let i = 0; i < 4; i++) { if (i === 1) { two.forEach((w) => pools.add(w.name, w)); pools.updateBounds(); } v.run(); assert.equal(published() + grown(), had + 7, `picture ${i}, ${wait} after the last`); }
+    }
+    v.undo();
+  } finally { delete (kind as { also?: unknown }).also; }
+});
+
+void test('a plant that is only scattered brings its shapes: no kind of its name stands there, it is one draw, and not on a phone', () => {
+  const v = view(0), world = new THREE.Group(), thing = new THREE.Group(), many = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), new THREE.MeshStandardMaterial(), 30), all = () => v.instancer.group.children.filter((o) => o.name === 'grown forms') as THREE.BatchedMesh[];
+  world.name = 'entity-world'; many.name = 'scatter:made-up'; many.userData.scatter = true; for (let i = 0; i < 30; i++) many.setMatrixAt(i, new THREE.Matrix4().makeTranslation(0, 0, 20 + i * 10)); const more = many.clone(); more.count = 2; thing.name = 'scatter wood'; v.scene.add(world.add(thing.add(many, more)));   // one drawing in two meshes
+  const own: GrownKind = { of: 'tall one', part: '*', variants: 3, lean: 2, stray: 0.05, size: 0.1, also: [{ of: 'scatter:made*', size: 1 }], shapes: [{ kind: 'sphere', at: [0, 2, 0], r: 1, color: '#5d8f3c' }, { kind: 'cyl', at: [0, 0.6, 0], r: 0.1, h: 1.2, color: '#6b4a30' }], rules: [{ from: { kind: 'sphere' }, as: 'foliage' }, { from: { kind: 'cyl' }, as: 'stem' }] };
+  const plants = (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants;
+  plants.kinds = []; v.run(); assert.equal(all().length, 0); assert.equal(copies(many), 30);   // a phone's list
+  plants.kinds = [own]; (v.ctx as { changed: boolean }).changed = true; v.run(); v.run();
+  assert.equal(all().length, 1); const m = all()[0]; assert.equal(m.instanceCount, 64); assert.equal(copies(many), 0); assert.equal(copies(more), 0);
+  const at = new THREE.Matrix4(), turned = new Set<string>(), forms = new Set<number>(); for (let i = 0; i < 64; i += 2) { m.getMatrixAt(i, at); turned.add(at.elements.slice(0, 11).map((x) => x.toFixed(4)).join()); forms.add(m.getGeometryIdAt(i)); } assert.equal(turned.size, 32, 'no two alike'); assert.ok(forms.size >= 3);
+  const calm = v.instancer.revision; for (let i = 0; i < 50; i++) v.run(); assert.equal(v.instancer.revision, calm);
+  v.undo(); assert.equal(copies(many), 30); assert.equal(all().length, 0);
+});
+
+void test('of a kind that stands in woods the far ones leave the big draw and are drawn as copies, each in its place and shade; near ones come back', () => {
+  const v = view(30), plants = (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants; plants.kinds = [{ ...kind, woods: true }];
+  const afar = () => v.instancer.group.children.filter((o): o is THREE.InstancedMesh => o.name === 'grown forms, far'), at = new THREE.Matrix4();
+  const big = () => { const m = v.drawn()!, xs = new Set<number>(); for (let i = 0; i < 60; i++) if (m.getVisibleAt(i)) { m.getMatrixAt(i, at); xs.add(Math.round(at.elements[12] / 10)); } return xs; };
+  const copied = () => afar().flatMap((m) => Array.from({ length: m.count }, (_, i) => { m.getMatrixAt(i, at); return Math.round(at.elements[12] / 10); }));
+  v.run(5000); assert.equal(big().size, 0, 'all are far'); assert.deepEqual(copied().sort((a, b) => a - b), [...Array(30).keys()]); assert.equal(afar().length, 2, 'one draw a form');
+  v.run(0); const near = big(), far = copied(); assert.ok(near.has(0) && !far.includes(0), 'the one before the eye has its leaves'); assert.ok(far.length > 0); assert.equal(near.size + far.length, 30); for (const x of far) assert.ok(!near.has(x), 'never drawn twice');
+  for (const m of [v.drawn()!, ...afar()]) assert.ok(m.renderOrder < 0, 'before the solid things behind it, or those are painted for nothing');
+  // the same place and shade in both draws
+  const m = v.drawn()!, big0 = new THREE.Matrix4(), one = new THREE.Color(), other = new THREE.Vector4(); m.getMatrixAt(0, big0); m.getColorAt(0, other as never); v.run(5000);
+  const hit = afar().some((f) => Array.from({ length: f.count }, (_, i) => i).some((i) => { f.getMatrixAt(i, at); f.getColorAt(i, one); return at.elements.every((e, k) => Math.abs(e - big0.elements[k]) < 1e-4) && Math.abs(one.r - other.x) + Math.abs(one.g - other.y) + Math.abs(one.b - other.z) < 1e-5; })); assert.ok(hit);
+  for (let i = 30; i < 90; i++) v.stand(i); v.run(5000); assert.equal(copied().length, 90, 'more than there was room for');
+  v.instancer.remove('k', 'e_3'); v.run(5000); assert.equal(copied().length, 89); v.undo(); assert.equal(afar().length, 0);
+});
+
+void test('of the far ones the page draws those it can see, and every other eye all of them', () => {
+  const v = view(30), plants = (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants; plants.kinds = [{ ...kind, woods: true }];
+  const camera = v.ctx.camera as THREE.PerspectiveCamera, sun = new THREE.OrthographicCamera(-500, 500, 500, -500, 0.1, 900), at = new THREE.Matrix4(), scene = v.scene;
+  const afar = () => v.instancer.group.children.filter((o): o is THREE.InstancedMesh => o.name === 'grown forms, far');
+  const by = (eye: THREE.Camera) => afar().flatMap((m) => { m.onBeforeRender(null!, scene, eye, m.geometry, m.material as THREE.Material, null!); const xs = Array.from({ length: m.count }, (_, i) => { m.getMatrixAt(i, at); return Math.round(at.elements[12] / 10); }); m.onAfterRender(null!, scene, eye, m.geometry, m.material as THREE.Material, null!); return xs; }).sort((a, b) => a - b);
+  const all = [...Array(30).keys()], from = (x: number, z: number, turn: number) => { camera.rotation.y = turn; v.run(x, z); };
+  from(5000, 0, Math.PI / 2); assert.deepEqual(by(camera), all, 'looking at them'); from(5000, 0, -Math.PI / 2); assert.deepEqual(by(camera), [], 'they are behind the eye');
+  assert.deepEqual(by(sun), all); assert.equal(afar().reduce((n, m) => n + m.count, 0), 30, 'at rest it holds all');
+  // across the row from far off: a part of it
+  from(0, 200, 0); const seen = by(camera), planes = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)), inside = all.filter((i) => planes.planes.slice(0, 4).every((p) => p.distanceToPoint(new THREE.Vector3(i * 10, 1, 0)) > 0));
+  assert.ok(inside.length > 5 && seen.length < 30, `${inside} ${seen}`); for (const i of inside) assert.ok(seen.includes(i), `${i} is in the picture`);
+  // a step to the side, as a walk makes it: never one missing
+  for (let x = -120; x < 400; x += 7) { from(x, 200, 0); const now = by(camera); for (const i of all) if (Math.abs(i * 10 - x) < 200 * Math.tan(THREE.MathUtils.degToRad(22.5)) * 1.8) assert.ok(now.includes(i), `${x}: ${i}`); }
+  camera.position.x += 5; camera.updateMatrixWorld(); assert.deepEqual(by(camera), all, 'the eye moved after they were sorted: all are drawn');
+  v.undo();
+});
+
+void test('while programs are linked the published plants stand; near and far come together after the last, whichever is first', async () => {
+  for (const order of [['grown, plain', 'grown, far'], ['grown, far', 'grown, plain']]) {
+    const asked = new Set<boolean>(), v = view(30), linked = new Set<string>(), wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms)); (v.ctx as { shot: boolean }).shot = false;
+    (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, woods: true }];
+    const release = setTextureRenderer({ compile: (o: THREE.Object3D) => { const m = o as unknown as { isBatchedMesh?: boolean; _colorsTexture: unknown }; if (m.isBatchedMesh) asked.add(!!m._colorsTexture); return new Set(); }, properties: { get: (m: THREE.Material) => ({ currentProgram: { isReady: () => linked.has(m.name) } }) } } as unknown as THREE.WebGLRenderer, v.scene, v.ctx.camera);
+    const shown = () => { v.run(0); const own = v.instancer.group.children.filter((o) => o.name.startsWith('grown forms')); return { published: copies(v.clay), near: own.filter((o) => o.name === 'grown forms').map((o) => o.visible), far: own.filter((o) => o.name === 'grown forms, far').map((o) => o.visible) }; };
+    try {
+      for (let i = 0; i < 2000 && !shown().far.length; i++) await wait(0);
+      const none = { published: 30, near: [false], far: [false, false] }; assert.deepEqual(shown(), none);
+      linked.add(order[0]); await wait(80); assert.deepEqual(shown(), none, `only "${order[0]}" is linked`);
+      assert.deepEqual([...asked], [true], 'its shades are there when its program is asked for');
+      const kept = v.instancer.revision; linked.add(order[1]); await wait(80); assert.deepEqual(shown(), { published: 0, near: [true], far: [true, true] });
+      assert.ok(v.instancer.revision > kept, 'the kept shadows are told'); shown(); const calm = v.instancer.revision; for (let i = 0; i < 30; i++) shown(); assert.equal(v.instancer.revision, calm);
+    } finally { release(); v.undo(); }
+  }
+});
+
+void test('no picture is without the plants when the near program is linked long before, for the first kind and a second', async () => {
+  const v = view(30), linked = new Set(['grown, plain']), wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms)), second = { ...def, name: 'later one' }; (v.ctx as { shot: boolean }).shot = false;
+  (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, woods: true }, { ...kind, of: 'later*', woods: true }];
+  const release = setTextureRenderer({ compile: () => new Set(), properties: { get: (m: THREE.Material) => ({ currentProgram: { isReady: () => linked.has(m.name) } }) } } as unknown as THREE.WebGLRenderer, v.scene, v.ctx.camera);
+  /** One picture: each kind is drawn, by its published part or by near and far together. */
+  const picture = (published: THREE.InstancedMesh[]) => { v.run(0); const own = v.instancer.group.children.filter((o) => o.name.startsWith('grown forms')), near = own.filter((o) => o.name === 'grown forms') as THREE.BatchedMesh[], far = own.filter((o) => o.name === 'grown forms, far'), gone = published.filter((m) => copies(m) === 0).length;
+    const shown = near.filter((m) => m.visible && m.instanceCount > 0).length, all = far.length / 2; assert.equal(shown, gone, 'as many kinds shown as published ones gone'); assert.equal(far.filter((m) => m.visible).length / 2, gone, 'and their far ones with them'); return all; };
+  try {
+    for (let i = 0; i < 2000 && picture([v.clay]) < 1; i++) await wait(1);
+    assert.equal(copies(v.clay), 30, 'the far program is not linked'); for (let i = 0; i < 5; i++) { await wait(10); picture([v.clay]); }
+    linked.add('grown, far'); await wait(80); picture([v.clay]); assert.equal(copies(v.clay), 0);
+    const proto = new THREE.Group(), m = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshStandardMaterial()); m.name = 'kit:ceramic:0 foliage'; proto.add(m); const had = new Set(v.instancer.group.children);
+    v.instancer.ensure('l', proto, second); for (let i = 0; i < 20; i++) v.instancer.set('l', `l_${i}`, new THREE.Vector3(i * 10, 0, 30), 0.3, 1);
+    const clay = v.instancer.group.children.find((o) => !had.has(o)) as THREE.InstancedMesh; assert.equal(copies(clay), 20);
+    for (let i = 0; i < 2000 && picture([v.clay, clay]) < 2; i++) await wait(1); await wait(80); picture([v.clay, clay]); assert.equal(copies(clay), 0);
+  } finally { release(); v.undo(); }
+});
+
+void test('a draw that broke off half way leaves no old count of the far ones behind', () => {
+  const v = view(24); (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, woods: true }];
+  const afar = () => v.instancer.group.children.filter((o): o is THREE.InstancedMesh => o.name === 'grown forms, far'), hook = (m: THREE.InstancedMesh) => m.onBeforeRender(null!, v.scene, v.ctx.camera, m.geometry, m.material as THREE.Material, null!);
+  for (let i = 20; i < 24; i++) v.instancer.remove('k', `e_${i}`); v.run(5000); for (const m of afar()) hook(m);   // and no second hook
+  for (let i = 20; i < 24; i++) v.stand(i); v.run(5000); for (const m of afar()) m.onBeforeShadow(...nothing as unknown as Parameters<THREE.Object3D['onBeforeShadow']>);
+  assert.equal(afar().reduce((n, m) => n + m.count, 0), 24); v.undo();
+});
+
+void test('a shadow map gets every plant from the one draw that stands still, and nothing moves there as one walks or turns', () => {
+  const v = view(30), plants = (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants; plants.kinds = [{ ...kind, woods: true }]; v.run(0);
+  const m = v.drawn()!, afar = () => v.instancer.group.children.filter((o): o is THREE.InstancedMesh => o.name === 'grown forms, far'), there = () => Array.from({ length: 60 }, (_, i) => m.getVisibleAt(i)).filter(Boolean).length;
+  const camera = v.ctx.camera as THREE.PerspectiveCamera, sun = new THREE.OrthographicCamera(-500, 500, 500, -500, 0.1, 900), scene = v.scene, version = () => (m as unknown as { _matricesTexture: THREE.Texture })._matricesTexture.version;
+  const cast = () => { m.onBeforeShadow({} as never, scene as never, camera, sun, m.geometry, new THREE.MeshDepthMaterial(), null!); const n = there(); m.onAfterShadow({} as never, scene as never, camera, sun, m.geometry, new THREE.MeshDepthMaterial(), null!); return n; };
+  const near = there(), still = version(); assert.ok(near > 0 && near < 60); assert.equal(cast(), 60, 'all cast'); assert.equal(there(), near, 'and the far ones are out of the draw again');
+  for (const f of afar()) assert.equal(f.castShadow, false, 'never twice');
+  const light = () => sortScene(v.scene).key, was = light();
+  for (let x = 0; x < 300; x += 20) { camera.rotation.y = x; v.run(x, 40); assert.equal(cast(), 60); assert.equal(light(), was, 'and the light from the ground is not drawn anew'); } assert.equal(version(), still, 'no plant moved');
+  v.stand(30); v.run(0); assert.notEqual(light(), was, 'one more is');
+  v.undo();
 });

@@ -65,11 +65,12 @@ export class Growth {
   }
 
   /** `rows` x `around` cells. `at(u, v)`: u 0..1 along the rows, v 0..1 around. `closed`: v = 1 meets v = 0, and their
-   *  normals agree. A row whose points all fall together is a tip. `phase`: 0..1, this part's own swing in the wind. */
-  grid(rows: number, around: number, closed: boolean, skin: Skin, phase: number, at: (u: number, v: number, p: Point) => void) {
+   *  normals agree. A row whose points all fall together is a tip. `phase`: 0..1, this part's own swing in the wind. `lit`: a blade
+   *  among very many, seen from both sides and lit as the mass it is part of, which faces this way. */
+  grid(rows: number, around: number, closed: boolean, skin: Skin, phase: number, at: (u: number, v: number, p: Point) => void, lit?: readonly [number, number, number]) {
     const first = this.points, wide = around + 1, count = (rows + 1) * wide, { to, p, unit } = this;
     this.points += count;
-    if (!to) { this.corners += rows * around * 6; return; }
+    if (!to) { this.corners += rows * around * (lit ? 12 : 6); return; }
     if (this.at.length < count * PER) this.at = new Float32Array(count * PER * 2);
     const a = this.at; p.cells = 0;
     const byte = (x: number) => Math.round(clamp(x) * 255), root = (x: number) => Math.round(Math.sqrt(clamp(x)) * 255), milli = (x: number) => Math.round(clamp(x, -32.767, 32.767) * 1000);
@@ -82,9 +83,15 @@ export class Growth {
       to.grain[q] = milli(p.along); to.grain[q + 1] = milli(p.cells ? p.across / 16 : p.across); to.grain[q + 2] = milli(p.y); to.grain[q + 3] = milli(phase);
       to.leaf[q] = byte(p.thin); to.leaf[q + 1] = byte(p.upper); to.leaf[q + 2] = byte(skin / 3); to.leaf[q + 3] = p.cells;
     }
+    const begun = this.corners;
     for (let i = 0; i < rows; i++) for (let j = 0; j < around; j++) {
       const q = i * wide + j;
       this.face(to.index, first, q, q + wide, q + 1); this.face(to.index, first, q + 1, q + wide, q + wide + 1);
+    }
+    if (lit) {
+      for (let c = begun, end = this.corners; c < end; c += 3) { to.index[this.corners++] = to.index[c]; to.index[this.corners++] = to.index[c + 2]; to.index[this.corners++] = to.index[c + 1]; }
+      for (let n = 0; n < count; n++) for (let k = 0; k < 3; k++) to.normal[(first + n) * 4 + k] = Math.round(lit[k] * 127);
+      return;
     }
     // one normal where v closes, and one for a whole tip
     const same = (x: number, y: number) => { const ox = x * PER + 3, oy = y * PER + 3; for (let k = 0; k < 3; k++) a[ox + k] = a[oy + k] = a[ox + k] + a[oy + k]; };
