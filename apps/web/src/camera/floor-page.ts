@@ -58,13 +58,16 @@ export class FloorPage {
     if (!s) return null;
     if (this.key !== choice.key) { this.leave(); this.key = choice.key; this.shots = new FloorShots(); }
     const signs = s.floor.signs, over = now - s.at > ON.gap;
+    // (nobody has it just now: it passes on, or it is over, and nothing new is asked until that is known)
+    if (this.made && !over && now - s.at > FLOOR.settled) return this.made.out;
     const shot = this.shots!.next(now, { holders: s.floor.holders, all: s.floor.all, members: s.on.members, pages: signs.map((x) => x.page), over }, talk, lastCutAt);
     if (!shot) return null;
-    const lead = shot.on === 'group' || !shot.lead ? choice.focus : shot.lead, at = scene?.members.includes(lead) ? scene.id : null, whole = shot.on === 'group';
-    const m = this.made;
+    const whole = shot.on === 'group', m = this.made;
+    // (the whole keeps whom it was taken on while the turns pass: with no group found it is a picture of one and who is round them)
+    const lead = !whole && shot.lead ? shot.lead : m?.shot === shot && s.on.members.includes(m.lead) ? m.lead : choice.focus, at = scene?.members.includes(lead) ? scene.id : null;
     if (m && m.shot === shot && m.scene === at && (whole ? at !== null || m.lead === lead : true)) return m.out;
     const beat: Beat = { kind: whole && at ? 'scene' : !whole && at ? 'member' : 'soul', lead: whole && at ? at : lead, wide: whole, scene: at, why: shot.why, scale: shot.scale, move: 'still', on: whole ? 'group' : shot.why === 'reaction' ? 'listener' : 'speaker',
-      ...(m?.shot !== shot && shot.why === 'angle' ? { fresh: true as const } : {}) };
+      ...(m?.shot !== shot ? { fresh: true as const } : {}) };
     this.made = { shot, scene: at, lead, out: { beat, sign: shot.on === 'sign' ? signs[shot.sign] ?? null : null } };
     return this.made.out;
   }

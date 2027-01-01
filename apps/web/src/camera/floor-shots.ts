@@ -11,17 +11,18 @@
 import { WholeLine } from './whole-line.ts';
 
 export const FLOOR = {
-  cut: 6, open: 7, close: 8,
+  /** (the spacing of the planner's own cuts, executor.ts `cutGap`: a picture asked sooner is not taken, and the floor would think it was) */
+  cut: 8, open: 8, close: 8,
   /** Somebody has it for so long before the camera goes to them (s): a word thrown in moves nothing. */
   settled: .5,
   /** A new page is looked at from so long after it came (the page hears of it up to 1.1 s before it is drawn), for so long, and is no longer news after `stale` (s). */
-  sign: { after: 1.6, lasts: 7, stale: 15, patience: 3 },
+  sign: { after: 1.6, lasts: 8, stale: 15, patience: 3 },
   /** A gesture counts as a reaction while it is so fresh (s); one is shown for `lasts`, and the next no sooner than `every`. */
-  react: { fresh: 3, lasts: 6, every: 25 },
+  react: { fresh: 3, lasts: 8, every: 25 },
   /** One face stands so long (s), then the whole for `whole` where it was not seen for `due`, else the same one from another side. */
-  stay: 22, whole: 7, due: 45,
+  stay: 22, whole: 8, due: 45,
   /** So many passes within `within` s are too quick to follow: the whole for `wide`, then who has it for `near` (s). */
-  quick: { passes: 4, within: 26, wide: 14, near: 7 },
+  quick: { passes: 4, within: 26, wide: 14, near: 8 },
   /** Several who perform: the whole, then each of them, so long (s); the whole again after so many. */
   perform: { whole: 11, each: 9, run: 3 },
 } as const;

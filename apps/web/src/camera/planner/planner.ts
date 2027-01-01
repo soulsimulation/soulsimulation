@@ -243,6 +243,8 @@ export class FollowPlanner {
   private same = false;
   /** #5708: this frame asks for a fresh shot, clearly unlike the view in hand, moved to (`SubjectIn.fresh`, with `direct`). */
   private fresh = false;
+  /** #10938: and by a cut (`SubjectIn.cut`). */
+  private sure = false;
   /** #5771: this frame's new lead is the scene on screen, one of its members, or Souls already in the picture (`direct`
    *  only): a new angle on what is shown, so the camera moves to it and never cuts. */
   private glide = false;
@@ -482,7 +484,7 @@ export class FollowPlanner {
   update(t: number, dt: number, input: SubjectIn, view: View): Pose {
     this.now = t;
     // C19: the scene this subject belongs to; a new one (or none) forgets the side of the last one's line
-    this.sceneIn = input.scene ?? null; this.direct = !!input.direct; this.same = this.direct && !!input.same; this.fresh = this.direct && !!input.fresh; this.near = this.direct && !!input.close; this.prefer = this.direct ? input.prefer ?? null : null; this.preferred = null; this.subjectKey = input.scene?.id ?? input.members[0]?.id ?? '';
+    this.sceneIn = input.scene ?? null; this.direct = !!input.direct; this.same = this.direct && !!input.same; this.fresh = this.direct && !!input.fresh; this.sure = this.fresh && !!input.cut; this.near = this.direct && !!input.close; this.prefer = this.direct ? input.prefer ?? null : null; this.preferred = null; this.subjectKey = input.scene?.id ?? input.members[0]?.id ?? '';
     // (#5771: the scene on screen stays the scene: a beat from it to one of its members, or back, is no change of scene)
     this.glide = this.direct && (this.same || this.fresh || (!!this.sceneIn && this.sceneIn.id === this.sceneId));
     if ((this.sceneIn?.id ?? null) !== this.sceneId) { this.sceneId = this.sceneIn?.id ?? null; this.sceneSide = 0; }
@@ -665,7 +667,7 @@ export class FollowPlanner {
     // a close is still far off when the shot is first seen, and a move out of one opens where the close stood, on the
     // side of the medium before it, and reads as that shot again)
     this.release();
-    const sharp = this.fresh && (this.near || (this.shot?.kind === 'close' && !!this.beforeClose)) && this.mayCut(t);
+    const sharp = this.sure ? this.rig.cuts.urgent(t) : this.fresh && (this.near || (this.shot?.kind === 'close' && !!this.beforeClose)) && this.mayCut(t);
     const far = Math.hypot(view.eye[0] - s.centre[0], view.eye[1] - s.centre[1], view.eye[2] - s.centre[2]);
     const glide = jumped && this.glide && !!this.shot && !sharp;
     this.abroad = this.direct && (!this.shot || (s.jumped && !this.same));

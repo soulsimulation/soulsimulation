@@ -261,6 +261,8 @@ export class BroadcastStage {
     const close = asked?.scale === 'C' && b.kind !== 'scene';
     if (close) input.close = true;
     if ((b.fresh || opens || close || this.signed) && b !== this.beat) input.fresh = true;
+    // (#10938: a floor's next picture is a cut: left to the planner's calm it lapsed, and the face of one stood while the turns passed on)
+    if (input.fresh) { if (held && b.fresh) input.cut = true; }
     else if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p))) input.same = true;
     // #6512: the trajectory asked of the planner (a walker's travelling shot, an arc round a still subject), and its answer
     const lead = input.members[0], doing = lead ? f.entities[lead.id]?.activity : null;
