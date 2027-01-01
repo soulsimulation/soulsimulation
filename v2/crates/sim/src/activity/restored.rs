@@ -9,7 +9,7 @@ impl Activities {
     /// ordinary leave, unless a node is under it (then it is only named); the others are restored. A node that does
     /// not read as an activity, and an activity of a kind with no entry, are left in the tree. Each of these is named
     /// in [`Activities::take_unrestored`]. A member whose link is not in the tree is dropped. No move is restored,
-    /// since none is stored.
+    /// since none is stored. One agreed to and not started waits for its members again (#8136).
     pub fn restore(
         header: Header,
         rules: Rules,
@@ -19,6 +19,7 @@ impl Activities {
     ) -> R<Activities> {
         let state = tree.to_state();
         let mut a = Activities::new(header, rules, state.next, kinds);
+        let mut agreed = Vec::new();
         for (id, n) in &state.nodes {
             // A kind already given a stand-in here (#7732) is still one with no entry.
             if !a.kinds.contains_key(&n.kind) || a.withdrawn.contains(&n.kind) {
@@ -94,6 +95,9 @@ impl Activities {
             if members_only && node.state == State::Started {
                 a.member_scopes.insert(*id);
             }
+            if node.state == State::Proposed && n.fields.get(&F_AGREED) == Some(&Value::Uint(1)) {
+                agreed.push(*id);
+            }
             if node.state == State::Started && !members_only {
                 let kind = &a.kinds[&n.kind];
                 // 0.135 R1: an activity whose roles' moves did not come back is over (a touch, a hold, and any kind
@@ -163,6 +167,7 @@ impl Activities {
                 },
             );
         }
+        a.agreed_before(agreed);
         let dancing = a.dancing();
         a.resumed = !dancing.is_empty();
         // #12188: what their members have begun since they dance is not in the log, so none is walked up to its partner.

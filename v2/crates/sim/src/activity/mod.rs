@@ -591,6 +591,9 @@ pub struct Activities {
     leaving: BTreeMap<Id, Leaving>,
     /// Offers still open or with pairs waiting (E8), and their bookkeeping.
     offers: offer::Offers,
+    /// Who an activity let go of, or left waiting without one who was not free, since [`Activities::begin_agreed`] last
+    /// ran (#8136); who a driver let go of, the controller knows.
+    freed: BTreeSet<Id>,
     /// Activities started since [`Activities::begin_moves`] last ran, whose roles' moves are still to be aimed.
     begun: Vec<Id>,
     /// Each dancing activity's first beat, µs (0.134 T3), and the members whose move was refused there, not tried
@@ -827,6 +830,7 @@ impl Activities {
             talking: BTreeMap::new(),
             leaving: BTreeMap::new(),
             offers: offer::Offers::default(),
+            freed: BTreeSet::new(),
             begun: Vec::new(),
             beats: BTreeMap::new(),
             stalled: BTreeSet::new(),
@@ -1503,7 +1507,7 @@ impl Activities {
 
     /// Whether an offer or a waiting pair stands for `a`: its own timers end it.
     fn timed_by_offer(&self, a: Id) -> bool {
-        self.offers.open.contains_key(&a) || self.offers.pairs.contains_key(&a)
+        self.offers.open.contains_key(&a) || self.pair_lapses(a)
     }
 
     /// Whether `a` (live as `l`) was not started by its expiry, `now`: it is joined and started no more. The one reading
@@ -1856,7 +1860,9 @@ impl Activities {
         self.unclaimed.remove(&activity);
         self.member_scopes.remove(&activity);
         self.offers.open.remove(&activity);
-        if self.offers.pairs.remove(&activity).is_some() {
+        if let Some(asker) = self.unpair(activity) {
+            // The asker's next one is no longer behind it.
+            self.freed.insert(asker);
             for q in self.offers.queues.values_mut() {
                 q.retain(|p| *p != activity);
             }
@@ -1871,8 +1877,15 @@ impl Activities {
         self.ending.remove(&activity);
         self.step.remove(&activity);
         self.begun.retain(|a| *a != activity);
-        self.holding.retain(|_, a| *a != activity);
-        self.talking.retain(|_, a| *a != activity);
+        for held in [&mut self.holding, &mut self.talking] {
+            held.retain(|body, a| {
+                let on = *a != activity;
+                if !on {
+                    self.freed.insert(*body);
+                }
+                on
+            });
+        }
         self.stalled.retain(|(a, _)| *a != activity);
         self.far.retain(|(a, _), _| *a != activity);
         self.own.retain(|(a, _)| *a != activity);
@@ -3258,9 +3271,12 @@ impl Activities {
         if let Some(d) = driver {
             let _ = c.release(body, d);
         }
+        // #8136: what waits for it is looked at again, and one not started that it leaves may begin without it.
+        self.freed.insert(body);
+        if let Some(l) = (self.live.get(&activity)).filter(|l| l.node.state == State::Proposed) {
+            self.freed.extend(l.node.members.iter().map(|m| m.body));
+        }
         let Some((n, record)) = instance.and_then(|n| moves.record(n).map(|r| (n, r))) else {
-            // Let go now: a pair accepted from its offer and waiting for this body starts (E8).
-            self.advance(tree, c, due, body, ask.at);
             return Ok(ask.at);
         };
         let bound = ask.at.saturating_add(within);

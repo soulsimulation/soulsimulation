@@ -15,8 +15,9 @@
 //!   first pair renewed to it. All of it is world time, fired on the world's ticks, never the wall clock.
 //! - **Accepting is joining**, an ordinary intent of the Soul asked ([`Activities::accept`]). Each acceptor makes a
 //!   pair with the asker, with its own expiry: the first one joins the offer's own node, each later one a new node.
-//!   Pairs are held in order of arrival; the one at the front starts when both its bodies are free: at once, or when
-//!   the pair before it is left.
+//!   Pairs are held in order of arrival; the one at the front starts when its bodies are free: at once, or by itself in
+//!   the tick after the last of them has come free, whatever held it ([`Activities::begin_agreed`], #8136). Its node says
+//!   that it was agreed to (`replica::activity::F_AGREED`), so it waits on over a restart.
 //! - **A kind that takes more than two** (`most`, 0.134 T3: a dance offered to several): the first accept makes the
 //!   pair as above, and each later one joins that same activity, taking its role's claims at once if it has started.
 //!   Each accept takes the role [`ActivityKind::next_role`] gives: a free place, the fewest members, then the kind's
@@ -57,13 +58,13 @@
 //!   giver keeps the thing. A Soul's own give is held to none of the three.
 //!
 //! Not here: lasting groups, a gesture at someone who did not join (E11), swapping and lending (E24's rest), the
-//! gateway's verbs for an accept and a decline (I7), charging an offer per body asked (I8), open offers across a
-//! restart.
+//! gateway's verbs for an accept and a decline (I7), charging an offer per body asked (I8), offers still open to
+//! answers across a restart.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use replica::activity::{
-    ALREADY, ActivityKind, F_EXPIRES, MEMBER, Member, Node, OFFER, OFFER_DECLINED, OFFER_LAPSED,
+    ALREADY, ActivityKind, F_AGREED, F_EXPIRES, MEMBER, Member, Node, OFFER, OFFER_DECLINED, OFFER_LAPSED,
     State,
 };
 use replica::effects::{Actor, Cause, Change, Refusal};
@@ -165,7 +166,9 @@ pub(super) struct Pair {
     soul: Id,
     intent: Id,
     expires: Micros,
-    timer: Id,
+    /// Its lapse. None for one a restart brought back ([`Activities::agreed_before`]): that one ends at its node's
+    /// expiry, as any activity no offer waits on.
+    timer: Option<Id>,
     sequence: u64,
 }
 
@@ -723,6 +726,14 @@ impl Activities {
                 to: at(expires),
                 by: None,
             });
+            if !worked {
+                changes.push(Change::Set {
+                    node: offer,
+                    field: F_AGREED,
+                    to: Value::Uint(1),
+                    by: None,
+                });
+            }
             (offer, node, changes)
         } else {
             let (pair, asker_link) = (minted(mint)?, minted(mint)?);
@@ -743,8 +754,12 @@ impl Activities {
                 ],
             };
             self.pair(&o.kind, &mut node);
+            let mut made = create(&self.rules, pair, &o.kind, o.place, o.audience, &node);
+            if let Change::Create { fields, .. } = &mut made {
+                fields.insert(F_AGREED, Value::Uint(1));
+            }
             let changes = vec![
-                create(&self.rules, pair, &o.kind, o.place, o.audience, &node),
+                made,
                 Change::Link {
                     link: asker_link,
                     ty: name(MEMBER),
@@ -823,7 +838,7 @@ impl Activities {
                 soul: ask.soul,
                 intent: ask.intent,
                 expires,
-                timer,
+                timer: Some(timer),
                 sequence,
             },
         );
@@ -972,11 +987,12 @@ impl Activities {
             // Its first pair, still waiting for a body held elsewhere, waits as long as the crew forms.
             if let Some(p) = self.offers.pairs.get_mut(&offer)
                 && to > p.expires
+                && let Some(timer) = p.timer
             {
-                due.cancel((p.expires, p.timer));
+                due.cancel((p.expires, timer));
                 due.set(Timer {
                     node: p.body,
-                    id: p.timer,
+                    id: timer,
                     due: to,
                     name: name(PAIR_TIMER),
                 })?;
@@ -1567,9 +1583,15 @@ impl Activities {
                     None => true,
                     Some(_) if self.started(pair) => true,
                     Some(p) => {
+                        // Asked by who said the first yes, or, once that one has left, by one still in it.
+                        let members = self.live.get(&pair).map(|l| &l.node.members[..]);
+                        let by = members.and_then(|ms| {
+                            (ms.iter().find(|m| m.soul == p.soul)).or_else(|| ms.first())
+                        });
+                        let (soul, intent) = by.map_or((p.soul, p.intent), |m| (m.soul, m.intent));
                         let ask = Ask {
-                            soul: p.soul,
-                            intent: p.intent,
+                            soul,
+                            intent,
                             at: now,
                         };
                         match self.start(tree, c, ask, pair) {
@@ -1588,12 +1610,103 @@ impl Activities {
                     q.pop_front();
                 }
                 self.offers.why.remove(&pair);
-                if let Some(p) = self.offers.pairs.remove(&pair) {
-                    self.offers.timers.remove(&p.timer);
-                    due.cancel((p.expires, p.timer));
+                if let Some(p) = self.offers.pairs.remove(&pair)
+                    && let Some(timer) = p.timer
+                {
+                    self.offers.timers.remove(&timer);
+                    due.cancel((p.expires, timer));
                 }
             }
         }
+    }
+
+    /// Whether `body` is in a pair that waits to start, or asked for one.
+    fn waited_for(&self, body: Id) -> bool {
+        self.offers.pairs.iter().any(|(pair, p)| {
+            p.asker == body
+                || (self.live.get(pair))
+                    .is_some_and(|l| l.node.members.iter().any(|m| m.body == body))
+        })
+    }
+
+    /// Whether somebody an agreed activity waits for has come free since [`Activities::begin_agreed`] last ran (#8136):
+    /// let go by any driver ([`Controller::take_freed`]) or by an activity. Nothing to look at while nobody has.
+    pub fn agreed_free(&self, c: &Controller) -> bool {
+        !self.offers.pairs.is_empty()
+            && (self.freed.iter().chain(c.freed())).any(|b| self.waited_for(*b))
+    }
+
+    /// Nobody waits for any of those who have come free: they are forgotten.
+    pub fn none_waited(&mut self, c: &mut Controller) {
+        self.freed.clear();
+        c.take_freed();
+    }
+
+    /// Looks again at every agreed activity that waits for somebody who has come free since this last ran, and starts
+    /// each whose members are all free now (#8136). The one place that answers a body's coming free, however it did: an
+    /// activity left (with a move running, once that has ended), ended or taken away, an act of its own over. The world
+    /// asks once a tick, after the tick's leaves and ends: one taken out of several activities at once is out of all of
+    /// them by then, and begins none.
+    pub fn begin_agreed(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        due: &mut DueList,
+        now: Micros,
+    ) {
+        let mut freed = std::mem::take(&mut self.freed);
+        freed.extend(c.take_freed());
+        if self.offers.pairs.is_empty() {
+            return;
+        }
+        for body in freed {
+            self.advance(tree, c, due, body, now);
+        }
+        // What a start that was refused had taken and let go again frees nobody.
+        c.take_freed();
+    }
+
+    /// #8136: the activities of `agreed`, read from a checkpoint and not started, wait again for their members to be
+    /// free, in the order of their first yes, and are looked at with the first [`Activities::begin_agreed`]. Their offers
+    /// are not restored: nobody more says yes, and each ends at its own expiry ([`Activities::expire`]).
+    pub(super) fn agreed_before(&mut self, agreed: Vec<Id>) {
+        let mut pairs = Vec::new();
+        for pair in agreed {
+            let Some(node) = self.live.get(&pair).map(|l| &l.node) else {
+                continue;
+            };
+            let Some(asker) = node.members.first() else {
+                continue;
+            };
+            let yes = node.members.get(1).unwrap_or(asker);
+            let p = Pair {
+                offer: pair,
+                asker: asker.body,
+                body: yes.body,
+                soul: yes.soul,
+                intent: yes.intent,
+                expires: node.expires,
+                timer: None,
+                sequence: 0,
+            };
+            pairs.push((yes.link, pair, p));
+        }
+        pairs.sort_by_key(|(link, pair, _)| (*link, *pair));
+        for (_, pair, p) in pairs {
+            self.freed.insert(p.asker);
+            self.offers.queues.entry(p.asker).or_default().push_back(pair);
+            self.offers.pairs.insert(pair, p);
+        }
+    }
+
+    /// `pair` waits no more: who asked for it, if it did.
+    pub(super) fn unpair(&mut self, pair: Id) -> Option<Id> {
+        self.offers.pairs.remove(&pair).map(|p| p.asker)
+    }
+
+    /// Whether a waiting pair stands for `a` with a lapse of its own: not one a restart brought back.
+    pub(super) fn pair_lapses(&self, a: Id) -> bool {
+        (self.offers.pairs.get(&a)).is_some_and(|p| p.timer.is_some())
     }
 }
 

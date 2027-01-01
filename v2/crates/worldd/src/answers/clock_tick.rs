@@ -989,6 +989,9 @@ impl Clock {
             && self.away.next_due().is_none()
             // #7320: a withdrawn kind's live activity is let go before the world sleeps.
             && self.engine.as_ref().is_none_or(|e| !e.withdrawing())
+            // #8136: nor before an activity that waited for somebody now free has been looked at.
+            && (self.engine.as_ref().zip(self.bodies.as_ref()))
+                .is_none_or(|(e, b)| !e.agreed_free(&b.runner.controller))
             // #4932: nor while anything is driven: it looks where it goes at every tick.
             && self.engine.as_ref().is_none_or(|e| !e.driving())
             && self.bodies.as_ref().is_none_or(|b| !b.slots.any_put_down())

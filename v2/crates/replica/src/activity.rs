@@ -74,10 +74,15 @@ pub const F_RIDES: u64 = 15;
 /// 5, [`F_PAIRS`]'s, and a crew with a kept hold read as an activity whose pairs are not a list, and was dropped at a
 /// restart).
 pub const F_KEPT: u64 = 153;
-/// The field numbers an activity's node keeps for itself here, each once ([`Node::fields`], [`F_RIDES`], [`F_KEPT`]);
+/// That its members agreed to it (#8136): it was offered and somebody said yes, so it begins by itself once they are all
+/// free; 1, and absent for one that was proposed, which a member starts. Written with the first yes and kept on the
+/// node, so a restart knows what it waits for.
+pub const F_AGREED: u64 = 180;
+/// The field numbers an activity's node keeps for itself here, each once ([`Node::fields`], [`F_RIDES`], [`F_KEPT`],
+/// [`F_AGREED`]);
 /// `sim::activity` lists the ones its runners add.
-pub const NODE_FIELDS: [u64; 7] = [
-    F_REVISION, F_STATE, F_EXPIRES, F_MEMBERS, F_PAIRS, F_RIDES, F_KEPT,
+pub const NODE_FIELDS: [u64; 8] = [
+    F_REVISION, F_STATE, F_EXPIRES, F_MEMBERS, F_PAIRS, F_RIDES, F_KEPT, F_AGREED,
 ];
 
 /// A join's place that takes any free place (#5372): the role [`ActivityKind::next_role`] gives. A name, as

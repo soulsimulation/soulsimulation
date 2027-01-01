@@ -391,7 +391,8 @@ impl World {
     fn leave(&mut self, who: usize, act: Id, at: Micros) -> Micros {
         let ask = self.ask(who, at);
         let body = self.bodies[who];
-        self.acts
+        let free = self
+            .acts
             .leave(
                 &mut self.tree,
                 &mut self.c,
@@ -402,7 +403,21 @@ impl World {
                 body,
                 act,
             )
-            .expect("a leave is always accepted")
+            .expect("a leave is always accepted");
+        self.looks(at);
+        free
+    }
+
+    /// What the world asks once a tick (#8136): whether it had anything to look at.
+    fn looks(&mut self, now: Micros) -> bool {
+        let any = self.acts.agreed_free(&self.c);
+        if any {
+            self.acts
+                .begin_agreed(&mut self.tree, &mut self.c, &mut self.due, now);
+        } else {
+            self.acts.none_waited(&mut self.c);
+        }
+        any
     }
 
     /// Runs every timer due before `before`: leaves first, then moves; then the activities settle.
@@ -420,6 +435,7 @@ impl World {
             }
             let refused = self.acts.settle(&mut self.c, &self.moves, &mut self.due);
             assert!(refused.is_empty(), "{refused:?}");
+            self.looks(t.due);
         }
         let_go
     }
@@ -1347,6 +1363,7 @@ fn g3_places_on_one_node_only_and_never_from_far_away() {
 }
 
 /// E8 (#2779): offers, accepted, declined and lapsed, on this file's world.
+mod agreed;
 mod call;
 mod give;
 mod newer;

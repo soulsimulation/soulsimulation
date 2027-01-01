@@ -133,6 +133,16 @@ impl Engine {
                 self.begin_moves(tr, c, now);
             }
         }
+        // #8136: what some have agreed to begins once the last of them is free, whatever let go of them: looked at here,
+        // after this tick's leaves and ends, and only when somebody it waits for has come free.
+        if self.activities.agreed_free(c) {
+            let tr = tree.get_or_insert_with(|| live.frozen());
+            self.activities.next = tr.next();
+            self.activities.begin_agreed(tr, c, &mut self.due, now);
+            self.begin_moves(tr, c, now);
+        } else {
+            self.activities.none_waited(c);
+        }
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
         // #9464: all are held at the first tick, and one is set down a tick, the first at once: each tick is saved
         // before the next begins, so a start cut short leaves less for the one after it.
