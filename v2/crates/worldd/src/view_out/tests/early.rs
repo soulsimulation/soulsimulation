@@ -207,6 +207,34 @@ fn an_edit_is_told_at_once_with_the_rows_its_part_then_holds() {
     assert!(w.bytes().is_none());
 }
 
+/// The sky and the weather stand on the world's root, whose change makes the part whole.
+#[test]
+fn what_an_edit_changes_of_the_whole_world_is_told_too() {
+    let mut w = World::new("root");
+    let zone = w.h.zone;
+    let e = changes(w.seq, zone, set(zone, 41, Value::Uint(7)));
+    w.edit(1, zone, e);
+    let (_, part, _, rows) = w.now().expect("told before its part");
+    assert_eq!(rows.keys().copied().collect::<Vec<_>>(), [zone]);
+    // with a thing placed in the same half second
+    let e = w.create(10);
+    w.edit(2, id(10), e);
+    let (_, again, _, both) = w.now().unwrap();
+    assert_eq!((again, both.len()), (part, 2));
+    w.cut();
+    for (id, row) in &both {
+        assert!(row.is_some() && *row == w.row(*id), "as the part has it");
+    }
+    // what takes it back is told too: an effect of theirs that an earlier one caused
+    let mut e = changes(w.seq, zone, set(zone, 41, Value::Uint(8)));
+    (e.envelope.actor, e.envelope.cause) = (creator(1), Cause::Effect(3));
+    w.push(vec![e]);
+    let undone = w.now().unwrap().3;
+    assert!(undone[&zone].is_some() && undone[&zone] != both[&zone]);
+    w.cut();
+    assert_eq!(undone[&zone], w.row(zone));
+}
+
 #[test]
 fn an_undo_right_after_the_edit_is_told_too() {
     let mut w = World::new("undo");
