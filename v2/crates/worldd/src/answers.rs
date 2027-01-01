@@ -1477,6 +1477,16 @@ impl GroundWrites {
     }
 }
 
+/// One whom a part would shut in, as the world has it go clear of it ([`PartMaps::leads_out`]).
+pub(crate) struct LedOut {
+    pub(crate) body: Id,
+    /// The floor it is on, and where.
+    pub(crate) from: (Id, Vec3),
+    /// Where it goes, if there is such a place.
+    pub(crate) to: Option<(Id, Vec3)>,
+    pub(crate) how: crate::bodies::Out,
+}
+
 /// A crew's seating made ready off the clock (0.135 A2): the walkers' maps prepared from it, and G2's guard on it with
 /// the Souls' bodies of the copy it was judged on (BUILDSAFE: no Soul buried, cut off or in a part's way).
 pub struct PartMaps {
@@ -1501,6 +1511,81 @@ impl PartMaps {
         classes: &BTreeMap<Id, replica::kinds::sizes::Size>,
     ) -> Result<Vec<replica::edit::Unsafe>, sim::edit::safety::Unchecked> {
         sim::edit::safety::judge_by_class(&self.guard, &self.class_guards, classes, bodies)
+    }
+
+    /// The bodies, none of whom the guard judges, to whom the part would leave no way out, each once: who sits or lies in a
+    /// place by where it would get up ([`sim::edit::safety::Guard::loses_way`]).
+    fn shuts_in(&self, b: &Bodies) -> Vec<sim::edit::safety::Who> {
+        let classes = b.classes();
+        let mut seen = BTreeSet::new();
+        let mut bodies = buildsafe::moving(b);
+        bodies.retain(|w| {
+            let guard = self.guard_of(classes.get(&w.body).copied());
+            self.holders.contains(&w.body)
+                && guard.is_some_and(|g| g.loses_way(w))
+                && seen.insert(w.body)
+        });
+        bodies
+    }
+
+    /// The guard of a body's class, the standard one where none is said.
+    fn guard_of(
+        &self,
+        size: Option<replica::kinds::sizes::Size>,
+    ) -> Option<&sim::edit::safety::Guard> {
+        match size {
+            None | Some(replica::kinds::sizes::Size::Standard) => Some(&self.guard),
+            Some(size) => self.class_guards.get(&size),
+        }
+    }
+
+    /// Has each of `shut` go to a place from which there is a way out once the part is in ([`Bodies::goes_out`]), or with
+    /// `now` carried there at once, but for one who sits or lies in a place, who gets up first. One search for all on one
+    /// floor: whoever comes after the first looks about that one's place. Each with where it is, where it goes, and how.
+    fn leads_out(
+        &self,
+        b: &mut Bodies,
+        shut: &[sim::edit::safety::Who],
+        now: bool,
+        leave: &mut dyn FnMut(&mut Bodies, Id) -> bool,
+    ) -> Vec<LedOut> {
+        let classes = b.classes();
+        let mut found: BTreeMap<Id, (Id, Vec3)> = BTreeMap::new();
+        let mut taken: Vec<(Id, Vec3)> = Vec::new();
+        let mut out = Vec::new();
+        for w in shut {
+            let guard = self.guard_of(classes.get(&w.body).copied());
+            let open = |node: Id, p: Vec3| guard.is_some_and(|g| g.stands_free(node, p, w.has));
+            let Some(from) = buildsafe::body_at(&b.town.tree, w) else {
+                continue;
+            };
+            let carry = now && !b.in_place(w.body);
+            // Who goes already has its place.
+            let goes = !carry && b.on_its_way(w.body);
+            let first = found.get(&from.0).copied().unwrap_or(from);
+            let to = (!goes).then(|| b.place_out(w.body, first, &taken, &open));
+            let to = to.flatten();
+            let how = match to {
+                None if goes => crate::bodies::Out::Goes,
+                None => crate::bodies::Out::Stays,
+                Some(to) if carry => match b.carries_out(w.body, to) {
+                    true => crate::bodies::Out::Carried,
+                    false => crate::bodies::Out::Stays,
+                },
+                Some(to) => b.goes_out(w.body, to, leave),
+            };
+            if let Some(to) = to {
+                found.entry(from.0).or_insert(to);
+                taken.push(to);
+            }
+            out.push(LedOut {
+                body: w.body,
+                from,
+                to,
+                how,
+            });
+        }
+        out
     }
 
     /// [`PartMaps::judge`] at the commit: refused by the first unsafe body, or `edit.class-unchecked` for a body whose

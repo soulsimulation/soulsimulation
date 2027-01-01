@@ -2907,8 +2907,10 @@ impl Ladder {
             };
             // One beside the walker's next stretch of way can stand off the straight line to its end, or behind it
             // (#9142): where a way goes round a corner, that line is not where it walks.
-            let next =
-                (turns.map(|to| (p, to))).filter(|&next| !blocks && on_the_way(sp, next).is_some());
+            // Where nothing turns it is that line, which is asked below.
+            let next = (turns.filter(|to| !blocks && (to.x, to.z) != (line.1.x, line.1.z)))
+                .map(|to| (p, to))
+                .filter(|&next| on_the_way(sp, next).is_some());
             let placed = reads.placed.get_or_insert_with(|| {
                 let mut by = PlacesByNode::new();
                 // A body the world is carrying (stepped aside a tick before, #6040) by where it lands.

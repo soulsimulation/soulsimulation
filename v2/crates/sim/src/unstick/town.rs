@@ -18,6 +18,55 @@ fn dist2(a: Vec3, b: Vec3) -> i128 {
     d(a.x, b.x) + d(a.y, b.y) + d(a.z, b.z)
 }
 
+impl Town {
+    /// [`Unstick::out_to`] among the points that `also` keeps, which `straight` asks for a clean line to, too.
+    pub fn out_where(
+        &self,
+        body: Id,
+        node: Id,
+        at: Vec3,
+        taken: &[(Vec3, i64)],
+        straight: bool,
+        also: &dyn Fn(Vec3) -> bool,
+    ) -> Option<Vec3> {
+        let size = self.size_of(body);
+        let s = self.surfaces_for(size)?.get(&node)?;
+        let build = Build {
+            size,
+            ..Build::STANDARD
+        };
+        let open = |p: Vec3| !Floors::sealed(self, node, p, build) && also(p);
+        let stands = |p: Vec3| s.holds([p.x, p.z]);
+        let ok = |p: Vec3| {
+            super::clear_of(p, taken)
+                && open(p)
+                && (!straight || super::leaves_only(at, p, &stands))
+        };
+        if let Some((_, p)) = s.nearest_where(at, &open)
+            && ok(p)
+        {
+            return Some(p);
+        }
+        let near: Vec<&(Vec3, i64)> = taken
+            .iter()
+            .filter(|(p, apart)| super::len(*p, at) <= OUT_SEARCH + apart)
+            .collect();
+        let apart = near.iter().map(|t| t.1).max().unwrap_or(0);
+        let points: Vec<[i64; 2]> = near.iter().map(|(p, _)| [p.x, p.z]).collect();
+        let point = |q: [i64; 2]| Vec3::new(q[0], at.y, q[1]);
+        crate::slots::clear_spot_where(
+            s,
+            [at.x, at.z],
+            &points,
+            apart,
+            OUT_STEP,
+            OUT_SEARCH,
+            &|q| ok(point(q)),
+        )
+        .map(point)
+    }
+}
+
 impl Unstick for Town {
     fn moved(&self, link: Id) -> Option<Micros> {
         let l = self.buildings.iter().find_map(|b| b.link(link))?;
@@ -69,38 +118,7 @@ impl Unstick for Town {
     /// (`slots::clear_spot_where`, as a restart's placing searches), each body of `taken` kept by the widest pair's
     /// distance among them.
     fn out_to(&self, body: Id, node: Id, at: Vec3, taken: &[(Vec3, i64)]) -> Option<Vec3> {
-        let size = self.size_of(body);
-        let s = self.surfaces_for(size)?.get(&node)?;
-        let build = Build {
-            size,
-            ..Build::STANDARD
-        };
-        let open = |p: Vec3| !Floors::sealed(self, node, p, build);
-        let stands = |p: Vec3| s.holds([p.x, p.z]);
-        let ok =
-            |p: Vec3| super::clear_of(p, taken) && open(p) && super::leaves_only(at, p, &stands);
-        if let Some((_, p)) = s.nearest_where(at, &open)
-            && ok(p)
-        {
-            return Some(p);
-        }
-        let near: Vec<&(Vec3, i64)> = taken
-            .iter()
-            .filter(|(p, apart)| super::len(*p, at) <= OUT_SEARCH + apart)
-            .collect();
-        let apart = near.iter().map(|t| t.1).max().unwrap_or(0);
-        let points: Vec<[i64; 2]> = near.iter().map(|(p, _)| [p.x, p.z]).collect();
-        let point = |q: [i64; 2]| Vec3::new(q[0], at.y, q[1]);
-        crate::slots::clear_spot_where(
-            s,
-            [at.x, at.z],
-            &points,
-            apart,
-            OUT_STEP,
-            OUT_SEARCH,
-            &|q| ok(point(q)),
-        )
-        .map(point)
+        self.out_where(body, node, at, taken, true, &|_| true)
     }
 
     fn steps(&self, node: Id, at: Vec3, within: i64) -> Vec<[(Vec3, Vec3); 2]> {

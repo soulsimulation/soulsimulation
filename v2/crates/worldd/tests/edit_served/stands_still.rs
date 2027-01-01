@@ -3,7 +3,7 @@
 use super::member_bay::pinned;
 use super::member_storeys::lies;
 use super::parts_anywhere::{
-    Beside, Came, Crew, FORCED, PLANS, SHADE, USUAL, goes_up_beside, somewhere,
+    At, Beside, Came, Crew, FORCED, PLANS, SHADE, USUAL, goes_up_beside, somewhere,
 };
 use replica::rules::json::Value as J;
 use std::path::Path;
@@ -117,14 +117,218 @@ fn a_deck_goes_up_where_people_and_stools_stand_for_good() {
         ..Beside::default()
     };
     let lay = somewhere(plan, 5);
+    let came = goes_up_beside("still-pen", plan, &lay, &crew, &beside, usize::MAX);
+    done(&came);
+    // The crew goes on between two tries of the world: who is in there at the second is led out from the beginning.
+    assert_eq!(came.unwarned, 0, "moved without a word before: {came:?}");
+}
+
+/// One who sits in there and takes the seat again each time is out of it all the same when the part goes in, also where
+/// the crew goes on between two tries of the world.
+#[test]
+fn nobody_who_sits_down_again_is_shut_in() {
+    let plan = PLANS[1];
+    let crew = Crew::of(vec![USUAL; 4]);
+    // The first is the seat, inside; the others stand close about the frames, open to the west.
+    let stools = [
+        (300, 0),
+        (1_500, -1_400),
+        (1_500, -700),
+        (1_500, 0),
+        (1_500, 700),
+        (1_500, 1_400),
+        (-1_500, -1_400),
+        (-1_500, 1_400),
+        (1_000, -1_750),
+        (1_000, 1_750),
+        (-1_000, -1_750),
+        (-1_000, 1_750),
+    ]
+    .map(|(x, z)| ("eden:stool", (x, z, 0)));
+    let beside = Beside {
+        things: stools.to_vec(),
+        souls: vec![(-3_000, -4_000), (0, 1_448), (0, -1_448)],
+        at: At::Sits,
+        insists: true,
+        until: Some(330),
+        ..Beside::default()
+    };
+    let lay = somewhere(plan, 5);
     done(&goes_up_beside(
-        "still-pen",
+        "still-sits-again",
         plan,
         &lay,
         &crew,
         &beside,
         usize::MAX,
     ));
+}
+
+/// Who stands inside what the world puts up is led out of it first (#9142): a storey's frames and beams close round
+/// where two stand, and a minute and a bit later both walk away over open ground.
+#[test]
+fn nobody_is_shut_in_by_what_the_world_puts_up() {
+    let plan = PLANS[2];
+    let beside = Beside {
+        souls: vec![(0, 1_448), (0, -1_448)],
+        until: Some(75),
+        ..Beside::default()
+    };
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
+    let slots = entry.get("slots").and_then(J::obj).unwrap();
+    let lay: Vec<_> = slots.iter().map(|(l, _)| (l.clone(), lies(l))).collect();
+    let crew = Crew::of(vec![USUAL]);
+    let came = goes_up_beside("still-shut", plan, &lay, &crew, &beside, 12);
+    assert!(came.set >= 12 && forced(&came) >= 6, "{came:?}");
+}
+
+/// The stools of a ring whose one gap is where a leg of the shade's first bent comes to stand.
+const RING: [(i64, i64); 7] = [
+    (-146, -1_680),
+    (480, -1_310),
+    (660, -606),
+    (290, 20),
+    (-414, 200),
+    (-1_040, -170),
+    (-1_220, -874),
+];
+/// The middle of it.
+const INSIDE: (i64, i64) = (-280, -740);
+
+/// Who is `beside` a timber shade that the world puts up, among `stools` round them, walks away afterwards.
+fn leaves_the_shade(tag: &str, stools: &[(i64, i64)], beside: Beside<'_>) {
+    let things = stools.iter().map(|(x, z)| ("eden:stool", (*x, *z, 0)));
+    let beside = Beside {
+        things: things.collect(),
+        until: Some(100),
+        ..beside
+    };
+    let lay = somewhere(SHADE, 5);
+    let crew = Crew::of(vec![USUAL]);
+    done(&goes_up_beside(
+        tag,
+        SHADE,
+        &lay,
+        &crew,
+        &beside,
+        usize::MAX,
+    ));
+}
+
+/// So with a timber shade, for one who stands there, one at something of their own, and one who goes back in each time.
+#[test]
+fn nobody_is_shut_in_by_a_shade_the_world_puts_up() {
+    for (tag, at, back) in [
+        ("still-ring", At::Nothing, false),
+        ("still-ring-yoga", At::Yoga, false),
+        ("still-ring-back", At::Nothing, true),
+    ] {
+        let beside = Beside {
+            souls: vec![INSIDE],
+            at,
+            back,
+            ..Beside::default()
+        };
+        leaves_the_shade(tag, &RING, beside);
+    }
+}
+
+/// Who sits on a stool in there gets up and goes out first.
+#[test]
+fn nobody_who_sits_is_shut_in() {
+    let mut stools = vec![(-180, -600)];
+    stools.extend(RING);
+    let beside = Beside {
+        souls: vec![(-3_000, -4_000)],
+        at: At::Sits,
+        ..Beside::default()
+    };
+    leaves_the_shade("still-ring-sits", &stools, beside);
+}
+
+/// The way out goes round a corner: it is walked as any way is.
+#[test]
+fn nobody_is_shut_in_round_a_corner() {
+    let stools = [
+        (-1_220, -874),
+        (-817, -338),
+        (-414, 200),
+        (-11, 737),
+        (525, 334),
+        (1_062, -68),
+        (1_600, -472),
+        (2_137, -874),
+        (2_673, -1_277),
+        (2_271, -1_814),
+        (1_868, -2_351),
+        (-146, -1_680),
+        (256, -1_143),
+        (794, -1_546),
+        (1_331, -1_949),
+    ];
+    let beside = Beside {
+        souls: vec![(1_734, -1_411)],
+        ..Beside::default()
+    };
+    leaves_the_shade("still-corner", &stools, beside);
+}
+
+/// Two hand in hand, and five at once, inside what the world puts up.
+#[test]
+fn nobody_of_several_is_shut_in() {
+    let plan = PLANS[2];
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
+    let slots = entry.get("slots").and_then(J::obj).unwrap();
+    let lay: Vec<_> = slots.iter().map(|(l, _)| (l.clone(), lies(l))).collect();
+    let five = vec![
+        (0, 1_448),
+        (0, -1_448),
+        (700, 1_448),
+        (-700, -1_448),
+        (0, 0),
+    ];
+    for (tag, at, souls) in [
+        (
+            "still-hands",
+            At::HandInHand,
+            vec![(-300, -1_448), (400, -1_448)],
+        ),
+        ("still-five", At::Nothing, five),
+    ] {
+        let beside = Beside {
+            souls,
+            at,
+            until: Some(100),
+            ..Beside::default()
+        };
+        let crew = Crew::of(vec![USUAL]);
+        let came = goes_up_beside(tag, plan, &lay, &crew, &beside, 12);
+        assert!(came.set >= 12 && forced(&came) >= 6, "{came:?}");
+    }
+}
+
+/// Four who can carry stand inside from the start, and take part: what they hold goes in round them, and each walks away
+/// from it when all of it stands.
+#[test]
+fn nobody_who_carries_is_shut_in() {
+    let plan = PLANS[2];
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
+    let slots = entry.get("slots").and_then(J::obj).unwrap();
+    let lay: Vec<_> = slots.iter().map(|(l, _)| (l.clone(), lies(l))).collect();
+    let crew = Crew {
+        from: vec![(0, 1_448), (0, -1_448), (700, 1_448), (-700, -1_448)],
+        ..Crew::of(vec![USUAL; 4])
+    };
+    let beside = Beside {
+        walk_off: true,
+        ..Beside::default()
+    };
+    let came = goes_up_beside("still-carry", plan, &lay, &crew, &beside, usize::MAX);
+    done(&came);
+    assert!(came.lifted > 0 && forced(&came) > 0, "{came:?}");
 }
 
 /// A deck comes down with a stranger on the ground under it.

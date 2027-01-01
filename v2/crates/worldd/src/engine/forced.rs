@@ -12,8 +12,10 @@
 //!   down with it. A part that would not stay by itself is moved together with those that hold it ([`Structure::check`]
 //!   judges the whole of it, as it judges every seating), so nothing hangs afterwards.
 //! - **How.** One commit, as any other take or seating ([`crate::assembly::Step::Forced`]): the same transfers, joints and
-//!   origins, through the walkers' maps. No body holds it up. Who stands where a part comes to be is walked to the nearest
-//!   free place by the rule that takes any body off lost ground.
+//!   origins, through the walkers' maps. No body holds it up for long. Who would be shut in by a part, or stands where it
+//!   goes, goes clear of it first, as on a walk of its own: who sits gets up, who is at an act ends it. Whoever can't
+//!   walk, or is still in there after [`SHUTS`], is carried out over what lies between as the part goes in ([`Shut`]), so
+//!   the step is done and nobody is inside.
 //!   Who stands on a part that is to be moved is carried down beside the build first ([`crate::bodies::Bodies::carries_off`]),
 //!   and the step is done once they are off it.
 //! - **Then** the crews that had a hand in it hold nothing and have nothing to do, and their members leave them as after any
@@ -46,6 +48,9 @@ const AGAIN: Micros = 1_000_000;
 const LATER: Micros = 5_000_000;
 /// How long an answer is waited for that is neither in the checker's line nor with its thread, µs.
 const LOST: Micros = 20_000_000;
+/// How long a part waits for those it would shut in, who walk clear of it first, µs; and as long again for one who can't
+/// be carried just then, on its way across a link or getting up.
+const SHUTS: Micros = 20_000_000;
 /// How far apart the rings of places are that a part may come to lie at, µm, and how many there are.
 const RING: i64 = 600_000;
 const RINGS: i64 = 60;
@@ -72,6 +77,9 @@ struct Going {
     ground: Id,
 }
 
+/// Which step it is: the parts it moves and the places it fills.
+type Moves = (Vec<Id>, Vec<u64>);
+
 /// How a build gets on.
 pub(in crate::engine) struct Pace {
     /// How many of its places are filled, and since when.
@@ -84,6 +92,20 @@ pub(in crate::engine) struct Pace {
     /// How many tries in a row were refused, and when the next is.
     tries: usize,
     next: Micros,
+    /// The step that would shut somebody in and since when, and whether the last try waits for them. Forgotten once the
+    /// build goes on by itself: who is in there at the next try is led out from the beginning.
+    shuts: Option<(Moves, Micros)>,
+    goes: bool,
+}
+
+/// How a step waits for those it would shut in ([`Engine::waits_for_shut`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shut {
+    /// They walk out.
+    Walk,
+    /// They are carried out as it is done: it waits only for one who can't be.
+    Carry,
+    Never,
 }
 
 impl Pace {
@@ -96,6 +118,8 @@ impl Pace {
             going: None,
             tries: 0,
             next: now,
+            shuts: None,
+            goes: false,
         }
     }
 
@@ -117,7 +141,11 @@ impl Pace {
                 }
             }
         }
-        now - self.still >= LONG || now - self.changed >= MOST
+        let due = now - self.still >= LONG || now - self.changed >= MOST;
+        if !due {
+            self.shuts = None;
+        }
+        due
     }
 
     /// Whether a step may be sent now.
@@ -915,7 +943,9 @@ impl Engine {
             return;
         };
         if !written {
-            pace.tries += 1;
+            // The same step again for those who go clear of it.
+            let goes = std::mem::take(&mut pace.goes);
+            pace.tries += usize::from(!goes);
             pace.next = now + AGAIN;
             return;
         }
@@ -965,6 +995,92 @@ impl Engine {
             eprintln!("worldd: a step done for {} was not said: {r}", show(build));
         }
         self.collect(None);
+    }
+
+    /// Whether the step for `build` would shut in `some`: with nobody in there, what it waited for before is over.
+    pub(crate) fn shuts_some(&mut self, build: Id, some: bool) -> bool {
+        if let Some(pace) = self.forcing.get_mut(&build).filter(|_| !some) {
+            pace.shuts = None;
+        }
+        some
+    }
+
+    /// How the step for `build` waits now for those it would shut in: from the beginning for another step than the last.
+    pub(crate) fn waits_for_shut(&mut self, build: Id, now: Micros) -> Shut {
+        let Some(pace) = self.forcing.get_mut(&build) else {
+            return Shut::Never;
+        };
+        let Some(going) = &pace.going else {
+            return Shut::Never;
+        };
+        let parts = going.parts.iter().map(|(part, _)| *part);
+        let step = (parts.collect(), going.fills.clone());
+        let since = match &pace.shuts {
+            Some((of, since)) if *of == step => *since,
+            _ => now,
+        };
+        pace.shuts = Some((step, since));
+        match now - since {
+            t if t < SHUTS => Shut::Walk,
+            t if t < 2 * SHUTS => Shut::Carry,
+            _ => Shut::Never,
+        }
+    }
+
+    /// Says how those whom the step for `build` would shut in go clear of it, `led`, each once as it begins. Why the step
+    /// waits for them, if it does: while one walks, and where one can't be moved yet. Who is carried is out of it, but for
+    /// one who stood where the part goes: with them there its ground could not be prepared (not `mapped`), and written so
+    /// people would walk through it until the next change.
+    pub(crate) fn led_out(
+        &mut self,
+        build: Id,
+        led: &[crate::answers::LedOut],
+        (wait, mapped): (Shut, bool),
+        now: Micros,
+    ) -> Option<String> {
+        use crate::bodies::Out;
+        let why = |how: &str| {
+            let build = show(build);
+            format!(
+                "the world finishes a step of {build} that leaves no way out of where you are: {how}"
+            )
+        };
+        let mut said = Vec::new();
+        for l in led {
+            let who = show(l.body);
+            let how = match l.how {
+                Out::Goes => format!("{who} is on its way out"),
+                Out::Rises => format!("{who} gets up to go out"),
+                Out::Walks => format!("{who} walks out"),
+                Out::Carried => format!("{who} is moved out over what lies between"),
+                Out::Stays => format!("{who} can't be moved out"),
+            };
+            let told = match l.how {
+                Out::Walks => Some("you walk out of it first"),
+                Out::Carried => Some("you are moved out over what lies between"),
+                _ => None,
+            };
+            if let (Some(told), Some((node, to))) = (told, l.to) {
+                let (from, ways) = (l.from.1, (build, build));
+                let why = why(told);
+                let led = crate::unstick::led_aside(now, ways, (l.body, node), (from, to), &why);
+                self.push(vec![led], None);
+            }
+            said.push(how);
+        }
+        let said = said.join("; ");
+        let waits = match wait {
+            Shut::Walk => true,
+            Shut::Carry => !mapped || led.iter().any(|l| l.how != Out::Carried),
+            Shut::Never => false,
+        };
+        if let Some(pace) = self.forcing.get_mut(&build) {
+            pace.goes = waits;
+        }
+        if !waits {
+            eprintln!("worldd: the step of {} is done: {said}", show(build));
+        }
+        waits.then_some(said)
     }
 
     /// Whether what `r` writes was put together by a crew before the world did its step for it: never written after that.

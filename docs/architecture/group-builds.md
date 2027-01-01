@@ -231,7 +231,11 @@ in or gone out for four minutes whatever else was done, the world does the step 
 crew works on, or else the first that waits for nothing, takes the part its crew has or the nearest loose one that it
 admits, with those that brace it where it would not stand by itself. Taken down, the part in the crew's hands, or else one
 that nothing rests on, comes to lie on free ground beside the build. It is one write, judged by the rule of joined parts as
-any seating is. Nobody holds it up: whoever is in the way is moved aside. Then the crew has nothing in hand, and
+any seating is. Nobody holds it up: whoever is in the way is moved aside. Who stands where a part goes, or would have no way
+out once it is in, goes out first by the way any walk takes: who sits gets up, who is at something ends it. Whoever can't
+walk, or is still in there after 20 s, is carried out as the part goes in. Each is told why (`souls:step-aside`, field 6).
+It is never written without the walkers' ground while somebody can still be moved out of its place, so nobody walks
+through a part that stands. Then the crew has nothing in hand, and
 `souls:step-finished` says for each part that the world moved it. A refusal is tried again with the next part or place, and
 where no part is to be had the build says what it lacks. There are no special cases, and none are to be added.
 
