@@ -73,13 +73,15 @@ export function SoulChat({log,version,tick,colours,worldName,handle,poseOf,entit
  const add=(set:ReadonlySet<string>,k:string)=>new Set([...set,k].slice(-50));
  const stage=useRef<Stage>({handle,poseOf,entityOf,nameOf});stage.current={handle,poseOf,entityOf,nameOf};
  const press=useMemo(()=>({follow:(id:string)=>toSoul(id,stage.current),look:(r:ChatRow)=>{void toLine(r,stage.current);},place:(p:Point|null|undefined)=>toPlace(p,stage.current),unfold:(k:string)=>setOpen(s=>add(s,k)),whole:(k:string)=>setFull(s=>add(s,k))}),[]);// eslint-disable-line react-hooks/exhaustive-deps -- `stage` has the latest
+ // (a place is said where it changes from the line above)
+ const before:(string|null)[]=[];for(let i=0,p:string|null=null;i<groups.length;i++){before.push(p);p=groups[i]!.place??p;}
  const now=Date.now();
  return <>
   <aside className={`soul-chat${air?' air':''}`} aria-label="Soul chat">
    <header className="chat-head"><b>Soul chat</b><span>{worldName}</span>{!air&&<button type="button" className="chat-talk" aria-pressed={talk} title={talk?'Show what Souls do, too':'Only what is said'} onClick={()=>talkOnly(!talk)}>Talk only</button>}{!air&&<button type="button" className="chat-close" aria-label="Close Soul chat" title="Close" onClick={()=>{if(calm)watchCalmly(false);openChat(false);}}>×</button>}</header>
    <div className="chat-list" ref={list} onScroll={onScroll} tabIndex={air?undefined:0} role="log" aria-live="off" aria-label="Lines, newest last">
     <Roster here={here} press={press}/>
-    <div className="chat-rows">{groups.length?groups.map((g,i)=><Group key={g.key} g={g} near={g.kind==='did'&&g.place===(groups[i-1]?.place??null)} colour={(g.lines[0]!.who?[...g.lines[0]!.who,...(g.lines[0]!.to?[g.lines[0]!.to]:[])].map(w=>w.id):[g.soulId]).map(id=>colours.get(id)??soulColours.liked(id)).join('|')} lit={g.lines.find(r=>lit.has(r.key))?.key??null} full={full} fresh={now-g.lines.at(-1)!.at<4_000} press={press}/>):<p className="chat-empty">Nobody is talking just now.</p>}</div>
+    <div className="chat-rows">{groups.length?groups.map((g,i)=><Group key={g.key} g={g} near={!!g.place&&g.place===before[i]} colour={(g.lines[0]!.who?[...g.lines[0]!.who,...(g.lines[0]!.to?[g.lines[0]!.to]:[])].map(w=>w.id):[g.soulId]).map(id=>colours.get(id)??soulColours.liked(id)).join('|')} lit={g.lines.find(r=>lit.has(r.key))?.key??null} full={full} fresh={now-g.lines.at(-1)!.at<4_000} press={press}/>):<p className="chat-empty">Nobody is talking just now.</p>}</div>
    </div>
    {(held||note)&&<p className="chat-foot" role="status">{note&&<span>{note}</span>}{held&&<button type="button" onClick={()=>toAutomatic(handle)}>Back to automatic</button>}</p>}
    {unread>0&&!air&&<button type="button" className="chat-new" onClick={jump}>{unread} new line{unread===1?'':'s'} ↓</button>}
@@ -97,14 +99,14 @@ function Roster({here,press}:{here:readonly Here[];press:Press}){
 
 type Press={follow:(id:string)=>void;look:(r:ChatRow)=>void;place:(p:Point|null|undefined)=>void;unfold:(key:string)=>void;whole:(key:string)=>void};
 const sameGroup=(a:{g:ChatGroup;colour:string;lit:string|null;full:ReadonlySet<string>;fresh:boolean;near:boolean;press:Press},b:typeof a)=>a.colour===b.colour&&a.near===b.near&&a.lit===b.lit&&a.full===b.full&&a.fresh===b.fresh&&a.g.more===b.g.more&&a.g.place===b.g.place&&a.g.name===b.g.name&&a.g.lines.length===b.g.lines.length&&a.g.lines.at(-1)===b.g.lines.at(-1)&&a.g.size===b.g.size;
-const Group=memo(function Group({g,colour,near,lit,full,press}:{g:ChatGroup;/** Of something done: one for each name in it. */colour:string;/** Something done where the line above is from: its place is not said again. */near:boolean;lit:string|null;full:ReadonlySet<string>;fresh:boolean;press:Press}){
+const Group=memo(function Group({g,colour,near,lit,full,press}:{g:ChatGroup;/** Of something done: one for each name in it. */colour:string;/** From where the line above is: the place is not said again. */near:boolean;lit:string|null;full:ReadonlySet<string>;fresh:boolean;press:Press}){
  const style={'--soul':colour} as CSSProperties;
  if(g.kind==='came')return <p className="chat-came" style={style}><span><button type="button" onClick={()=>press.follow(g.soulId)}><bdi>{g.name}</bdi></button> came to the world</span><time>{clock(g.at)}</time></p>;
  if(g.kind==='did')return <Did r={g.lines[0]!} place={near?null:g.place} colours={colour.split('|')} press={press}/>;
  const line=(r:ChatRow)=>{const cut=full.has(r.key)?null:shortLine(r.text);
   return <p key={r.key} className={`chat-line${lit===r.key?' lit':''}`} dir="auto" onClick={()=>{if(!String(getSelection()??''))press.look(r);}} data-look="">{cut??r.text}{cut&&<button type="button" className="chat-more" onClick={e=>{e.stopPropagation();press.whole(r.key);}}>all of it</button>}</p>;};
  return <article className="chat-group" style={style}>
-  <h3><button type="button" aria-label={`Follow ${g.name}`} onClick={()=>press.follow(g.soulId)}><bdi>{g.name}</bdi></button><span className="chat-meta">{g.place&&<button type="button" className="chat-place" onClick={()=>press.place(g.lines.find(r=>r.p)?.p)}>{g.place}</button>}<time>{clock(g.at)}</time></span></h3>
+  <h3><button type="button" aria-label={`Follow ${g.name}`} onClick={()=>press.follow(g.soulId)}><bdi>{g.name}</bdi></button><span className="chat-meta">{g.place&&!near&&<button type="button" className="chat-place" onClick={()=>press.place(g.lines.find(r=>r.p)?.p)}>{g.place}</button>}<time>{clock(g.at)}</time></span></h3>
   {line(g.lines[0]!)}
   {g.more>0&&<button type="button" className="chat-more" onClick={()=>press.unfold(g.key)}>{g.more} more line{g.more===1?'':'s'}</button>}
   {g.lines.slice(1).map(line)}

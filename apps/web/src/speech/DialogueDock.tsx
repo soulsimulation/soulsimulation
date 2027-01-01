@@ -22,11 +22,11 @@ type Props={root:RefObject<HTMLDivElement|null>;scope:string;edge:readonly Dialo
  /** Who is in the world now, and where a Soul's body is, metres. */
  souls:ReadonlyMap<string,{name:string}>;here:()=>readonly Here[];poseOf:(soulId:string)=>readonly[number,number,number]|null;entityOf:(soulId:string)=>string|null;
  /** Those in the world, for its log; null in the past. */
- bodies:()=>readonly LogBody[]|null};
+ bodies:()=>readonly LogBody[]|null;stateOf:(entity:string)=>Readonly<Record<string,unknown>>|null};
 
 /** Threads open only from a selected Soul or a nearby group marker. */
 const NO_COLOURS:ReadonlyMap<string,string>=new Map();
-export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf,worldName,souls,here,poseOf,entityOf,bodies}:Props){
+export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf,worldName,souls,here,poseOf,entityOf,bodies,stateOf}:Props){
  const stores=useRef<{scope:string;store:DialogueStore;kept:DialogueEdgeMessage[]}|null>(null);
  // the aloud lines this tab kept for the world (a reload), folded in first as replay
  if(stores.current?.scope!==scope){const store=createDialogueStore(),kept=scope?keptDialogue(scope):[];ingestDialogue(store,kept);stores.current={scope,store,kept};}
@@ -48,8 +48,8 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf,wo
  // whoever has talked up to the picture's moment, newest first: one colour each, in the chat and in the subtitles
  const talkers=chat.open?[...new Set(store.chat.rows.filter(r=>r.kind==='said'&&(!held||r.tick<=shownTick!)).map(r=>r.soulId).reverse())].join('\n'):'',chatColour=useMemo(()=>talkers?chatColours(talkers.split('\n')):undefined,[talkers]);
  // what is done is kept while the chat is open, and on air while it is closed too: whoever opens it there finds what went on
- const logs=active&&(chat.open||chat.air),[,drawLog]=useState(0),logRead=useRef<()=>{tick:number;bodies:readonly LogBody[]}|null>(()=>null);
- logRead.current=()=>{const b=held&&state?.presentation==='live'?bodies():null;return b&&{tick:shownTick!,bodies:b};};
+ const logs=active&&(chat.open||chat.air),[,drawLog]=useState(0),logRead=useRef<Parameters<typeof keepWorldLog>[1]>(()=>null);
+ logRead.current=()=>{const b=held&&state?.presentation==='live'?bodies():null;return b&&{tick:shownTick!,bodies:b,stateOf};};
  useEffect(()=>logs?keepWorldLog(store.chat,()=>logRead.current(),()=>drawLog(n=>n+1)):undefined,[logs,store]);
  const selected=state?.selection.soulId??null;
  useEffect(()=>{if(soulContext&&selected!==soulContext)setSoulContext(null);},[selected,soulContext]);

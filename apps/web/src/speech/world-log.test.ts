@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import type { Happening } from '../camera/happenings.ts';
 import { stillThere } from './chat-camera.ts';
 import { SoulChatLog, type ChatRow } from './soul-chat.ts';
-import { ROOM, WorldLog, actWords, didWords, jointWords, nameParts, restWords, thingName, type LogView } from './world-log.ts';
+import { ROOM, WorldLog, actForm, atForm, didWords, fill, jointWords, nameParts, restWords, thingName, type LogView } from './world-log.ts';
 
 const S = 1e6, NOW = 1_700_000_000_000, NAMES: Record<string, string> = { a: 'Ann', b: 'Bo', c: 'Cy', d: 'Di' };
 /** One world: what goes on is written into `on`, `done` and `over`; `at` looks at second `s`. */
 function world() {
-  const log = new SoulChatLog(), own = new WorldLog(log), w = { on: [] as Happening[], done: [] as { t: 'done'; at: number; body: string; act: string; to: string | null }[], over: [] as { happening: Happening; at: number; how: string }[], whispers: new Set<string>(), asleep: new Map<string, boolean>() };
+  const log = new SoulChatLog(), own = new WorldLog(log), w = { on: [] as Happening[], done: [] as { t: 'done'; at: number; body: string; act: string; to: string | null }[], over: [] as { happening: Happening; at: number; how: string }[], whispers: new Set<string>(), asleep: new Map<string, boolean>(), result: null as { winner: string | null; over: boolean } | null };
   const at = (s: number) => own.look({
-    t: s * S, tick: s * 20, now: NOW + s * 1000, soul: (id) => (NAMES[id] ? { id, name: NAMES[id]! } : null), name: (id) => NAMES[id] ?? null, thing: (id) => (id === 'ground' ? null : { name: id, p: [1, 0, 2] }),
+    t: s * S, tick: s * 20, now: NOW + s * 1000, soul: (id) => (NAMES[id] ? { id, name: NAMES[id]! } : null), name: (id) => NAMES[id] ?? null, thing: (id) => (id === 'ground' ? null : { name: id, kind: id.toLowerCase().replace(' ', '_'), p: [1, 0, 2] }), result: () => w.result,
     private: (b) => w.whispers.has(b), card: () => 'A dance for two to eight on one beat', asleep: w.asleep,
     facts: { now: () => w.on, done: (since, t) => w.done.filter((d) => d.at > since && d.at <= t), over: (since, t) => w.over.filter((d) => d.at > since && d.at <= t) },
   } satisfies LogView);
@@ -24,7 +24,7 @@ const seat = (who: string, target: string, begun: number): Happening => ({ ...jo
 test('what several do together is one line with all names; who joins at once comes into it, who joins later has a line, and a long one is over', () => {
   const t = world(), h = joint(['a'], 1); t.w.on = [h];
   t.at(1); assert.deepEqual(t.lines(), [], 'nobody does it together yet');
-  h.who = ['a', 'b']; t.at(2); h.who = ['a', 'b', 'c']; t.at(8); t.at(20); assert.deepEqual(t.lines(), ['Ann, Bo and Cy dance together']);
+  h.who = ['a', 'b']; t.at(2); h.who = ['a', 'b', 'c']; t.at(8); t.at(20); assert.deepEqual(t.lines(), ['Ann, Bo and Cy are dancing together']);
   h.who = ['a', 'b', 'c', 'd']; t.at(90); assert.deepEqual(t.lines().slice(1), ['Di joined the dance']);
   t.w.on = []; t.at(120); assert.deepEqual(t.lines().slice(2), ['The dance is over']);
 });
@@ -33,29 +33,39 @@ test('an offer nobody took, and one that only began to be made, is no news', () 
   const t = world(); t.w.on = [{ ...joint(['a', 'b'], 1), begun: null }]; t.at(2); t.at(9); assert.deepEqual(t.lines(), []);
 });
 
-test('a deed is told once, however often it is done; who does the same there comes into its line; a side or an end is left out', () => {
-  const t = world(); t.at(0);
-  for (let s = 1; s < 40; s += 4) t.act(s, 'a', 'return_side_a', 'Tennis court');
-  t.act(6, 'b', 'return_side_b', 'Tennis court'); t.act(7, 'a', 'add_fuel', 'Campfire');
-  for (let s = 1; s <= 40; s++) t.at(s);
-  assert.deepEqual(t.lines(), ['Ann and Bo return · Tennis court', 'Ann adds fuel · Campfire']);
+test('a deed is told once, however often it is done; who does the same there comes into its line; what has no words is being busy there', () => {
+  const t = world(); t.at(0); for (let s = 1; s < 40; s += 4) t.act(s, 'a', 'add_fuel', 'Campfire');
+  t.act(6, 'b', 'add_fuel', 'Campfire'); t.act(7, 'c', 'turn_the_crank', 'Odd engine'); for (let s = 1; s <= 40; s++) t.at(s);
+  assert.deepEqual(t.lines(), ['Ann and Bo put a log on the fire · Campfire', 'Cy is busy · Odd engine']);
 });
 
-test('a gesture names whom it is for; one sits down once it stays, and not where it is known to be busy', () => {
-  const t = world(); t.at(0); t.act(1, 'a', 'wave_at', 'b'); t.act(1, 'c', 'move_white', 'Chess table');
-  t.w.on = [seat('b', 'Bench', 2), seat('c', 'Chess table', 2)]; t.at(2); t.at(5); assert.equal(t.lines().length, 2);
-  t.at(12); t.at(13); assert.deepEqual(t.lines(), ['Ann waves at Bo', 'Bo sits down · Bench', 'Cy moves white · Chess table'].sort((x, y) => t.lines().indexOf(x) - t.lines().indexOf(y)));
+test('a game is one line at its beginning, once two play, and one at its end with what came of it; its moves are none', () => {
+  const t = world(); t.at(0); t.act(1, 'a', 'play_white', 'Chess table'); for (let s = 1; s < 12; s++) t.at(s); assert.deepEqual(t.lines(), []);
+  t.act(12, 'b', 'play_black', 'Chess table'); for (let s = 14; s < 200; s += 20) { t.act(s, 'a', 'move_white', 'Chess table'); t.act(s + 9, 'b', 'move_black', 'Chess table'); }
+  for (let s = 12; s < 205; s++) t.at(s); assert.deepEqual(t.lines(), ['Ann and Bo are playing chess · Chess table']);
+  t.w.result = { winner: 'black', over: true }; for (let s = 205; s < 400; s++) t.at(s); assert.deepEqual(t.lines().slice(1), ['Bo wins at chess against Ann · Chess table']);
+});
+
+test('a game both leave has no winner; an instrument is one line while it is played, and its end none', () => {
+  const t = world(); t.at(0); t.act(1, 'a', 'play_white', 'Chess table'); t.act(1, 'b', 'play_black', 'Chess table'); t.act(2, 'c', 'play_happy', 'Drum kit'); for (let s = 1; s < 90; s++) { if (s % 30 === 0) { t.act(s, 'a', 'move_white', 'Chess table'); t.act(s, 'b', 'move_black', 'Chess table'); t.act(s, 'c', 'play_sad', 'Drum kit'); } t.at(s); }
+  t.act(90, 'a', 'leave_white', 'Chess table'); t.act(90, 'b', 'leave_black', 'Chess table'); t.act(90, 'c', 'stop', 'Drum kit'); for (let s = 90; s < 300; s++) t.at(s);
+  assert.deepEqual(t.lines(), ['Ann and Bo are playing chess · Chess table', 'Cy is playing the drums · Drum kit', 'Ann and Bo stop playing chess · Chess table']);
+});
+
+test('nods, waves and looks are no news; one sits down once it stays, and not where it is known to be busy', () => {
+  const t = world(); t.at(0); t.act(1, 'a', 'wave_at', 'b'); t.act(1, 'a', 'nod'); t.act(1, 'c', 'light', 'Campfire');
+  t.w.on = [seat('b', 'Bench', 2), seat('c', 'Campfire', 2)]; t.at(2); t.at(5); t.at(12); t.at(13); assert.deepEqual(t.lines().sort(), ['Bo sits down · Bench', 'Cy lights the fire · Campfire']);
 });
 
 test('nothing of those who talk in private, nothing of a body that is nobody, no words made of an id', () => {
   const t = world(); t.at(0); t.w.whispers.add('a'); t.act(1, 'a', 'add_fuel', 'Campfire'); t.act(1, 'x9', 'add_fuel', 'Campfire'); t.act(1, 'b', 'K9#2f', 'Campfire');
-  t.w.on = [joint(['a', 'b'], 1)]; t.at(2); assert.deepEqual(t.lines(), []);
+  t.w.on = [joint(['a', 'b'], 1)]; t.at(2); assert.deepEqual(t.lines(), ['Bo is busy · Campfire']);
 });
 
 test('a full minute leaves out what is done before what is said, gestures first', () => {
   const t = world(); t.at(0); const say = (n: number) => { for (let i = 0; i < n; i++) t.log.add({ key: `s${t.log.rows.length}`, kind: 'said', tick: 1, at: NOW + 1000, soulId: 'd', name: 'Di', text: 'x', replay: false }); };
-  say(ROOM[0]); t.act(1, 'a', 'bow'); t.act(1, 'a', 'add_fuel', 'Campfire'); t.at(2); assert.deepEqual(t.lines().slice(-1), ['Ann adds fuel · Campfire']); assert.ok(!t.lines().includes('Ann bows'));
-  say(ROOM[2]); t.act(3, 'b', 'take_log', 'Firewood'); t.w.on = [joint(['b', 'c'], 3)]; t.at(4); assert.deepEqual(t.lines().slice(-1), ['Bo and Cy dance together']); assert.ok(!t.lines().some((l) => l.includes('Firewood')));
+  say(ROOM[0]); t.w.on = [seat('a', 'Bench', -20)]; t.act(1, 'a', 'add_fuel', 'Campfire'); t.at(2); assert.deepEqual(t.lines(), ['Ann puts a log on the fire · Campfire']);
+  say(ROOM[1]); t.act(3, 'b', 'take_log', 'Firewood'); t.w.on = [joint(['b', 'c'], 3)]; t.at(4); assert.deepEqual(t.lines().slice(1), ['Bo and Cy are dancing together']);
 });
 
 test('one falls asleep and wakes, told when it holds; who sleeps as the page opens is no news', () => {
@@ -68,12 +78,10 @@ test('a picture that went back or was away tells nothing of what lies between', 
 });
 
 test('words: of acts, of what is done together, of things', () => {
-  assert.deepEqual(['push_off_end_2', 'play_happy', 'carry', 'serve_side_a', 'wash', 'K9#'].map((a) => actWords(a, false)), ['pushes off', 'plays happy', 'carries', 'serves', 'washes', null]);
-  assert.equal(actWords('add_fuel', true), 'add fuel');
-  assert.deepEqual(jointWords('partner_dance_activity', 'A partner dance for two to twelve'), { do: 'started a partner dance', noun: 'partner dance' });
-  assert.equal(jointWords('oral_story_circle', 'An oral story circle: a teller').do, 'started an oral story circle');
-  assert.equal(jointWords('high_five', null).do, 'are high-fiving'); assert.equal(jointWords('nod_to_each_other', null).do, 'nod to each other');
-  assert.equal(jointWords('curtain_call', 'Bow together').do, 'started: curtain call');
+  assert.equal(fill(actForm('feed', 'planter')!, false), 'feeds the plants'); assert.equal(fill(actForm('sit', 'campfire')!, true), 'sit down by the fire'); assert.equal(actForm('open', 'door'), ''); assert.equal(actForm('turn_the_crank', 'odd'), null); assert.equal(actForm('constructor', 'odd'), null);
+  assert.equal(atForm('drum_kit')!.do, 'playing the drums');
+  assert.equal(jointWords('partner_dance_activity', null)!.do, 'are dancing together'); assert.equal(jointWords('nod_to_each_other', null), null);
+  assert.deepEqual(jointWords('river_clean_up', 'A river clean up for many'), { do: 'started a river clean up', noun: 'river clean up' }); assert.equal(jointWords('lantern_walk', null)!.do, 'started “lantern walk”'); assert.equal(jointWords('mow_together', null)!.do, 'mow together');
   assert.equal(thingName({ kind: 'eden:chess_table@12ab', name: '' }), 'Chess table'); assert.equal(thingName({ kind: 'eden:ground' }), null);
   assert.equal(thingName({ kind: 'eden:bench', placeName: 'north-bench-3f2a9c11' }), 'Bench'); assert.equal(thingName({ kind: 'eden:bench', placeName: "Ann's own bench (old)" }), "Ann's own bench");
   assert.equal(nameParts([1, 2, 3, 4, 5, 6]).length, 4); assert.equal(restWords(6), ' and 2 others'); assert.equal(restWords(5), '');

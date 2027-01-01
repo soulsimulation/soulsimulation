@@ -5,9 +5,9 @@ export type ChatRow={key:string;kind:'said'|'came'|'did';tick:number;at:number;s
  replay:boolean;
  /** Where it was said, metres, and the name of that place; undefined: not looked up yet, null: not known. */
  p?:readonly[number,number,number]|null;place?:string|null;
- /** Something done (`text`: the words behind the names): who did it, who was in it already, the act's name, whom or what it was done to. `over`: the
+ /** Something done (`text`: the words behind the names): who did it, who was in it already, its words for one or several (`fill`), whom or what it was done to. `over`: the
   *  words stand alone, `who` were in it. */
- who?:{id:string;name:string}[];with?:{id:string;name:string}[];act?:string;to?:{id:string;name:string};thing?:{id:string;name:string;p:readonly[number,number,number]|null};over?:boolean};
+ who?:{id:string;name:string}[];with?:{id:string;name:string}[];form?:string;to?:{id:string;name:string};thing?:{id:string;name:string;p:readonly[number,number,number]|null};over?:boolean};
 /** What is kept, however long the page runs. */
 export const CHAT_ROWS=300;
 type Channel={kind?:unknown;private?:unknown;base?:unknown}|null|undefined;

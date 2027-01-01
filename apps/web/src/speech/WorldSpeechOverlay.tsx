@@ -15,5 +15,5 @@ export function WorldSpeechOverlay({root,sim,state,active,handle,worldName}:{roo
  const entityOf=(id:string)=>replica.souls.get(id)?.entityId??null;
  const bodies=()=>state?.presentation==='history'?null:[...replica.souls.values()].map(s=>({id:s.id,name:s.name,entity:s.entityId,asleep:s.body?.state===undefined?undefined:s.body.state==='asleep'}));
  return <DialogueDock root={root} scope={welcome?JSON.stringify([welcome.worldId,welcome.epoch]):''} edge={sim.edge as unknown as readonly DialogueEdgeMessage[]|undefined} talk={sim.talk}
-  state={state} active={active&&!!welcome} handle={handle??null} nameOf={nameOf} worldName={worldName} souls={replica.souls} here={here} poseOf={poseOf} entityOf={entityOf} bodies={bodies}/>;
+  state={state} active={active&&!!welcome} handle={handle??null} nameOf={nameOf} worldName={worldName} souls={replica.souls} here={here} poseOf={poseOf} entityOf={entityOf} bodies={bodies} stateOf={id=>(replica.entities[id] as {state?:Record<string,unknown>}|undefined)?.state??null}/>;
 }
