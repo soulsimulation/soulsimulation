@@ -708,18 +708,88 @@ fn i11753_what_is_full_already_is_done_and_says_so() {
     let wet = || soil(4_000_000, 0);
     // (held, how much, what stands there, its fields, the act, whether it is the held thing's)
     let rows: [Full; 12] = [
-        ("eden:watering_can", 2_000, "eden:potted_plant", wet(), "water", true),
-        ("eden:watering_can", 2_000, "eden:potted_plant", wet(), "water", false),
-        ("eden:watering_can", 2_000, "eden:potted_plant", soil(4_000_000, -15), "water", true),
-        ("eden:watering_can", 2_000, "eden:potted_plant", soil(3_999_500, 0), "water", true),
-        ("eden:watering_can", 0, "eden:potted_plant", wet(), "water", true),
-        ("eden:watering_can", 2_000, "eden:birdbath", count(28, 3_000), "top_up", false),
-        ("eden:watering_can", 5_000, "eden:rain_collector", count(28, 4_000), "fill", true),
-        ("eden:watering_can", 5_000, "eden:rain_collector", count(28, 0), "fill", true),
-        ("eden:kettle", 1_700, "eden:rain_collector", count(28, 4_000), "fill", true),
+        (
+            "eden:watering_can",
+            2_000,
+            "eden:potted_plant",
+            wet(),
+            "water",
+            true,
+        ),
+        (
+            "eden:watering_can",
+            2_000,
+            "eden:potted_plant",
+            wet(),
+            "water",
+            false,
+        ),
+        (
+            "eden:watering_can",
+            2_000,
+            "eden:potted_plant",
+            soil(4_000_000, -15),
+            "water",
+            true,
+        ),
+        (
+            "eden:watering_can",
+            2_000,
+            "eden:potted_plant",
+            soil(3_999_500, 0),
+            "water",
+            true,
+        ),
+        (
+            "eden:watering_can",
+            0,
+            "eden:potted_plant",
+            wet(),
+            "water",
+            true,
+        ),
+        (
+            "eden:watering_can",
+            2_000,
+            "eden:birdbath",
+            count(28, 3_000),
+            "top_up",
+            false,
+        ),
+        (
+            "eden:watering_can",
+            5_000,
+            "eden:rain_collector",
+            count(28, 4_000),
+            "fill",
+            true,
+        ),
+        (
+            "eden:watering_can",
+            5_000,
+            "eden:rain_collector",
+            count(28, 0),
+            "fill",
+            true,
+        ),
+        (
+            "eden:kettle",
+            1_700,
+            "eden:rain_collector",
+            count(28, 4_000),
+            "fill",
+            true,
+        ),
         ("eden:kettle", 500, "eden:cup", count(28, 250), "pour", true),
         ("eden:kettle", 0, "eden:cup", count(28, 250), "pour", true),
-        ("eden:pitcher", 1_000, "eden:rain_collector", count(28, 4_000), "draw", false),
+        (
+            "eden:pitcher",
+            1_000,
+            "eden:rain_collector",
+            count(28, 4_000),
+            "draw",
+            false,
+        ),
     ];
     for (held, much, there, fields, form, its) in rows {
         println!("{held} with {much}, {there} {fields:?}: {form}");
@@ -742,7 +812,15 @@ fn i11753_what_is_full_already_is_done_and_says_so() {
 /// only stands by it, and a kettle that is not full is emptied before it is filled, as its entry has it.
 #[test]
 fn i11753_the_other_needs_of_what_is_full_are_asked() {
-    let barrel = |n| (beside(), "eden:rain_collector", beside_at(), count(28, n), None);
+    let barrel = |n| {
+        (
+            beside(),
+            "eden:rain_collector",
+            beside_at(),
+            count(28, n),
+            None,
+        )
+    };
     let mut r = Round::new(vec![
         (it(), "eden:watering_can", it_at(), count(28, 5_000), None),
         barrel(4_000),
@@ -796,7 +874,9 @@ fn two_at_once(
     let ends = did.map(|rx| {
         let a = final_of(rx);
         let ended = answer_in(&a).1;
-        ended.map(|_| ()).map_err(|name| (name, crate::place_on_another::detail_in(&a)))
+        ended
+            .map(|_| ())
+            .map_err(|name| (name, crate::place_on_another::detail_in(&a)))
     });
     println!("two at once, {form}: {ends:?}");
     (r, ends)

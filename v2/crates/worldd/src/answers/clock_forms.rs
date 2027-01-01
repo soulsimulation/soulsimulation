@@ -142,9 +142,10 @@ impl Clock {
         // (#10418) a form's entries go before a crew's part of the same tick, as they are written.
         self.hold_solids(held, now);
         self.parts_out(assembled, now);
-        for (id, mut how, mut why) in self
-            .forms
-            .ended(self.replica.tree(), self.bodies.as_ref(), now) {
+        for (id, mut how, mut why) in
+            self.forms
+                .ended(self.replica.tree(), self.bodies.as_ref(), now)
+        {
             self.role_parts.2.ended(id, how == "done", now);
             if self.next_listed(id, &mut why, &mut how) {
                 continue;
