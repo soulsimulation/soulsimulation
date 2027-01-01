@@ -14,6 +14,35 @@ All of them use isolated data directories, and all but a playtest with live seat
 opens production: it clicks, and never submits a form or signs in. What measures rather than checks is in
 [measuring](testing/measuring.md).
 
+| When | Open |
+|---|---|
+| you don't know which checks your change needs | [What to run when](#what-to-run-when) |
+| a check on your pull request is red, missing or says "Full CI deferred" | <a id="ci-window"></a>[What CI runs](testing/ci.md#ci-window), on [main](testing/ci.md#ci-on-main), on [our own runners](testing/ci.md#self-hosted-runners)<a id="self-hosted-runners"></a> |
+| CI says a test is gone: you renamed, removed or skipped one | <a id="renames"></a>[Renames](testing/ci.md#renames) |
+| a `v2-…` leg is red, or you add a slow test to `v2/` | [the engine's tests in CI](testing/engine-tests.md) |
+| you changed ground, a building, navigation or god builds, or the walk is red | <a id="walk-gate"></a>[Walk gate](testing/gates.md#walk-gate) |
+| the page's bundle grew, or `budget.mjs` is red | [Bundle gate](testing/gates.md#bundle-gate) |
+| a crowd, a stair under load, or going back to the live release is red at night | <a id="crowd-gate"></a>[Crowd gate](testing/gates.md#crowd-gate), [the stair](testing/gates.md#the-stair-under-load), [going back](testing/gates.md#going-back-to-the-live-release) |
+| a header control fails on the live page | <a id="controls-gate"></a>[Controls gate](testing/gates.md#controls-gate) |
+| you changed a library def and its geometry budget or hash is refused | [Conformance](testing/gates.md#conformance) |
+| you measure speed, load or frames (the wide runner, the look proof) | [measuring](testing/measuring.md) |
+| you need a clip and this machine is busy | <a id="recording-a-proof-clip-on-a-gpu-runner"></a>[a proof clip on a GPU runner](testing/clip-runner.md) |
+
+## What to run when
+
+| Change | Run before the PR |
+|---|---|
+| Docs, tools only | links resolve; the tool's own tests if it has them |
+| Launcher, tools or package logic | `node --test` on touched files, `tsc -p` of touched packages |
+| Engine v2 (`v2/`) | `v2/tools/ci.sh quick` before each push; the touched crate's or client's tests |
+| Anything that can move geometry, navigation or god builds | add the walk gate |
+| Web app | `pnpm --filter @souls/web build`, the bundle gate, the local smoke, an uncut clip of the changed journey |
+| Library defs, generators, compiler | `library.test.ts` and `catalogue-checks.test.ts` (budgets and holds), conformance, plus a supplement when a revision changes |
+| Soul behaviour, navigation, the shared protocol | the above plus a scenario playtest with two repeats per arm |
+| Release head | a green full run of CI on main, then the release workflow ([the release](release.md)) |
+
+Don't re-run a check that passed on the same tree.
+
 ## Unit tests and typecheck
 
 Every world runs on the new engine, `v2/` (Rust: `worldd`, `gatewayd`, `directoryd`, the page's replica). Its checks:
@@ -24,7 +53,7 @@ v2/tools/ci.sh quick                         # before each push of a v2/ change:
 (cd v2 && cargo test -p worldd --test <file>)  # one test file
 ```
 
-`v2/tools/ci.sh <leg>` runs one CI leg as CI does ([CI window](#ci-window)). The rest of the repository is TypeScript
+`v2/tools/ci.sh <leg>` runs one CI leg as CI does ([CI window](testing/ci.md#ci-window)). The rest of the repository is TypeScript
 and JavaScript:
 
 ```sh
@@ -50,167 +79,14 @@ fail at import under a bare `node --test`; that is not a failure of the code. CI
 `pretest` checks that the media the tests read is in place (`pnpm assets:pull` fixes it). Server tests run with
 `--test-concurrency=1`. Prefer `node --test` on the files you touched while iterating; the full suite belongs to CI.
 
-## Walk gate
+### Pre-push quick check
 
-Walkability is a release invariant (#7805). `v2/tools/walk-gate` judges each committed template's world
-(`worlds/templates`) as `worldd serve` judges it at its start, by the engine's own rules: the walk map from the
-world's entry, the seats and beds it places, the body classes that can take each, and the walk points no body
-reaches. Height admission uses the standard build's standing reach and the same `sim::slots::check_place_reach`
-predicate as a real slot take; a possible line of holds is judged by its lowest hold, so success does not assert
-that the whole climb is usable. Moving slots are judged at their engine-defined boarding stops. Per place (a root
-thing: a building, a bench on the lawn) it counts things sealed off from the entry, forms with no place to stand, things no walk can end at, floating root things, seats and beds no body can use, and ones more than 1 m below the ground they are taken from (a boat under a high deck); one-way
-places are counted too, and are 0 by construction (the walk map crosses every link both ways). The gate fails when any
-place is worse than `v2/tools/walk-gate/baseline/`, naming the place and what is new.
-
-```sh
-node v2/tools/walk-gate/walk.mjs                            # export, walk and compare every template (about 3 minutes)
-node v2/tools/walk-gate/walk.mjs --template mars-camp,pond-village
-node v2/tools/walk-gate/walk.mjs --write                    # accept a deliberate change as the new baseline
-node --test v2/tools/walk-gate/walk-gate.test.mjs           # the gate, and the faults it plants
-```
-
-It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on a pull
-request that changes a file under `worlds/templates/` (job `v2-walk`, about 7 minutes), on the nightly's `facts-sim-2`
-leg (`v2/tools/ci.sh`, step `walk-gate`). A baseline change, better or
-worse, is in the same pull request as the change that moves it, with one line saying why. A change of Eden's own template
-also runs every test that reads its facts (the jobs `v2-facts-*`, up to half an hour side by side).
-
-## Crowd gate
-
-`v2/tools/bench/crowd-gate/run.sh [--fast]` serves Eden in lockstep in one process, with standard, medium and
-large bodies (5 : 5 : 1), and runs four scenes of ten world-minutes (`mingle-24`, `event-60`, `indoors-12`, and
-`gather-50`: 10, 35 and 5 bodies all called to one place, twice) over three
-seeds (`--fast`: one). It prints a table per scene against absolute bars (answers, stalls, stuck orders, bodies too
-close at rest and walking, walked length, sunk or off-ground bodies, the same digest twice) and one line,
-`crowd-gate: PASS` or `crowd-gate: FAIL`, and writes `.local/crowd-gate/crowd-gate.json`. It needs Eden's facts
-(`node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json`), so it is a local and nightly
-command, not part of a pull request's `ci`.
-The bars live in `v2/crates/worldd/tests/acts/crowd_gate.rs`; one changes only with one line saying why.
-
-Every night (`v2-crowd-gate`, a leg of its own) it runs three seeds; the table is in the run's summary and the report is
-the run's artifact `crowd-gate-<run>`. The leg does not fail for a bar that main misses already: it lists it as missed.
-It fails when the run did not finish, a scene or a bar is missing, the world had a fault, or a figure is over its limit in
-`v2/tools/bench/crowd-gate/limits.json` (`check.mjs`). A limit is what the three worst of many recorded seeds
-give together on one commit of main: the run is deterministic, but any change to the walk sends every body another way,
-as another seed does. Bodies too close at rest in `event-60` are rare, about one pair in two seeds, so three seeds say
-little of them: that bar is counted over twenty, and its limit is set by hand with its reason beside it, not from the
-three worst. How long such pairs stood so is reported, with no limit yet. Most of them are a pause in passing. Those
-where neither has an order left stay so until the next one, so they have a bar of their own from the same runs, and none
-is allowed. The first bar in `event-60` is
-counted over the same twenty. It has four figures, for they are not equally bad: walks that never got an answer (none is
-allowed, in any scene; a walk whose time is not up when the run ends is not counted), how many seconds too late the late ones
-came, all together, how late the latest one alone was, and Souls who were told but did not get 5 m away at the end. Its
-limits are set by hand, but in `indoors-12`, where nobody is late. The leg's runs go side by side, four at a time.
-A limit is never under the bar itself, so a bar main meets fails the leg only when it is missed.
-A change that makes a figure better records new limits in the same pull request (`check.mjs --record`). Every bar is
-read in world time from the log, so the machine's speed moves none of them; the tick's wall time (`tick p99`) does
-depend on the machine, and nothing judges it.
-
-- A walking or crowd pull request quotes the gate's table before and after the change.
-- A walking issue is filed only for a gate FAIL, or for a Soul stuck on a real or served world.
-
-## Going back to the live release
-
-A release that goes wrong is taken back by putting the engine before it back; the worlds stay as the new one wrote them.
-So every night `v2-goes-back-0` to `-4` (`v2/tools/ci.sh goes-back-<k>`, #11651) run the served tests and keep each world
-they leave, and start every one of them on the live release's engine, from its world kit (`v2/tools/live-worldd.sh`: the
-repository's latest release, no version in the code). A world has to start, run on for two seconds and let somebody walk
-0.4 m, or get up where everybody sits or lies. One that engine refuses and this build goes on with is red, by the name of
-the test that made it, with the engine's last words (`v2/crates/worldd/tests/edit_served/goes_back.rs`); so is a run in
-which nobody walks anywhere. A change that writes something new into a world needs nothing here but the served test it
-has anyway. What no served test does is not seen, and a value the live engine reads as something else is seen only where
-the world then stops or nobody can walk.
-
-## The stair under load
-
-Every night (on `v2-worldd-nightly`) `i9251_a_hundred_seeds_of_the_stair` (`v2/crates/sim/tests/turns.rs`) has a hundred
-walkers change places over one stair while one more stands on it, a hundred times. The run's summary says how many of
-the ten thousand arrive and how many rest by the stair's ends; the leg fails under 9800. Every pull request runs ten of
-the seeds, as a guard against a collapse only (950 of a thousand): ten seeds swing by some tens with any change to the
-walk.
-
-## Bundle gate
-
-`tools/test-harness/bundle-budget/` measures the web build's code chunks (keyed by name without the content hash, raw
-and gzip) against the reviewed `baseline.json`. It fails when a chunk or the total grows by 10 % or more beyond a small
-slack, or when a large new chunk appears.
-
-```sh
-node tools/test-harness/bundle-budget/budget.mjs --build --check     # build apps/web, compare, exit 1 on offenders
-node tools/test-harness/bundle-budget/budget.mjs --build --write     # accept a deliberate change
-```
-
-The gate never writes the baseline; only a reviewed commit does.
-
-When the baseline follows a change:
-
-- A pull request that changes the size of a file noticeably updates that file's line itself, and says why in one line.
-- The total moves together with the lines. A total left behind says nothing about the page.
-- A saving lowers the baseline at once, so that nobody uses up the room unseen.
-- A line or the total goes up only to what the joined page measures, with a maintainer's yes. It is never raised as room
-  to fill.
-- When two branches clash in the baseline, build the joined page and measure again. Adding up the two is wrong.
-
-The comparison runs in the CI job `types-web`, on the build it already makes, so growth fails `ci-ok` on the
-PR that causes it. A PR that changes only the baseline or the budget tool also selects
-`types-web`.
-
-## Controls gate
-
-`tools/test-harness/e2e-controls/controls.mjs` opens every moved world's page (`/w/<slug>/` whose config carries
-`v2Stream`) in headless Chromium and clicks each main header control. Time: the header's one time control is the pill
-(it must read "Live", with no other time control beside it); every time control is pressed in the panel it opens: Pause
-(the pill reads "Earlier · <clock>" and the clock holds), Play (it runs), Back 1 min (it must land about 60 s earlier
-on the same page, never "could not be loaded"), Back again, From the start, Link to this moment (the button says
-"Copied"; the link opened in a new tab must show that moment) and Return to live (the pill reads "Live"). Then the
-Broadcast menu, the sound switch, Explore, its places, following a Soul from
-Explore (a world whose Explore lists no Soul passes that step with "no Soul listed in Explore: nothing to follow"),
-New Soul (the dialog opens; nothing is submitted) and Sign in (a sign-in form must appear). A world fails on a
-failed step, any console error, or any 4xx/5xx answered by the page's own origin; the `ALLOW` list in the script is
-empty. Two kinds of 404 pass. One is a file of the world's own (`/w/<slug>/v2/uploads/1220…`) that its creator took away:
-a moment of the past still asks for it. The world as it is now is asked who names the file, on a page of its own opened
-live, 170 s at most in all. Nobody names it: a note. Somebody does, or nobody could be asked: the step fails
-(`settleUploads`). The other 404 that passes: a world still for days has no history index for those days, and the page's walk asks for each on its way back to
-the newest day that has one (v2/docs/archive.md rule 8): such a 404 passes when the page found an index on the nearest
-day it read below it with every day between read, the day is not after the world's own today, and the world had no
-public event that day (its `history/everyone/events/<day>` is not there). A day index missing for a day with public
-events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`).
-A moment of the past that comes only after the old limit (25 s, 45 s in the link's tab), while the page
-said it was loading, passes with a note too. Notes are in the log, in `summary.json` (`notes`) and in the run's warnings.
-A world whose `load` step fails has nothing to click: its remaining steps are not run and
-are reported as `skipped-after-load-failure`, which fails the world as a failed step does. A page that loses its WebGL
-context (`webglcontextlost` on a connected canvas) that the page did not release itself (a page's own
-`WEBGL_lose_context.loseContext()`, as when the arrival light ends, is not a loss; #7106) fails its world with one line, "the GPU runner lost the WebGL
-context (<slug>, during "<step>")", in place of the step timeouts that follow (the rest are
-`skipped-after-webgl-context-lost`): a runner fault, not a code fault; in the release it is also the job's error
-annotation. Site probes: `POST /v1/account/view-token` with no token is 401, `GET /w/<slug>/v1/me` is
-401, `/mars-assets/static-manifest.json` is 200. It only clicks: it never submits a form or signs in, so run it against
-production any time:
-
-```sh
-node tools/test-harness/e2e-controls/controls.mjs                       # production, every moved world
-node tools/test-harness/e2e-controls/controls.mjs --slugs eden --origin https://soul.game --out .local/e2e-controls/now
-```
-
-It writes `<out>/<slug>/verdict.json`, one screenshot per step and `<out>/summary.json` (default out
-`.local/e2e-controls/<time>`), and exits 1 on any failure. Playwright comes from `apps/web` (`SHIP_PLAYWRIGHT_FROM`
-points elsewhere; `SHIP_GPU=<label>` launches with that hardware GL renderer). In a release it is the `controls` job of
-`release.yml`, on a `souls-timed` runner's GPU as the eyes job (a hardware renderer or nothing: on a hosted runner's
-SwiftShader the page draws at about 2 fps and the walk never finished), after the activation and the engine move,
-and `publish` needs it: a failure publishes nothing and the summary gives the rollback. `eyes_only=true` runs it alone
-against the live site.
-
-## Conformance
-
-`packages/conformance` bakes, places and furnishes every core library def revision at its parameter endpoints and
-checks its geometry budgets. Known failures are pinned by exact def hash in `packages/conformance/conformance/*.json`.
-A change that alters a def revision fails until a new supplement in that folder re-pins its documented tuples, in the
-same change, with the reason in its note and in the folder's README. Never edit an older supplement.
-
-```sh
-pnpm --filter @souls/conformance test
-node packages/conformance/bin/conformance.mjs --shard 1/4 --out .local/conformance-1.json   # bounded sweep
-```
+Before pushing a `v2/` change, run `v2/tools/ci.sh quick`
+(about a minute warm): `cargo fmt --check`, the `no-kind-names` rule and Clippy with warnings as errors on the crates
+the branch changed against its merge base with `origin/main` (uncommitted and untracked files included;
+`V2_QUICK_BASE` names another base). A change to the workspace `Cargo.toml`, `Cargo.lock`, `clippy.toml` or the
+toolchain file lints the whole workspace. It is not a CI leg and replaces none: it exists so a three-second rule
+never costs a CI run. A crate whose dependents break is still CI's catch.
 
 ## Browser e2e
 
@@ -226,236 +102,6 @@ node e2e/local-smoke.mjs --build                 # any free port; --port N or E2
 `apps/web/test`, which [browser channel](testing/e2e.md#browser-channel) to launch, the scenarios in `e2e/scenarios/`
 and custom journeys with owned attempts.
 
-## CI window
-
-**Every push to a ready (non-draft) pull request runs `ci` once, with no label**:
-
-- **A ready PR** runs `scope`, `repo`, the light `qualify` legs its paths pick and the browser `smoke`, plus the
-  separate `security` (gitleaks, path-guard, scrub-guard), `proof` and `changelog` workflows. Labels start no run.
-- **A draft** runs `scope` and `repo` only. When its paths select heavier jobs, `ci-ok` fails as "Full CI deferred"
-  until it is marked ready for review, which starts a full run. Docs or tools-only drafts are never deferred.
-- **The merge queue runs no test again; it compiles the group.** A PR enters only with its required checks green at
-  its head, so a `merge_group` run of `ci` skips `scope`, `repo`, `qualify` and `smoke`. Two PRs green alone can still
-  combine into code that does not build, so `group-check` compiles the combined code: `cargo check --workspace
-  --all-targets --locked` of `v2/` and `tsc --noEmit -p apps/web`, each only when the group changed what it builds
-  from (`groupChecks` in `.github/scripts/ci-scope.mjs`). It runs on the runner the repository variable
-  `GROUP_CHECK_RUNNER` names, with its toolchain and cargo target kept there, else on a hosted one, and `ci-ok` waits for
-  it. The push to main that lands it runs its paths' light set; that and the daily full run are the net
-  after merging.
-- **`tools/playtest`'s own unit tests** run in the light `playtest` leg when a file under `tools/playtest`, a kind
-  (`content/kinds`) or an activity's short file (`content/activities`) changes, and in the daily full run. Every `*.test.mjs` there is in it,
-  or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669; none is today).
-- **`proof-ok` and `fragment` never block.** Both report success on every PR and merge group: no proof tier, journal
-  entry, maintainer sign-off or changelog fragment is required. `fragment` logs a warning for a malformed fragment.
-- **`contract` names the contracts a PR changes** (`.github/workflows/contracts.yml`, `tools/check/contracts/check.mjs`): one line
-  per contract whose files it touches, with the owner lane; a warning, never a failure, when the description lacks `Contract: C<n>`.
-- **The full battery runs daily at 06:23 UTC, not per change.** No `pull_request` or push run runs the `qualify` legs
-  that `ci-scope.mjs` marks `heavy: true` (`packages`, which includes the walk, and `launcher-0` to `-2`). They run in the
-  daily scheduled run on main (see CI on main below) and in a manual run. The step summary lists the legs left to the
-  daily run. The decision is `lightOnly` in `.github/scripts/ci-scope.mjs`.
-- **The launcher and the release tools have light legs (#6362).** `launcher-fast` runs on every change under
-  `tools/world-launcher/` (and every full-scope diff): the launcher test files measured under 10 s, `launcher.test.mjs`,
-  `cutover.test.mjs` and `create-new-engine.test.mjs`, and any launcher test file the change touches, itself or through
-  its source of the same name (`launcherFastFiles` in `ci-scope.mjs`), one at a time, within 10 minutes. A file with no
-  measured time runs there only when the change touches it. Runs that keep the `launcher-*` legs leave it out.
-  `ops-tools` runs `tools/release`, `tools/ci`, `v2/tools/ops/release` and `v2/tools/ops/proxy`'s tests when those
-  folders or the release workflows change, and in the daily run.
-- **`ci-ok` says what nothing checked.** The scope job outputs `unscoped`: the changed files no job of this run checks
-  (a heavy leg left to the daily run does not count; Markdown, `docs/`, `changes/` and images are left out; the repo
-  job's tests count for their sources). `ci-ok` prints them under "changed and checked by nothing", and fails when there
-  are some and no qualify job or smoke ran.
-- **Kinds' case files run only when they can change.** The `kinds` leg runs `tools/entry/*.test.mjs` and the
-  form-rules tests over `packages/form-rules/cases`. Only a change under `content/kinds/`, `content/activities/`,
-  `packages/form-rules/` or `tools/entry/`, or to one of two files of the page that read the kinds, picks it; a full-scope diff (the lockfile, `.github/`, an unmapped path) does not (`pathsOnly` in
-  `ci-scope.mjs`). The daily full run always runs it.
-- **A change in a folder whose readers are known runs only the v2 legs that read it** (#9723): `apps/web/public-assets/`, worldd's own tests
-  and `v2/tools/ops/` (`KNOWN_READERS` in `ci-scope.mjs`). Any other file runs what it did, and one no rule names runs every
-  job. `ci-scope.test.mjs` looks for each reader in the code: when it names a new one, find the leg that runs it, then add
-  that leg to the folder's or take the file off the list. The sim leg also leaves out the sim crate's tests and the hatch
-  (`V2_SKIP`) when nothing they read changed (`NOT_SIM`). The daily full run runs every leg and step.
-- **The decoder tests run in the `decoder` leg.** It builds the replica WASM package, sets `SOULS_REPLICA_PKG` and runs
-  the two tests that skip without it (`canonical-appearance.test.mjs`, `creator-build.test.ts`), failing if either skips;
-  only a change to `v2/crates/replica/`, `v2/Cargo.lock` or those tests' files picks it, and the daily full run (#5744).
-- **The Little Martians model tools run in the `floaters` leg** (#8771). `tools/make/floaters` is an npm package outside the
-  pnpm workspace: the leg installs it from its lock file with install scripts off, rebuilds the models from a made-up
-  archive, bundles the preview page and runs the policy table. Only a change in that folder picks it, and the daily run.
-- **The release bundle is built in the `release-bundle` job** (#6367): the release job's own install
-  (`v2/tools/ops/release/prepare.sh`) and `release.sh bundle` with stand-ins for the cargo programs
-  (`bundle-check.sh`), so an import the release's install set lacks fails its own PR. A change to what the bundle reads
-  or installs picks it (`BUNDLE_PATHS` in `ci-scope.mjs`), and the daily full run; it is light, so drafts run it too.
-- **Set down and template clear.** `set-down` (#9806) and `template-clear` (#10061) check, when a kind, a template or what
-  makes a template's facts changes, that a thing can be set down and that a template lays nothing where it can't lie.
-- **By hand**, `gh workflow run ci.yml --ref <branch> -f pr=<n>` runs a PR's path-scoped CI on its branch, on the branch's
-  own `ci.yml`, heavy legs included. It tells you the result, but it doesn't count for the queue.
-
-### Low-risk paths
-
-When every file a PR changes sits under `tools/entry/`, `content/kinds/`,
-`content/asks/`, `content/moves/`, `content/activities/`, `packages/form-rules/`, `docs/`, `changes/`, or is a root `*.md` other than
-`AGENTS.md` and `CLAUDE.md`, CI skips the smoke, `packages` (the walk) and `types-web` (the
-bundle). It runs `repo`, `soul-tools` (the tools' own tests), `kinds` (the
-entry tests and the form-rules tests). A change under `content/kinds/` also runs `client-cli`, which pins a hash of
-Eden's exported facts (#11205). A change under `packages/form-rules/src/` also
-keeps `types-web` and the `web-*` legs, because `apps/web` imports it. One file outside the list, or an empty or unreadable diff,
-and the usual path map decides; a changelog fragment beside other files selects nothing itself. `content/kinds` and `content/moves` also run
-the v2 legs, which load them. The list is
-`LOW_RISK` in `.github/scripts/ci-scope.mjs`. The push to main after a merge selects the same light set.
-
-To merge, label the PR `merge:ready` for the merge train. One the train would not hold
-([what it holds](process/agent-workflow.md#the-merge-train)) can also be enqueued directly: `gh pr merge <n> --squash` (add
-`--auto` to enqueue once its checks are green). The decision is `windowFor` and `windowed` in
-`.github/scripts/ci-scope.mjs`.
-
-### CI on main
-
-A push to main runs the light set its paths pick. Push runs
-share one concurrency group, `ci-main`: the one under way finishes, and of those waiting GitHub keeps the newest (#9490),
-so when merges land quickly some main commits get no run of their own. The full battery, every leg, runs once a day on main: the scheduled run
-at 06:23 UTC (`schedule` in `ci.yml`), in its own group, `ci-daily`, which nothing cancels. A manual run
-(`gh workflow run ci.yml --ref main`) is full scope too. Main's CI blocks nothing: the merge queue doesn't read it. A
-red daily run gets a same-day fix lane: a red full run (daily, or manual with no `pr`) posts one comment on the open
-issue titled "Nightly battery", one line for each failing test, those main's last red run did not have first
-(`nightly-report` in `ci.yml`, `.github/scripts/nightly-report.mjs`). The schedule's two later times stand down after a
-green full run; after a red one, one more full run goes ahead if main has moved (`release-nightly.mjs` `standDown`). Each
-full run also builds a bay five times and the shade once through real clients (job `client-builds`,
-`tools/playtest/rack-bay/nightly.mjs`, #9120): four released Soul clients with fake minds on a local world each send
-`look`, one `join`, wait, and one `leave`. A run fails on an empty place, a missing joint, a client error or more than
-six minutes, and writes a row with its time, client errors and refusals by code to the run's summary. It also runs one local
-world with ten Souls for 75 minutes and fails when a process's memory keeps climbing, naming it, or when the world's
-history archive was not running all through (job `memory-flat`, `tools/bench/memory-flat/run.mjs`, #8111, #9795). The daily run on
-main, red or green, keeps one comment on the "Nightly battery" issue up to date: every bay build of the night, those of
-the engine alone and those of the real clients, in one table, and for how many nights in a row all of them passed
-(#6503). A build set aside as a known gap makes a night not clean. GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
-28 Nov). The later scheduled times are backups: such a run cancels itself within a minute when the day's full run is
-green or still going, or after two red ones, and its page says "No result" and why. A job that a cancel stopped is
-reported as no result, never as a failure; one stopped at its time limit is a failure. The merge train's `mainCiState` (used only when the
-merge queue is off) reads the newest completed full run, daily or manual, and a red light push after it still counts.
-A release wants main's last full run green ([the release](release.md)).
-
-### Launcher test legs
-
-The launcher's unit tests (V3-launcher-unit) run in three parallel CI legs, `launcher-0` to
-`-2`, each file one at a time. `.github/scripts/test-legs.mjs` splits the directory listing by the seconds per file
-measured on one hosted run (`test-leg-durations.json`); a missing or stale entry only unbalances the legs, never drops
-or repeats a file.
-
-### The tools' tests
-
-The job `soul-tools` runs the tools' own tests, one and a half to two minutes hosted. It is picked by its own paths
-(`content`, `packages/form-rules`, and the page's code, `apps/web/src` and `apps/web/test`, which
-the tools' tests import or read, #11205) and by every full-scope run, and a failure blocks through `ci-ok`.
-
-**Every test file runs in some job** (#8840). `.github/scripts/tool-tests.test.mjs`, in the `repo` job, reads the commands
-of the jobs and fails with the name of each `*.test.*` file that none of them runs. `soul-tools` also runs the tests in
-the tools' folders that need no Rust, media, ffmpeg or browser (`TOOL_DIRS` in `.github/scripts/tool-tests.mjs`), and
-`mars-engine` those beside the renderer's sources. The few too slow for a pull request (`SLOW`) run daily, in `packages`.
-What only a person starts is listed by name with its reason (`BY_HAND` in `.github/scripts/tests-not-run.mjs`).
-
-### Engine v2
-
-Eleven parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
-on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every cargo build in `ci.yml` keeps line numbers only,
-`CARGO_PROFILE_DEV_DEBUG=line-tables-only`, which the key's `lt` names, so the target and the cache stay small, #8947; every leg
-restores it; `v2-rust` saves it on main, on a miss: an entry saved from a pull request would evict main's); they skip the pnpm install. `v2-rust` runs the small Node checks
-and every package's tests but sim's and worldd's; `v2-sim` (with Clippy, the format check and the other rules that build nothing) and `v2-worldd` run those two packages' tests, all but
-worldd's `tests/edit_served.rs`, which runs in three parts, every third test of its list each, as `v2-worldd-edit-0` to
-`-2` (31 to 39 minutes in one job on 21 Dec, #9266; in two, 33 to 44 on 29 Dec, and past the 45-minute limit on a slow runner, #12154), and worldd's long test files (`v2/tools/ci.sh`
-`WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793), and its slow ones (`WORLDD_SLOW`,
-about 19 minutes on 20 Dec: with them `v2-worldd` took 42 to 44 of its 45 minutes), which run as `v2-worldd-slow`
-(#8947). A new test file runs in `v2-worldd`; one that takes minutes there moves to a list by its time in that job's
-log. The tests that fill a disk are
-`#[ignore = "needs a small file system …"]`, so a plain `cargo test` counts them as ignored, never as passed; `v2-worldd`
-runs them by that reason, each on a 64 MiB file system `ci.yml` mounts for it, and fails if one is missing or any of
-them did not run (#8759). A test over about 5 minutes is
-`#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
-on two legs of their own, `v2-worldd-nightly` and `v2-worldd-nightly-storeys`, which only those runs have and which
-share them, each test on one): on the first, among others, the joined build of a bay
-in seven variants and the shade (`edit_served/member_variants.rs`, #6503), each of which writes a row (places, joints,
-leaves, longest stop with no reason published, ticks with a body over loose stock) to the run's summary and, on a red
-run, to the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and
-does not run; it has a row there too, NOT PROVED with the issue's number, so a green leg is not every build proved. No test
-only reports: a leg that runs a test fails with it, and a red full run comments on the "Nightly battery" issue, naming each
-job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Thirteen more legs only those runs have, and a pull request that changes Eden's template (#10448), `v2-facts-sim-0` to `-4`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
-sim's each every fifth chosen test, worldd's first five each every fifth of `tests/eden.rs`, its last two the other test programs; each builds only the
-programs it runs, #11154) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
-#6365), export Eden's (with Eden's map for worldd's, so each thing names its entry), the Mars camp's and the Mars campus's facts files with
-`v2/tools/import-eden/export/export.ts` (so they run the pnpm install) and run every test whose ignore reason starts
-`needs … facts`, chosen by that reason and checked by count; a measure starts its reason `a measure:` and stays out, and
-a test that fails is set aside as `fails: #<issue>, …` with its issue open. Each writes "facts tests: N ran, M set aside"
-to the job summary. On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
-for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793), and `v2-speed-bars` asserts the
-wall-clock bounds in release (a miss warns; on `v2-client` their build took it to 45 minutes, #5540).
-`v2-wasm` compares WASM with native answers. `v2-optimised` runs the steps that build in release: the body presets, the
-Eden showcase plans and the entries runner (#9490). `v2-client` drives the pinned client through pairing, movement and
-owner messages. It also tests the served-set switch, calendar, climbing, ground walking and speech
-(`v2/client/served/`). The [client repository's served-world suite](https://github.com/soulsimulation/soul/blob/main/served/e2e/world.test.mjs)
-covers the client source across a world restart. Together the v2 legs
-run exactly what `ci.sh` with no argument runs, and `ci-ok` needs each leg that ran. Each leg is picked by its own
-inputs (`V2_PATHS` in `.github/scripts/ci-scope.mjs`), in pull request and merge group runs alike, and every leg by a
-full-scope run. Changes to shared engine inputs pick the engine legs. The client pin selects `v2-client` and
-the client pick-up check. Other client and page inputs can also select `v2-rust`, the hatch tests in `v2-sim`,
-or `v2-wasm` for the pinned client compatibility source. The Rust legs have no path selection for `v2/docs`.
-A change only under `v2/` runs v2 legs
-alone, has scope `none` in the path map (no walk, bundle or conformance tests) and is T1, its docs included. The
-publication check and the secret scanner always apply. Later tasks add their steps to a leg in `v2/tools/ci.sh`, not new jobs.
-
-### Pre-push quick check
-
-Before pushing a `v2/` change, run `v2/tools/ci.sh quick`
-(about a minute warm): `cargo fmt --check`, the `no-kind-names` rule and Clippy with warnings as errors on the crates
-the branch changed against its merge base with `origin/main` (uncommitted and untracked files included;
-`V2_QUICK_BASE` names another base). A change to the workspace `Cargo.toml`, `Cargo.lock`, `clippy.toml` or the
-toolchain file lints the whole workspace. It is not a CI leg and replaces none: it exists so a three-second rule
-never costs a CI run. A crate whose dependents break is still CI's catch.
-
-### Served-world end-to-end
-
-The pinned-client walk and owner-message tests run against built world, gateway and
-directory programs in `v2-client`. The client repository runs its own served-world suite on changes to the client.
-
-<a id="object-state"></a>
-### Object state: the test of record
-
-`v2/crates/worldd/tests/visible_state.rs` (#5436, in the
-`v2-worldd` leg, about 45 s) is the test of record for a thing's state: on a served N2 world with the library's own
-entries, a Soul switches a desk lamp on, opens a door and switches a screen on; each field is read under the thing's id,
-kept over a restart from the log, and switched back by the restarted world (which its entry allows only from on). Then
-the lamp, lit, is carried into another room and set down, and is there and lit after a second restart. What the page
-draws of the same three (lit and unlit, open and shut, on and off, held while carried, again after a reload) is judged
-by looking, on a local Eden; the pull request names the stills.
-
-### Self-hosted runners
-
-The `qualify` legs that `ci-scope.mjs` marks `heavy: true` (the legs
-whose hosted median is over about 8 minutes: `packages`, `launcher-*`) run on the runners named by the
-repository variable `CI_HEAVY_RUNNER` when it is set (one label, such as `souls-ci`, or a JSON array of labels). Every
-other leg, and every leg while the variable is unset, runs on GitHub-hosted runners, so one run uses both pools at
-once. The browser `smoke` leg and the `mars-engine` leg always stay GitHub-hosted: `mars-engine` has a wall-clock budget that a
-loaded shared host misses (#1162). One runner instance takes one job at a time, so routing is only worth it with several
-instances online; a leg moves between pools by its flag, and `ci-scope.test.mjs` pins the split. `tools/ci/setup-runners.sh` sets them up on one Linux host, run there as root: N instances, each a
-systemd service under one dedicated unprivileged user, with the label, and Playwright's Chromium system packages when
-the OS has them (not Ubuntu 20.04). It is idempotent, takes the registration token as an argument and names no host;
-its header shows the one-line invocation from a workstation. The steward sets and clears `CI_HEAVY_RUNNER`. These jobs
-run a change from a fork on hosted machines, whatever the variables say (`workflow-pipes.test.mjs` holds every workflow
-to that). What it changes in the workflows themselves is read before its checks are approved.
-
-## Renames
-
-A pull request that removes or renames a test of the page, the packages, the launcher, `client-eval` or
-`tools/test-harness` declares it in `tools/test-harness/renames.json`, so no test disappears unsaid (#1462). CI's `repo`
-job runs `.github/scripts/gate-renames.mjs`, which reads the literal titles of `test()`, `it()`, `describe()`, `suite()`
-and `t.test()` in each changed test file at the merge base and at the head.
-
-- **A rename** has `step` (the suite, `fileStep` in the script), `from`, `to` (an id or a list), `reason` and `pr`. An id
-  is `ancestors > title`, with the package first for V3-packages.
-- **A removal** has `removed: true` in place of `to` (#5539). The reason is required.
-- **A suite title** that is gone needs entries for the tests under it.
-- **A new unconditional `skip` or `todo`** needs its `tools/test-harness/quarantine.json` entry.
-
-Titles built at run time are listed as unchecked, and so are the literal titles gone from a suite whose changed files build
-titles at run time: they may still run. A regex literal with a quote or backtick can mislead the reader for that file. To
-check a branch: `node .github/scripts/gate-renames.mjs --base origin/main`.
-
 ## Playtests and the swarm director
 
 - [testing/playtests.md](testing/playtests.md): scenarios, batteries and rehearsals play Souls in a local world; how to
@@ -466,21 +112,6 @@ check a branch: `node .github/scripts/gate-renames.mjs --base origin/main`.
   several scripted Souls from a cast file.
 - [testing/recording-metadata.md](testing/recording-metadata.md): what every recording tool writes beside its clip.
 
-## What to run when
-
-| Change | Run before the PR |
-|---|---|
-| Docs, tools only | links resolve; the tool's own tests if it has them |
-| Launcher, tools or package logic | `node --test` on touched files, `tsc -p` of touched packages |
-| Engine v2 (`v2/`) | `v2/tools/ci.sh quick` before each push; the touched crate's or client's tests |
-| Anything that can move geometry, navigation or god builds | add the walk gate |
-| Web app | `pnpm --filter @souls/web build`, the bundle gate, the local smoke, an uncut clip of the changed journey |
-| Library defs, generators, compiler | `library.test.ts` and `catalogue-checks.test.ts` (budgets and holds), conformance, plus a supplement when a revision changes |
-| Soul behaviour, navigation, the shared protocol | the above plus a scenario playtest with two repeats per arm |
-| Release head | a green full run of CI on main, then the release workflow ([the release](release.md)) |
-
-Don't re-run a check that passed on the same tree.
-
 ## Proof tiers
 
 A PR's tier comes from the paths it changes, mapped in [process/PROOF-POLICY.yml](process/PROOF-POLICY.yml);
@@ -488,37 +119,3 @@ A PR's tier comes from the paths it changes, mapped in [process/PROOF-POLICY.yml
 tools) needs lint; T1 (logic) focused tests and typecheck; T2 (visible behaviour) adds an uncut real-speed clip on a
 fake-mind world; T3 (Soul behaviour, navigation, the shared protocol) adds a scenario playtest; T4 is the release head. A task ends at merge; its capability is done when it has been walked on the real URL
 with real input ([agent workflow](process/agent-workflow.md)).
-
-### Recording a proof clip on a GPU runner
-
-When the local machine is busy, record the clip on a `souls-timed` runner with its GPU: write a clip kit in
-`tools/proof/clips/<kit>/` (`kit.json` with the template, viewport and any `localStorage` such as
-`{"sim.dev": "admin"}`, and `steps.mjs`), push it to an `agent/` branch, then dispatch the timed run from that branch.
-The runner brings up the ref's page on a world of the template
-(`tools/playtest/arena/new-engine/old-page.mjs`, built in the job); `_shared/cast.mjs` pairs the kit's Souls through
-the new client, names them and joins them, and its `walk`, `actOn` and `find` act by words in a Soul's own copy. The
-ride kits board by the ride's `board` form, waiting while it is away on its course (`_shared/ride.mjs`). A kit whose
-verbs have no new-engine form yet (the television, the core ferris wheel) carries `skip` in its kit.json, saying why
-and what is missing, and the runner refuses it by name:
-
-```bash
-gh workflow run timed-run.yml --ref agent/<kit-branch> -f command=clip -f ref=agent/<pr-branch> -f args='--kit <kit>'
-gh run download <run-id> -D .e2e/clip-<run-id>
-node tools/proof/upload.mjs --pr <n> .e2e/clip-<run-id>/clip/<kit>-desktop.mp4
-```
-
-The kit and the recorder come from the workflow's branch, the app from `ref`. The recorder runs with
-`SIM_PROOF_GPU=hardware`: it fails (exit 5) rather than fall back to SwiftShader, and the log and the sidecar's `gl`
-name the renderer. The log also prints the clip's frame timing (frames, mean fps, largest gap) beside the take's wall
-clock. The job holds no write token, so the clip comes back as the run's artifact and `upload.mjs` attaches it.
-
-A carry page survey (`runOwnedAttempt` with `tools/proof/drivers/carry-native-page.mjs`, #5418) runs wholly on
-one machine: world, page and a headless browser, in a checkout of the tool beside one of the product with
-its natives, replica and page built there. On Linux `launchArgs` (`tools/playtest/lib/platform.mjs`) draws on the
-graphics card through ANGLE over EGL when an NVIDIA card is found and on SwiftShader otherwise (a caller asking for
-`swiftshader` keeps it; macOS is unchanged); the run records the WebGL renderer in `browserProvenance.gl`. It counts
-the distinct pictures in its own film (`node tools/proof/distinct-pictures.mjs <film> [from to]`) and fails under 15 a
-second over the seconds in which the picture moves: a film drawn slower cannot show whether a climb or a carry is
-smooth. A ledger moved to another machine with its evidence records the move once (`ledgerMove`); its earlier records
-keep their paths and are read at the new place.
-

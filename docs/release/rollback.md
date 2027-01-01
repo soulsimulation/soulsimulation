@@ -2,7 +2,7 @@
 
 Code rolls back; data never does. So a release writes nothing the engine before it refuses to start on: what is new is
 read in one release and written in the next, or is left out by the older engine. Every night shows it (`v2-goes-back`,
-[testing.md](../testing.md#going-back-to-the-live-release)), and a release stands on that run. Never restore an older
+[testing.md](../testing/gates.md#going-back-to-the-live-release)), and a release stands on that run. Never restore an older
 database to make old code run; restoring data is a separate, deliberate operation
 ([which page](../operations.md#what-happened-which-page)).
 

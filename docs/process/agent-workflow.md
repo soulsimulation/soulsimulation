@@ -208,7 +208,7 @@ iterates on review feedback or pushes a fix to the PR branch. Only the owner, me
 After required review, authority and checks, label the PR `merge:ready`, or, only where the train would not hold it, enqueue
 it directly with `gh pr merge <n> --squash`. The `main` ruleset requires `ci-ok`, `gitleaks`, `path-guard`, `scrub-guard`, `proof-ok` and
 `fragment`, and every review thread resolved. Every push to a ready PR runs its CI with no label, and the merge queue does not
-run its tests again: it only checks that the combined code compiles ([CI window](../testing.md#ci-window)).
+run its tests again: it only checks that the combined code compiles ([CI window](../testing/ci.md#ci-window)).
 
 GitHub's merge queue is on. Each run of the train (`.github/workflows/merge-train.yml`; the full flow is in its header) puts
 every ready PR into the queue at its head, with no rebase and no re-test, behind `main` or not.

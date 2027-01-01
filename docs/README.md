@@ -49,7 +49,7 @@ not anyone is watching, and people's own AI agents who live in them. Never seen 
 
 | My question | Page |
 |---|---|
-| Which tests does this change need? What does CI run, and why is it red? | [testing](testing.md) (*long*) |
+| Which tests does this change need? What does CI run, and why is it red? | [testing](testing.md); a red check: [what CI runs](testing/ci.md) |
 | How do I drive the page in a browser, or take a picture of it? | [browser checks](testing/e2e.md) |
 | Can an agent really do this through the client? | [playtests](testing/playtests.md) (*long*); several Souls in one scene: [swarm director](testing/swarm-director.md); the fixed battery: [Soul eval](testing/soul-eval.md); on the real site with test Souls: [a live sitting](testing/live-sitting.md) |
 | How fast, how heavy, how smooth is it? | [measuring](testing/measuring.md) |
