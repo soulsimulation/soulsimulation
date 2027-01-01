@@ -3,12 +3,15 @@
 //! minute as if it were the one asked for.
 
 use archive::Archiver;
+use archive::live::{Edge, Said};
 use archive::script;
 use directoryd::directory::store::{Memory, Object, Store, Tag, When, md5};
 use replica::effects::Header;
 use replica::encode::Name;
 use replica::history::DayIndex;
+use replica::history::events::ClosedKinds;
 use replica::ids::Id;
+use replica::tree::Tree;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -336,4 +339,139 @@ fn i12168_what_a_day_has_thinned_stays_said_until_the_run_has_come_so_far() {
     assert!(said[until..].iter().all(Option::is_none), "{said:?}");
     ends(&mut a);
     assert!(public(&store) == whole, "what this run says of it");
+}
+
+/// The world's tree as a checkpoint after the first `parts` parts has it.
+fn checkpoint(w: &World, parts: usize) -> Tree {
+    let mut tree = Tree::start(w.root, w.kind.clone());
+    sim::checkpoint::replay(&mut tree, &w.header, &w.parts[..parts], 0).unwrap();
+    tree
+}
+
+/// An edge from a checkpoint after `from` parts that has read up to part `to`, and what it says then.
+fn edge(w: &World, from: usize, to: usize) -> (Edge, Said) {
+    let tree = checkpoint(w, from);
+    let mut edge = Edge::new(&tree, &w.header, ClosedKinds::default(), None);
+    for p in &w.parts[from..to] {
+        edge.feed(p).unwrap();
+    }
+    let said = Said::Minutes(edge.take(true).unwrap());
+    (edge, said)
+}
+
+/// What is asked for most after a start, a minute ago, is there after the first part made again, and the day is whole:
+/// what the edge made is what the remake makes, so no minute of it is sent twice, and the end is as without it.
+#[test]
+fn i12168_the_latest_minutes_are_there_while_the_rest_is_made_again() {
+    let w = World::new();
+    let whole_store = w.saved(w.parts.len());
+    let (truth, whole) = (index(&whole_store), public(&whole_store));
+    // Killed in the middle of a minute; its log goes on after what it had saved.
+    let store = Served::default();
+    let mut a = w.open(&store);
+    let killed = w.parts.len() * 2 / 3;
+    for (n, p) in w.parts[..killed].iter().enumerate() {
+        a.push(n as u64, p.clone()).unwrap();
+    }
+    a.publish_open().unwrap();
+    drop(a);
+
+    let mut a = w.open(&store);
+    a.catching_up().unwrap();
+    assert!(says(&index(&store), &truth) > 300);
+    assert!(a.newest_found().is_some());
+    let (tx, rx) = std::sync::mpsc::channel();
+    a.follow(rx);
+    let last = w.parts.len() - 6;
+    let (mut edge, said) = edge(&w, killed - 20, last);
+    tx.send(said).unwrap();
+    a.push(0, w.parts[0].clone()).unwrap();
+    let latest = index(&store);
+    assert_eq!(latest.unsure, [], "the day is whole");
+    let starts = |ix: &DayIndex| ix.bundles.iter().map(|b| b.0).collect::<Vec<_>>();
+    assert_eq!(starts(&latest), starts(&truth)[..starts(&latest).len()]);
+    assert!(starts(&latest).len() >= starts(&truth).len() - 3);
+    // The minutes before the open one are those of a run that was never stopped.
+    let finished = latest.bundles.len() - 1;
+    assert_eq!(latest.bundles[..finished], truth.bundles[..finished]);
+
+    // The world goes on, and so does the edge.
+    for p in &w.parts[last..] {
+        edge.feed(p).unwrap();
+        tx.send(Said::Minutes(edge.take(true).unwrap())).unwrap();
+    }
+    for (n, p) in w.parts.iter().enumerate().skip(1) {
+        a.push(n as u64, p.clone()).unwrap();
+        assert_eq!(index(&store).unsure, [], "after part {n}");
+        assert_eq!(starts(&index(&store)), starts(&truth), "after part {n}");
+    }
+    let sent = a.shelf.writes.bundles;
+    ends(&mut a);
+    assert!(a.shelf.writes.bundles <= sent + 2, "the open minute at most");
+    #[allow(clippy::disallowed_methods)] // As in `ends`.
+    let now = std::time::Instant::now();
+    let grace = std::time::Duration::ZERO;
+    for _ in 0..3 {
+        a.shelf
+            .let_go(now, grace, |_| BTreeSet::new(), |_| Ok(()))
+            .unwrap();
+    }
+    assert!(public(&store) == whole, "as if it never stopped");
+}
+
+/// An edge whose first whole minute comes after the last one saved: what lies between stays unsure until it is made again.
+#[test]
+fn i12168_what_lies_before_the_latest_minutes_is_not_told_as_still() {
+    let w = World::new();
+    let truth = index(&w.saved(w.parts.len()));
+    let store = w.saved(w.parts.len() / 2);
+    let mut a = w.open(&store);
+    a.catching_up().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    a.follow(rx);
+    tx.send(edge(&w, w.parts.len() * 3 / 4, w.parts.len()).1).unwrap();
+    let mut before = usize::MAX;
+    for (n, p) in w.parts.iter().enumerate() {
+        a.push(n as u64, p.clone()).unwrap();
+        let unsure = says(&index(&store), &truth);
+        assert!(unsure <= before, "ever fewer: part {n}");
+        before = unsure;
+        if n == 0 {
+            assert!((200..300).contains(&unsure), "{unsure}");
+            let ix = index(&store);
+            assert!(ix.tells_of(MINUTES * MINUTE - 1), "the latest are there");
+        }
+    }
+    assert_eq!(before, 0);
+    ends(&mut a);
+    assert_eq!(index(&store).bundles, truth.bundles);
+}
+
+/// An edge that ends, or panics, leaves nothing of its own behind, and the days say again what they may not tell of.
+#[test]
+fn i12168_an_edge_that_ends_takes_its_minutes_with_it() {
+    let w = World::new();
+    let store = w.saved(w.parts.len() / 2);
+    let mut a = w.open(&store);
+    a.catching_up().unwrap();
+    let was = public(&store);
+    let (tx, rx) = std::sync::mpsc::channel();
+    a.follow(rx);
+    tx.send(edge(&w, w.parts.len() / 2 - 9, w.parts.len()).1).unwrap();
+    a.push(0, w.parts[0].clone()).unwrap();
+    assert!(public(&store) != was);
+    drop(tx);
+    a.push(1, w.parts[1].clone()).unwrap();
+    let (now, left) = (index(&store), DayIndex::read(&was[INDEX]).unwrap());
+    assert_eq!(now.unsure, left.unsure);
+    assert!(now.bundles.len() >= left.bundles.len() - 1);
+    for key in public(&store).keys() {
+        assert!(was.contains_key(key) || key.contains("/history/"), "{key}");
+    }
+    // And the run goes on to the end as ever.
+    for (n, p) in w.parts.iter().enumerate().skip(2) {
+        a.push(n as u64, p.clone()).unwrap();
+    }
+    ends(&mut a);
+    assert!(public(&store) == public(&w.saved(w.parts.len())));
 }

@@ -54,6 +54,7 @@ use sim::checkpoint::replay;
 use sim::log::crc32c;
 
 pub mod changes;
+pub mod live;
 pub mod past;
 pub mod script;
 pub mod thin;
@@ -1576,6 +1577,8 @@ pub struct Shelf<S: Store> {
     reached: Option<i64>,
     catching: bool,
     unsure: BTreeSet<i64>,
+    /// What an edge has made of the latest minutes meanwhile (`live.rs`).
+    live: Option<live::Live>,
     /// The files of large grounds in the store, by key, once it was asked for them.
     grounds: Option<BTreeSet<String>>,
     /// #10267: the bundles under their hash that a newer one of the same minute took the place of ([`Shelf::let_go`]).
@@ -1606,6 +1609,7 @@ impl<S: Store> Shelf<S> {
             reached: None,
             catching: false,
             unsure: BTreeSet::new(),
+            live: None,
             grounds: None,
             older: BTreeMap::new(),
             kept: thin::Kept::new(i64::MIN),
@@ -1636,7 +1640,7 @@ impl<S: Store> Shelf<S> {
 
     /// #12168: the times of the index `ix` that its rows may not tell of yet, while the run makes again what was there: from
     /// each minute the store has and no row names to the next row, until the run has passed it; and from the last row of
-    /// the last day on, for a world that was killed had more to save than it had saved.
+    /// the last day on, for a world that was killed had more to save than it had saved, until an edge tells of it (`live.rs`).
     fn unsure_of(&self, ix: &DayIndex) -> Vec<(i64, Option<i64>)> {
         if !self.catching {
             return Vec::new();
@@ -1653,8 +1657,13 @@ impl<S: Store> Shelf<S> {
             .map(|(_, found)| found.start)
             .filter(|s| !named.contains(s) && !passed(*s) && !self.thins(*s))
             .collect();
-        let last_day = self.newest_found.max(self.reached).map(day_of);
-        if last_day == Some(ix.day) {
+        if let (Some(live), Some(found)) = (&self.live, self.newest_found) {
+            // An edge tells of all from its first minute on. What is between the last run's minutes and that one waits.
+            let waits = found < live.from && self.reached.is_none_or(|r| r < live.from);
+            if waits && (day_of(found)..=day_of(live.from)).contains(&ix.day) {
+                lacks.extend(named.range(..live.from).next_back());
+            }
+        } else if self.newest_found.max(self.reached).map(day_of) == Some(ix.day) {
             lacks.extend(named.last());
         }
         let mut out: Vec<(i64, Option<i64>)> = Vec::new();
@@ -1673,7 +1682,7 @@ impl<S: Store> Shelf<S> {
         if self.newest_found.is_none() {
             return Ok(());
         }
-        self.catching = true;
+        (self.catching, self.live) = (true, None);
         let days = self.stale.values().map(|f| f.start);
         let days: BTreeSet<i64> = days.chain(self.newest_found).map(day_of).collect();
         for day in days {
@@ -1684,7 +1693,7 @@ impl<S: Store> Shelf<S> {
 
     /// #12168: the run has taken all that the world had saved: no index is unsure of anything any more.
     fn caught_up(&mut self) -> R<()> {
-        self.catching = false;
+        (self.catching, self.live) = (false, None);
         for day in std::mem::take(&mut self.unsure) {
             self.say_unsure(day)?;
         }
@@ -1944,16 +1953,15 @@ impl<S: Store> Shelf<S> {
     }
 
     fn bundle_key(&self, b: &Bundle, hashed: bool) -> String {
-        let day = day_of(b.start);
+        self.key_of(b.start, &b.hash(), hashed)
+    }
+
+    fn key_of(&self, start: i64, hash: &[u8; 32], hashed: bool) -> String {
+        let key = format!("{}bundles/{:08}/{start:020}", self.prefix, day_of(start));
         if hashed {
-            format!(
-                "{}bundles/{day:08}/{:020}-{}",
-                self.prefix,
-                b.start,
-                replica::encode::to_hex(&b.hash())
-            )
+            format!("{key}-{}", replica::encode::to_hex(hash))
         } else {
-            format!("{}bundles/{day:08}/{:020}", self.prefix, b.start)
+            key
         }
     }
 
@@ -2060,6 +2068,8 @@ pub struct Archiver<S: Store> {
     reached: Option<i64>,
     /// The uploads the parts fed so far name (`past.rs`).
     past: past::PastUploads,
+    /// The edge it follows until it has caught up (`live.rs`).
+    following: live::Following,
 }
 
 impl<S: Store + Clone> Archiver<S> {
@@ -2088,6 +2098,7 @@ impl<S: Store + Clone> Archiver<S> {
             stale,
             reached: None,
             past: past::PastUploads::default(),
+            following: live::Following::default(),
         })
     }
     /// An unbased archive just opened, its event index to say nothing of what goes into a thing of a `closed` kind
@@ -2173,6 +2184,7 @@ impl<S: Store + Clone> Archiver<S> {
             stale: BTreeMap::new(),
             reached: None,
             past: past::PastUploads::default(),
+            following: live::Following::default(),
         };
         out.shelf.read_mark()?;
         let segments = fetched.map(|f| f.segments).unwrap_or_default();
@@ -2407,6 +2419,7 @@ impl<S: Store> Archiver<S> {
         if was {
             self.publish_open()?;
         }
+        self.following = live::Following::default();
         self.shelf.caught_up()?;
         Ok(was)
     }
@@ -2466,6 +2479,7 @@ impl<S: Store> Archiver<S> {
         Ok(())
     }
     fn feed_public(&mut self, n: u64, bytes: &[u8]) -> R<()> {
+        self.following.take(&mut self.shelf)?;
         // The bundler applies the part: its state is the world before it here, and as the part leaves it below.
         let part = Part::read(bytes)?;
         if self.reached.is_none() && n > 0 {
