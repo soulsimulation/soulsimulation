@@ -113,15 +113,9 @@ export class BroadcastStage {
   /** #10938: the activities somebody has the floor of, for the director (none in the past: the world's facts are the present's). */
   floors(entities: Record<string, Entity | undefined>, speaking: ReadonlyMap<string, { at: number }>, now: number, past = false): FloorOn[] {
     if (past) return [];
-    const w = this.follow.world, acts = new Map<string, FloorActivity>(), drawn = (node: string) => entityFor(entities, node) ?? [];
-    for (const id in entities) {
-      const node = entities[id] ? nodeFor(w, id) : null;
-      for (const a of (node && w.facts.of(node)?.activities) || []) if (!acts.has(a.id)) {
-        const f = w.facts.floor(a.id);
-        acts.set(a.id, { id: a.id, started: !!a.started, members: a.members.flatMap((m) => drawn(m.body)), floor: f && { ...f, holders: f.holders.flatMap(drawn), all: f.all.flatMap(drawn) } });
-      }
-    }
-    return this.floor.on([...acts.values()], (id) => !!entities[id], speaking, now);
+    const facts = this.follow.world.facts, drawn = (node: string) => entityFor(entities, node) ?? [];
+    const acts = facts.withFloor().map((id): FloorActivity => { const f = facts.floor(id); return { id, started: !!f?.started, members: f?.members.flatMap((m) => drawn(m.body)) ?? [], floor: f && { ...f, holders: f.holders.flatMap(drawn), all: f.all.flatMap(drawn) } }; });
+    return this.floor.on(acts, (id) => !!entities[id], speaking, now);
   }
   private readonly floor = new FloorPage();
   /** The last picture was a sign's: the next one of the planner is a cut. */
@@ -192,6 +186,9 @@ export class BroadcastStage {
       this.follow.advance(f);
       this.t += f.step;
       const seen = groupsIn(this.follow.world, f.entities, f.chunks, f.tick, f.dt, focus?.p ?? null, f.past);
+      // (#10938: those of a talk or a table are together by their links, which the finder does not read)
+      const at = choice.key.startsWith('floor:') ? choice.key.slice(6) : null, known = at ? this.follow.world.facts.floor(at) : null;
+      if (at && known && !f.past && !seen.activities?.some((x) => x.id === at)) seen.activities = [...seen.activities ?? [], { id: at, name: null, started: true, members: known.members.flatMap((m) => { const body = entityFor(f.entities, m.body); return body ? [{ body, role: m.role }] : []; }) }];
       // (#11377: whoever stands together as a page opens has for a while: the finder, which waits seconds to be sure, is told so within three pictures)
       if (this.arriving === 'choosing' && this.met < 9) for (let i = 0; i < 3; i++, this.met++) this.finder.update(this.t += 0.7, 0.7, seen);
       this.groups = this.finder.update(this.t, f.step, seen);

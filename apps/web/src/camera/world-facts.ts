@@ -86,7 +86,7 @@ export type Place = {
 /** #10938: an activity's floor now, and the faces of it that show something: where (metres, the face's outward direction a unit vector), how large, and
  *  `page`, which changes whenever what it shows does. */
 export type ShownSign = { at: [number, number, number]; out: [number, number, number]; w: number; h: number; page: string };
-export type ActivityFloor = Floor & { signs: ShownSign[] };
+export type ActivityFloor = Floor & { signs: ShownSign[]; members: { body: string; role: string | null }[]; started: boolean };
 export type Conversation = { id: string; members: string[]; at: number };
 /** #6510: a thing added, removed, or with a published state field (its plain fields, its texts) changed, as a part told
  *  it: its node id, the `version` it came at, its world time (µs, the part's end), and where it stands (metres; null when
@@ -433,20 +433,32 @@ export class WorldFacts {
     if (this.floorsGen !== kindEntriesGeneration()) { this.floorsGen = kindEntriesGeneration(); this.floorRules.clear(); this.floorsAt = ''; }
     const now = `${this.version}`; if (this.floorsAt !== now) { this.floorsAt = now; this.floors.clear(); }
     const had = this.floors.get(id); if (had !== undefined) return had;
-    const n = this.nodes.get(id), k = n && this.byActivity.has(id) ? this.floorRuleOf(entryOf(n)) : null;
+    const n = this.nodes.get(id), k = n ? this.floorRuleOf(entryOf(n)) : null;
     let out: ActivityFloor | null = null;
     if (n && k) {
       const isBody = (b: string) => { const x = this.nodes.get(b); return !!x?.soul || x?.plain === 'body'; }, type = (link: string) => `${n.kind.split(':')[0]}:${link}`;
       const ends = (link: string) => (this.linksAt.get(id) ?? []).flatMap(([t, o]) => (t === type(link) ? [this.bodyOf(o) ?? o] : []));
       const held = (link: string) => ends(link).flatMap((thing) => { const p = this.nodes.get(thing)?.parent; return p && isBody(p) ? [p] : []; });
-      const f = floorNow(k.rule, kindState(n.fields, k.state), this.byActivity.get(id)!.members, (l) => ends(l).filter(isBody), held), pose = k.rule.signs ? this.pose(id, true) : null;
-      out = { ...f, signs: !pose ? [] : k.rule.signs!.map((s) => {
+      // (a member is one of the crew with its role, or the body at the other end of the role's link: a talk, a table have no crew)
+      const members = (this.byActivity.get(id)?.members ?? []).map((m) => ({ body: m.body, role: m.role }));
+      for (const role of k.rule.roles ?? []) for (const body of ends(role)) if (isBody(body)) { const m = members.find((x) => x.body === body); if (!m) members.push({ body, role }); else m.role ??= role; }
+      const f = floorNow(k.rule, kindState(n.fields, k.state), members, (l) => ends(l).filter(isBody), held), pose = k.rule.signs ? this.pose(id, true) : null;
+      out = { ...f, members, started: this.byActivity.get(id)?.started ?? true, signs: !pose ? [] : k.rule.signs!.map((s) => {
         const p = rotate(pose.q, s.at), c = Math.cos(s.pitch), d = rotate(pose.q, [Math.sin(s.yaw) * c, -Math.sin(s.pitch), Math.cos(s.yaw) * c]);
         return { at: [pose.p[0] + p[0], pose.p[1] + p[1], pose.p[2] + p[2]], out: [d[0], d[1], d[2]], w: s.w, h: s.h, page: s.fields.map((x) => `${canon(n.fields?.[x])}/${n.texts?.[x] ?? ''}/${this.rewritten.get(`${id}|${x}`) ?? ''}`).join(';') };
       }) };
     }
     this.floors.set(id, out);
     return out;
+  }
+
+  private floorIds: { at: string; ids: string[] } = { at: '', ids: [] };
+  /** #10938: the things somebody is linked to, or a crew's, whose kind declares a floor, turns or a performance. */
+  withFloor(): readonly string[] {
+    this.build();
+    const at = `${this.version}:${kindEntriesGeneration()}`;
+    if (this.floorIds.at !== at) this.floorIds = { at, ids: [...new Set([...this.linksAt.keys(), ...this.byActivity.keys()])].filter((id) => { const n = this.nodes.get(id); return !!n && !n.soul && n.plain !== 'body' && !!this.floorRuleOf(entryOf(n)); }) };
+    return this.floorIds.ids;
   }
 
   /** #6832: the things (as the page draws them) whose kind's looks table plays a tune. */

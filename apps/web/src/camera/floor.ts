@@ -10,7 +10,8 @@
 /** `signs`: `fields` are the numbers of the fields whose change is a new page; `at`, `w`, `h` in metres, `yaw` and `pitch` in radians, in the thing's frame. */
 export type Sign = { fields: number[]; at: [number, number, number]; w: number; h: number; yaw: number; pitch: number };
 type When = [field: string, is: string | number | boolean];
-export type FloorRule = { now?: string | { held: string }; turns?: Record<string, When>; parts?: Record<string, When>; signs?: Sign[] };
+export type FloorRule = { now?: string | { held: string }; turns?: Record<string, When>; parts?: Record<string, When>; signs?: Sign[];
+  /** The entry's roles: each the name of the link that makes a body a member. */ roles?: string[] };
 type Json = Record<string, any>;
 const obj = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? v as Json : {});
 const plainIs = (v: unknown): v is string | number | boolean => ['string', 'number', 'boolean'].includes(typeof v);
@@ -27,6 +28,7 @@ export function floorRule(entry: unknown): FloorRule | undefined {
     if (typeof part.field === 'string' && state[part.field]) (out.parts ??= {})[name] = [part.field, plainIs(part.is) ? part.is : true];
   }
   if (!Object.keys(out).length) return undefined;
+  out.roles = Object.keys(roles);
   for (const f of (Array.isArray(obj(obj(e.looks).shape).faces) ? e.looks.shape.faces : []) as Json[]) {
     const s = f?.shows, names = typeof s === 'string' ? [s] : [obj(s).field, obj(s).slide].filter((x) => typeof x === 'string');
     const fields = names.map((n) => state[n]?.n).filter((n) => typeof n === 'number');

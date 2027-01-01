@@ -61,3 +61,14 @@ test('the world facts: a floor that passes, a slide that changes', () => {
   f.part(part(6, [], { happened: [{ at: 6e6, node: 't', field: 34, to: NaN }] })); assert.notEqual(f.floor('t')!.signs[0].page, two);
   assert.equal(f.floor('a'), null);
 });
+
+test('a table as a world sends it: no crew, its players and whose turn it is are links to Souls; the members are read from the role\'s links', () => {
+  setKindEntries(new Map([['eden:card_table', bytes('games/card_table')]]));
+  const f = new WorldFacts(), soul = (id: string) => node(`soul-${id}`, 'souls:soul@1', { parent: null }), body = (id: string) => node(id, 'souls:body@1', { soul: `soul-${id}` });
+  const table = (turn: string) => node('p', 'eden:card_table@1', { fields: { 28: 52, 29: 'eden:playing', 30: 0 }, links: [['eden:player', 'soul-a'], ['eden:player', 'soul-b'], ['eden:turn', `soul-${turn}`]] });
+  f.snapshot({ removed: [], nodes: [node('ground', 'eden:ground@1', { parent: null }), soul('a'), soul('b'), body('a'), body('b'), table('a'), node('s', 'eden:floor_lamp@1', {})] } as never);
+  assert.deepEqual(f.withFloor(), ['p']);
+  assert.deepEqual([f.floor('p')!.holders, f.floor('p')!.members, f.floor('p')!.started], [['a'], [{ body: 'a', role: 'player' }, { body: 'b', role: 'player' }], true]);
+  f.part({ from: 0, to: 1, nodes: [table('b')], removed: [], samples: [] } as never);
+  assert.deepEqual(f.floor('p')!.holders, ['b']);
+});

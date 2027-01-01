@@ -112,6 +112,22 @@ the size they would have ended on, and only the pan is made. On a still medium, 
 or behind it, as there is room), and a Soul that stands may get one slow arc round it (`trajectory`, `TRAJECTORY` in
 `camera/broadcast-programme.ts`).
 
+### An activity somebody has the floor of
+
+Some kinds say in their entry who has the floor (`roles.now.floor`), whose turn it is (`roles.<role>.turn`), who performs (`part.while`) and which
+face shows a page of words (`looks.shape.faces`, `shows`). `camera/floor.ts` reads that, `facts.floor(id)` says who it is now, and the director is
+offered one choice for such an activity, in place of its members one by one. `FloorShots` (`camera/floor-shots.ts`, numbers in `FLOOR`) covers it
+instead of the table above, and names no kind:
+
+- the whole first and last, and now and then between;
+- the face of who has the floor; with none of them speaking, the member who does;
+- the face that shows a new page, soon after it changed, from a place it can be read from (`camera/floor-sign.ts`); with no such place, it is left out;
+- a listener whose gesture begins, once in a while;
+- where the floor passes faster than pictures may change, the whole stays; where several perform, the whole and then one after the other.
+
+No picture is shorter than `FLOOR.cut`. A kind that declares none of this, and an activity whose floor nobody has, is filmed by the table. In replays of
+the past too: the page then has no facts of that time.
+
 ## Rules that bind
 
 | Rule | Held by |
@@ -214,5 +230,4 @@ clipped camera. How to run it: [playtests](../testing/playtests.md).
 Not in main; an issue number is no promise.
 
 - Broadcast stays while a scene develops and cuts for a reason (#10945).
-- The camera on whoever speaks (#10938, second part).
 - Outdoors, one good place for a group that stands or sits together (#11109).

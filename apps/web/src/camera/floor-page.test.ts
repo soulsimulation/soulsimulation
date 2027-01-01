@@ -6,7 +6,7 @@ import { bodiesBefore, signPlaces, signPoints } from './floor-sign.ts';
 import { candidates, WorldDirector, type DirectorInput } from './WorldDirector.ts';
 
 const sign = (page: string) => ({ at: [0, 2.4, -3] as [number, number, number], out: [0, 0, 1] as [number, number, number], w: 3.12, h: 1.755, page });
-const talk = (holders: string[], page = '1', all: string[] = []): FloorActivity => ({ id: 'n1', started: true, members: ['ann', 'bob', 'cat'], floor: { holders, all, kept: true, signs: [sign(page)] } });
+const talk = (holders: string[], page = '1', all: string[] = []): FloorActivity => ({ id: 'n1', started: true, members: ['ann', 'bob', 'cat'], floor: { holders, all, kept: true, members: [], started: true, signs: [sign(page)] } });
 const yes = () => true, none = new Map<string, { at: number }>();
 
 test('an activity somebody has the floor of is offered with who has it first; one nobody has is offered a moment longer, then its end, then no more', () => {
