@@ -408,7 +408,7 @@ impl Slots {
             let (none, go) = match self.shore_looked(thing) {
                 None => ("", String::new()),
                 Some((_, to)) => (
-                    "; nobody can step ashore here: there is no dry, firm ground within a step of it",
+                    "; nobody can step ashore here: it floats within a step of no dry, firm ground",
                     to.map_or(String::new(), |[x, z]| {
                         let m = |um: i64| um as f64 / 1e6;
                         format!(

@@ -7,9 +7,9 @@
 //!   ([`crate::edit_places::ashore`]). From then on that is its mooring: whoever rides rises there as anywhere, whoever
 //!   stays goes on with it, anybody gets in there, and it stays until somebody steers it. So nothing of it is remembered
 //!   beside the tree, and a restart finds the same places.
-//! - **Where nobody can** it holds and goes back to its mooring as ever ([`crate::carrier`]). Whoever would rise is told
-//!   so, and the nearest place to steer to where somebody can ([`sim::slots::Slots::no_shore`]). It is looked at again
-//!   every [`AGAIN`], since somebody may lay a jetty beside it.
+//! - **Where nobody can**, or nothing floats it any more, it holds and goes back to its mooring as ever
+//!   ([`crate::carrier`]). Whoever would rise is told so, and the nearest place to steer to where somebody can
+//!   ([`sim::slots::Slots::no_shore`]). It is looked at again every [`AGAIN`], since somebody may lay a jetty beside it.
 
 use std::collections::BTreeSet;
 
@@ -22,7 +22,7 @@ use replica::schedule::{F_COURSE, F_STEER};
 use replica::time::Micros;
 use replica::tree::Tree;
 use sim::controller::Controller;
-use sim::courses::punts::{Steer, once_through};
+use sim::courses::punts::{self, Steer, once_through};
 use sim::slots::Slots;
 use sim::walk::town::Town;
 
@@ -100,7 +100,12 @@ pub fn look(
             let from = crate::edit_places::ashore(town, tree, entries, thing, at);
             !from.is_disjoint(&sits)
         };
-        if out(town, here) {
+        // One whose water was taken from under it is put down nowhere: it brings them back first.
+        let afloat = |ground: Id| {
+            let waters = punts::waters_of(tree, ground);
+            waters.is_ok_and(|(w, t)| punts::floating(&w, t.as_ref(), here.x, here.z))
+        };
+        if out(town, here) && afloat(town.ground) {
             match once_through(here, &[], now, steer.own.speed) {
                 Ok(course) => found.lies.push((thing, here, course)),
                 Err(r) => eprintln!("worldd: a boat is not put down: {r}"),
