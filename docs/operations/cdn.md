@@ -377,7 +377,7 @@ host's files, when an entry script does not load from the CDN; when no file of t
 asked and the early entry is not in (a hung CDN; a slow one has delivered something by then, so a slow link is never
 made to download everything again); and, after the entry has loaded, when a lazy chunk or style fails (Vite's
 `vite:preloadError`) that the page cannot do without, or a worker started from the CDN does not load while the cover is
-up. A part that the page can do without, or that says itself that it did not come, is asked for again and never reloads
+up (the stream's reader at any time: the page cannot live without it). A part that the page can do without, or that says itself that it did not come, is asked for again and never reloads
 the page; a part of the picture does so only while the cover is up and its last try failed, because later the viewer
 would lose their place, their chat and their camera (`apps/web/src/start/quietly.ts`, `retry-import.ts`,
 `drawn-part.ts`). Which parts still do is the list in `quietly.test.ts`. "Reload the page" on a panel that failed twice

@@ -1,6 +1,7 @@
 // P7b lever E1: index.html's two-phase loader (phased-entry.ts) and the head script's decision (snapshot-prefetch.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { ALONE, FROM_ORIGIN } from './app-cdn.ts';
 import { APP_CDN_HANG_MS, PHASE2_FALLBACK_MS, PHASE2_FILL, PHASE2_GLOBAL, SOCKET_FALLBACK_MS, phasedLoaderScript, rewritePhasedHtml } from './phased-entry.ts';
@@ -232,6 +233,11 @@ test('#4986 review: a hung CDN, a lazy chunk or style that fails, a worker that 
   // #11100: once the world is seen it does not: whoever started it goes on without it
   const seen = runCdn(js, { appCdn: CDN }); new (seen.window.Worker as unknown as new (u: string, o?: unknown) => object)(`${CDN}history-worker-D7OBKG8k.js`, { type: 'module' });
   seen.marks.push('sim:card-done'); seen.Original.made.at(-1)!.fire('error', { type: 'error' }); assert.deepEqual(seen.replaced, [], 'the viewer keeps their place');
+  // but the stream's reader does: the card can go before it has failed, and without it nobody in the world lives. Its name is what reader.ts gives it
+  const live = runCdn(js, { appCdn: CDN }), named = /source\/worker\.ts', import\.meta\.url\), (\{[^}]*\})/.exec(readFileSync(new URL('../v2-engine/reader.ts', import.meta.url), 'utf8'))![1];
+  live.marks.push('sim:card-done'); new (live.window.Worker as unknown as new (u: string, o?: unknown) => object)(`${CDN}worker-C1tn-FgR.js`, vm.runInNewContext(`(${named})`)); new (live.window.Worker as unknown as new (u: string, o?: unknown) => object)(`${CDN}made.worker-DJhNI9sq.js`, { type: 'module' });
+  const [reader, bugbot] = live.Original.made.slice(-2); bugbot.fire('error', { type: 'error' }); assert.deepEqual(live.replaced, [], 'a bugbot\'s look is drawn on the page');
+  reader.fire('error', { type: 'error' }); reader.fire('error', { type: 'error' }); assert.deepEqual(live.replaced, ['/w/eden/?appcdn=0#watch'], 'once');
   (seen.window[FROM_ORIGIN] as () => void)(); assert.deepEqual(seen.replaced, ['/w/eden/?appcdn=0#watch'], 'the viewer presses for it: from the origin');
   // the blob it started from is freed once the worker has read it
   assert.equal(wk.after(60_000), 1); assert.deepEqual(wk.revoked, ['blob:https://soul.game/1']);

@@ -16,11 +16,11 @@
 // and the choice live here, in index.html, so the page's chunks carry none of it.
 // #4986 review: the same once-only reload covers a CDN that hangs (no file of it has arrived APP_CDN_HANG_MS after the
 // loader asked, and the early entry has not loaded) and a failure after the entry has loaded: a lazy chunk or style
-// (Vite's `vite:preloadError`) or a worker started from the CDN that does not load while the cover is up (#11100). `?appcdn=0` turns all of it off, so
+// (Vite's `vite:preloadError`) or a worker started from the CDN that does not load while the cover is up, or that the page needs (#11100). `?appcdn=0` turns all of it off, so
 // it can never loop. A part fetched before anybody asked for it, or that says itself that it did not come, is left out of
 // this (quietly.ts `loadAlone`, #11049). Data files fetched by the app's own code keep their own handling.
 // No imports but one as plain as this file: vite.config.ts loads this file in node.
-import { ALONE, appCdn, FROM_ORIGIN } from './app-cdn.ts';
+import { ALONE, appCdn, FROM_ORIGIN, NEEDED } from './app-cdn.ts';
 
 /** The window function that starts phase two (idempotent; `(true)`: its downloads, not yet its entry; `('fill')`: its
  *  downloads, its entry's download and the socket; `()`: everything, the entry run). */
@@ -69,10 +69,11 @@ export function phasedLoaderScript(early: Phase, main: Phase): string {
     // #11100: seen: the cover is gone (arrival-marks.ts `card-done`), and the viewer has a place to lose
     + `seen=function(){try{return performance.getEntriesByName('sim:card-done').length>0;}catch(e){return false;}},`
     // a worker from the CDN: a same-origin blob that imports it (freed once the worker has read it); one that does not
-    // load (a plain error event; an error inside a running worker carries a message) takes the same reload, but not once the
-    // world is seen: whoever started it goes on without it (made on the page's thread, or asked for again at the next press)
+    // load (a plain error event; an error inside a running worker carries a message) takes the same reload. Once the
+    // world is seen only one the page cannot live without does (NEEDED: the card can go before the stream's reader has failed, and nothing starts that
+    // again); whoever started another goes on without it (made on the page's thread, or asked for again at the next press)
     + `NW=C&&W.Worker,SW=NW&&function(u,o){var b='';try{var a=new URL(String(u),location.href);if(o&&o.type==='module'&&a.origin===new URL(C).origin)u=b=URL.createObjectURL(new Blob(['import '+JSON.stringify(C+a.pathname.slice(a.pathname.lastIndexOf('/')+1))],{type:'text/javascript'}));}catch(e){}`
-    + `var w=new NW(u,o);if(b){try{w.addEventListener('error',function(e){if(!e.message&&!seen())back();});setTimeout(function(){URL.revokeObjectURL(b);},6e4);}catch(e){}}return w;},`
+    + `var w=new NW(u,o);if(b){try{w.addEventListener('error',function(e){if(!e.message&&(o.name===${JSON.stringify(NEEDED)}||!seen()))back();});setTimeout(function(){URL.revokeObjectURL(b);},6e4);}catch(e){}}return w;},`
     + `add=function(u,entry){var l=d.createElement(entry?'script':'link');if(entry){l.type='module';l.src=at(u);if(C)l.addEventListener('error',back);}else{l.rel='modulepreload';l.href=at(u);}l.crossOrigin='';d.head.appendChild(l);return l;},`
     + `so=function(){if(!sock){sock=true;try{var o=W.__soulsOpenSocket;if(typeof o==='function')o();}catch(e){}}},`
     // t4-phone3: the entry's download (fe) and its end (ml): the socket opens once it is in, its join after it on the link
