@@ -30,6 +30,7 @@
 
 export { inView } from './broadcast-programme.ts';
 import { WholeLine } from './whole-line.ts';
+import { JustEnded } from './just-ended.ts';
 import { D, ease, CROWN, headInView, Moves, MOVES, onScreen, soulInView, turned, type Ask, type MoveIn, type MoveKind, type MoveOut, type Running, SHARES } from './broadcast-moves.ts';
 import type { Vec3 } from './planner/subject.ts';
 import { overWide } from './broadcast-wides.ts';
@@ -175,6 +176,7 @@ export class Sequences {
     speaking: ReadonlyMap<string, number>, prior: readonly { scale: string | null; move?: string }[], mine: ReadonlySet<string> | undefined, ended: boolean): ProgrammeTalk {
     for (const id of group?.members ?? [focus]) {
       const act = entities[id]?.activity, doing = typeof act === 'string' ? act : '';
+      this.ending.see(id, act, now);
       if (doing !== this.doing.get(id)) { this.doing.set(id, doing); if (doing && !PLAIN.test(doing)) this.acting.set(id, now); else this.acting.delete(id); }
     }
     const near = (): string[] => {
@@ -257,6 +259,8 @@ export class Sequences {
     if (cur && (cur.key === choice.key || choice.tier !== 2) && this.speaks(cur, t, drawn)) return this.shown(cur, t);
     // #5708: a group of three or more filmed whole runs its scene beat's length; one not shown whole for `whole` seconds
     // is cut to from a running shot once it has had `shot` seconds (a new choice is shown first)
+    // (nor is there a cut while somebody on screen has just left off what they did)
+    if (cur && cur.key === choice.key && this.hold !== 'choosing' && drawn(cur.lead) && this.ending.waits(this.whom(cur), t)) return this.shown(cur, t);
     if (cur?.group && t < cur.until && drawn(cur.lead)) return this.shown(cur, t);
     const due = big.find((g) => g.age >= SEQUENCES.age && g.members.length >= SEQUENCES.big && t - this.lastWhole(g) >= SEQUENCES.whole && !this.back(souls(g.members), t));
     // (#7010: and never into a beat just begun: it waits for the beat's end, or `shot` seconds of it; a close or a thing
@@ -297,7 +301,7 @@ export class Sequences {
 
   /** #10945: where pictures were taken lately; it outlives a leave of the stage. */
   places: UsedPlaces | null = null; sides: Sides | null = null;
-  private readonly line = new WholeLine();
+  private readonly line = new WholeLine(); private readonly ending = new JustEnded();
   /** Whom a beat films. */
   private whom(b: Beat): readonly string[] { return b.kind === 'scene' && b.scene ? this.sceneMembers.get(b.scene) ?? [b.lead] : [b.lead]; }
   /** Whether, within one choice, the cut from `cur` to a picture of `next` waits for the end of a line said on screen. */
