@@ -40,6 +40,8 @@ type Def = { name?: unknown; palette?: Record<string, unknown>; make?: { kind?: 
 /** The levels: how fine, and how far each strays against the finest. The one that casts the shadows. */
 const LEVELS = [0.8, 0.52, 0.34, 0.22, 0.13] as const, SHADOW = 3, COARSEST = LEVELS.length - 1, STRAYS = LEVELS.map((f) => 1 / (f * f));
 const HYSTERESIS = 0.1;
+/** A crown's balls get and lose their leaves one after the other, so that a whole tree isn't seen to jump; here all within a few steps, for one that stays half done looks broken. */
+const NARROW = 0.3;
 /** Drawn before the page's other solid things (0). Those of one order are drawn by the age of their material, and this one is young: whatever
  *  stands behind a crown was painted in full and then covered. On an Apple M1 Pro that was 4.9 ms of the 6.8 that Eden's trees cost. The far ones come after the near ones, which hide them. */
 const BEFORE = -0.5, FAR = -0.4;
@@ -335,7 +337,7 @@ class Kind {
     if (this.eye.distanceToSquared(eye) < 0.04 && ppu === this.ppu && strayPx === this.stray && within === this.within) return;   // 20 cm change no level anybody could see
     let changed = this.eye.x === Infinity; this.eye.copy(eye); this.ppu = ppu; this.stray = strayPx; this.within = within;
     for (const p of this.placed.values()) this.grown[p.variant].forEach(({ error, sooner, levels }, k) => {
-      const near = Math.max(0.2, p.spheres[k].center.distanceTo(eye) - p.spheres[k].radius), want = near > within * sooner * (p.level[k] === COARSEST ? 1 : 1 + HYSTERESIS) ? COARSEST : pickLevel(STRAYS.map((s, i) => (error * (i < COARSEST ? sooner : 1) * s * p.scale * ppu) / near), p.level[k], { edgePx: strayPx, hysteresis: HYSTERESIS });
+      const near = Math.max(0.2, p.spheres[k].center.distanceTo(eye) - p.spheres[k].radius), want = near > within * sooner ** NARROW * (p.level[k] === COARSEST ? 1 : 1 + HYSTERESIS) ? COARSEST : pickLevel(STRAYS.map((s, i) => (error * (i < COARSEST ? sooner : 1) * s * p.scale * ppu) / near), p.level[k], { edgePx: strayPx, hysteresis: HYSTERESIS });
       if (want !== p.level[k]) { p.level[k] = want; mesh.setGeometryIdAt(p.ids[k], levels[want]); changed = true; }
     });
     if (changed) this.drawFar();
