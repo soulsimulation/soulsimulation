@@ -28,7 +28,7 @@ import { PrayersWaiting, soulIdOf, type PrayerSource } from '../god-ui/Prayers.t
 import { godFeature, groundTool } from '../god-ui/features.ts';
 import { refusedPlainly } from '../god-ui/refused-plainly.ts';
 import { approvalFromHash, landingHash } from '../god-ui/join-api.ts';
-import { closeApproval, closedApprovals, pickWindowApproval, useRequestsHere, useWindowApprovals } from '../god-ui/window-approvals.ts';
+import { closeApproval, useRequestsHere } from '../god-ui/window-approvals.ts';
 import { OfferCard, offerFromHash } from '../god-ui/OfferCard.tsx';
 import { countEvent } from '../start/visitor-counts.ts';
 import '../god-ui/god-panel.css';
@@ -203,17 +203,13 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   const signedIn = session.authed && !!status && status.you !== 'anonymous';
   // Lane HF (Gene 2026-10-20): the approval stays on screen and on top for everyone, the god included, whatever loads or
   // settles later (Clerk, the god's status, God Mode, the arrival), until approved, refused or closed. Closing drops the link.
-  // Lane PUX: a request the person's agent addressed to this window (its window code) shows here too, with no navigation.
-  // #2245: with login and retire requests. A world the new engine runs has no such list (its /v1/account/approvals is a
-  // 404): its Soul requests are the directory's, on the page's own card (OldWorldApprovals.tsx, V2PairDialog.tsx)
-  const waiting = useWindowApprovals(!v2 && signedIn && session.mode !== 'dev', true);
-  const [windowId, setWindowId] = useState<string | null>(null);
-  useEffect(() => { if (!windowId) setWindowId(pickWindowApproval(waiting, closedApprovals())); }, [waiting, windowId]);
-  const shownId = approvalId ?? windowId;
+  // It is a link's (`#approve/<id>`); Soul requests without one are the directory's, on the page's own card
+  // (WorldApprovals.tsx, V2PairDialog.tsx)
+  const shownId = approvalId;
   const approvalDone = () => {
-    if (shownId) closeApproval(shownId);
-    if (approvalId) { approvalClosed = true; setApprovalId(null); if (approvalFromHash(location.hash)) history.replaceState(null, '', location.pathname + location.search); }
-    else setWindowId(null);
+    if (!approvalId) return;
+    closeApproval(approvalId); approvalClosed = true; setApprovalId(null);
+    if (approvalFromHash(location.hash)) history.replaceState(null, '', location.pathname + location.search);
   };
   // LINK Pairing: while a Soul card is open the card turns into this request (pairing-slot.ts); the forced-up dialog is drawn
   // only when no card is open, so a second dialog never covers an open Soul card. Signed out, the dialog carries sign-in.

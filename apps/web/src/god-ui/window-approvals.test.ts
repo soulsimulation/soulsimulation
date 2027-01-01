@@ -3,20 +3,12 @@ import assert from 'node:assert/strict';
 import type { Approval } from './join-api.ts';
 (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/test', pathname: '/w/test', hash: '', origin: 'http://127.0.0.1' };
 const a = await import('./window-approvals.ts');
-const { approvalLine, preparingLine, closeApproval, closedApprovals, pickWindowApproval, safePhoto, requestLine, staleRequestNote, STALE_REQUEST_MS } = a;
+const { approvalLine, preparingLine, closeApproval, closedApprovals, safePhoto, requestLine, staleRequestNote, STALE_REQUEST_MS } = a;
 const { approvalFromHash, isAccountRequest } = await import('../account/approval-link.ts');
 const { validRequest } = await import('./join-api.ts');
 
 const memory = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) }; };
 const ap = (status: Approval['status'], extra: Partial<Approval> = {}): Approval => ({ id: 'ap_' + 'a'.repeat(32), worldId: 'w', agentLabel: 'Claude Code', name: 'Ana', description: '', mode: 'create', status, soulId: null, expiresAt: 0, ...extra });
-
-test('the window shows the newest pending request it has not closed', () => {
-  const list = [{ id: 'ap_new', status: 'pending' as const }, { id: 'ap_old', status: 'pending' as const }];
-  assert.equal(pickWindowApproval(list, new Set()), 'ap_new');
-  assert.equal(pickWindowApproval(list, new Set(['ap_new'])), 'ap_old');
-  assert.equal(pickWindowApproval([{ id: 'ap_x', status: 'creating' }], new Set()), null);
-  assert.equal(pickWindowApproval([], new Set()), null);
-});
 
 test('a closed request stays closed in this tab, and the list stays short', () => {
   const s = memory();
@@ -48,18 +40,6 @@ test('the Soul picture comes only from this site or https', () => {
   assert.equal(safePhoto('https://cdn.soul.game/p.webp'), 'https://cdn.soul.game/p.webp');
   assert.equal(safePhoto('/worlds/w/x/media/p.png'), '/worlds/w/x/media/p.png');
   for (const bad of ['javascript:alert(1)', '//evil.test/p.png', 'http://x.test/p.png', 'data:image/png;base64,AA', null, undefined, '']) assert.equal(safePhoto(bad as string | null | undefined), null);
-});
-
-test('#2245: approvals and account requests are picked together, newest first, skipping what this tab closed', () => {
-  const list = [
-    { id: 'ap_old', status: 'pending', createdAt: 100 },
-    { id: 'aq_login', status: 'pending', createdAt: 300 },
-    { id: 'ap_mid', status: 'pending', createdAt: 200 },
-    { id: 'aq_done', status: 'ready', createdAt: 400 },
-  ];
-  assert.equal(pickWindowApproval(list, new Set()), 'aq_login');
-  assert.equal(pickWindowApproval(list, new Set(['aq_login'])), 'ap_mid');
-  assert.equal(pickWindowApproval(list, new Set(['aq_login', 'ap_mid', 'ap_old'])), null);
 });
 
 test('#2245: #approve/aq_… opens an account request, #approve/ap_… a Soul approval', () => {

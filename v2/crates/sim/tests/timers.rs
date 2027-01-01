@@ -3,12 +3,11 @@
 //! changed inside the gap (A3); removing a node cancels the timers of its subtree (A5); a skill's staged timers reach
 //! the list. `cargo test -p sim --test timers`.
 //!
-//! The scenario here is also the `timers` bench's (`v2/tools/bench/src/timers.rs` includes this file by path), which
-//! runs it at full size and times it (A1, A4).
+//! The full size and its times (A1, A4) were measured once, on the issue.
 
-// The bench includes this file: the tests' own helpers are unused there.
+// A few helpers here served only that measurement.
 #![allow(dead_code, unused_imports)]
-// Times its commits, for the bench: the wall-clock rule (K7) binds the engine, not this test.
+// Times its commits: the wall-clock rule (K7) binds the engine, not this test.
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeMap;

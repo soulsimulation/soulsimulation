@@ -1,6 +1,6 @@
 //! F5's values in the world (#2770): a world advanced 24 hours in one jump equals the same world stepped, field for
 //! field (A2), and a kettle crossing its boiling level fires its form once, with the world as actor and no Soul (A3).
-//! `cargo test -p sim --lib f5_ -- --nocapture`. A1 is the `timed` bench (`v2/tools/bench/src/timed.rs`).
+//! `cargo test -p sim --lib f5_ -- --nocapture`. A1 was measured once, on the issue.
 
 use replica::effects::{Actor, Body, Cause, Change, Effect};
 use replica::encode::Value;

@@ -32,7 +32,7 @@ test('Broadcast\'s camera planner does not come the first time: it is asked for 
 const ASKED = 'somebody pressed for it, or its place in the page is empty without it', PICTURE = 'the picture is wrong without it, from the start', WORLD = 'the page has no world, or cannot act in it, without it';
 const TOOL = 'only by a word in the address', BODY = 'a body is drawn plainer without it; not loaded alone yet (this list did not read these files before #12300)';
 const LATE: Record<string, readonly [alone: number, reloads: number, why?: string]> = {
-  'hud/GodPanel.tsx': [0, 3, ASKED], 'account/OldWorldApprovals.tsx': [0, 2, ASKED], 'hud/Shell.tsx': [0, 8, ASKED], 'souls/SoulHome.tsx': [0, 1, ASKED],
+  'hud/GodPanel.tsx': [0, 3, ASKED], 'account/WorldApprovals.tsx': [0, 1, ASKED], 'hud/Shell.tsx': [0, 8, ASKED], 'souls/SoulHome.tsx': [0, 1, ASKED],
   'god-ui/HomeSoulCards.tsx': [0, 1, ASKED], 'god-ui/HomeSouls.tsx': [1, 1, ASKED], 'god-ui/OfferCard.tsx': [0, 1, ASKED], 'god-ui/god-panel-part.tsx': [0, 1, ASKED],
   'start/main.tsx': [1, 3, ASKED], 'hud/time-panel-part.tsx': [1, 0], 'god-ui/BuildBar.tsx': [1, 0], 'god-ui/V2PairDialog.tsx': [1, 0], 'god-ui/GodButton.tsx': [1, 0], 'god-ui/god-early.ts': [1, 0], 'god-ui/home-portraits.ts': [1, 0],
   'world/LiveWorld.tsx': [2, 6, `${ASKED}; its kits: ${PICTURE}`], 'camera/WorldBroadcast.ts': [3, 0], 'camera/WorldRtsCamera.ts': [0, 1, ASKED], 'camera/broadcast-page.ts': [3, 0], 'camera/heart-load.ts': [1, 0], 'camera/space-map/client.ts': [1, 0], 'places/place-names.ts': [1, 0],

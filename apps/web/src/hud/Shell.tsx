@@ -32,7 +32,7 @@ import { useViewerInsets, ViewerFrame } from './ViewerFrame.tsx';
 import type { InitialWorldProgress } from '../start/InitialWorldReadiness.ts';
 import {connectionLost} from './viewer-arrival.ts';
 import {BringAgent} from '../account/BringAgent.tsx';
-import {OldWorldApprovals} from '../account/OldWorldApprovals.tsx';
+import {WorldApprovals} from '../account/WorldApprovals.tsx';
 import {useV2AccountList,v2World} from '../v2-engine/owner-mailbox.ts';  // a moved world's Soul requests are the directory's (V2PairDialog.tsx)
 import {answerApprovalTabs,approvalChannelName,approvalFromHash,askOpenTab} from '../account/approval-link.ts';
 import {useApprovalFollow,useFollowHold} from '../account/useApprovalFollow.ts';
@@ -258,7 +258,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false }: ShellProp
   const worldClock=worldClockAt((sim as Souls&{takes?:{chunks?:unknown[]}|null}).takes?.chunks,viewerState?.shownTick);
   return (
     <div ref={frame} className={`human-world ${advanced ? 'has-advanced' : ''}`}>
-      {(!launcherWorld||v2World())&&<OldWorldApprovals linkId={approvalId} auth={auth} accountAuthRequired={cfg.accountAuthRequired===true} onLinkDone={()=>{setApprovalId(null);history.replaceState(null,'',location.pathname+location.search+'#watch');}}/>}
+      {(!launcherWorld||v2World())&&<WorldApprovals auth={auth}/>}
       <div className="world-scene"><LiveWorld sim={sim} selected={selected} onSelect={inspect} onThing={advanced?undefined:showThing} onChipNote={text=>setChipNote({text,at:Date.now()})} embedded bootWorldId={launcherWorld?cfg.worldId:undefined} publishSpeechAnchors={!advanced} hideControls={!advanced} hideSoulInfo={!advanced} viewportInsets={viewportInsets} onViewerHandle={receiveHandle} onViewerState={receiveState} onInitialProgress={advanced ? undefined : setInitialProgress} ownedIds={ownedIds} mySoulIds={mySoulIds} /></div>
       <VisitorWelcome key={privatePanelKey} api={api} siteApi={siteApi} worldPath={worldPath} ownerId={currentMe?.userId??null} worldId={cfg.worldId} worldName={worldName} build={cfg.build} handle={viewerHandle} state={viewerState}/>
       <WorldSpeechOverlay root={frame} sim={sim} state={viewerState} active={!advanced} handle={viewerHandle}/>

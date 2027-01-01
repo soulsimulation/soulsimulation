@@ -95,7 +95,7 @@ client's skill and help; the playtest personas and rubric) are product content, 
 | `apps/web` | The page: renderer, camera, sound, home, sign-in, panels ([what lies where](../apps/web/README.md), [its rules](../apps/web/AGENTS.md)); the static files beside it, such as the people's character kit, in `public-assets` |
 | `v2/` | The engine every world runs, with its tools and its contracts (below) |
 | `content/` | What worlds are made of, as data: `kinds` (each thing's entry, forms and cases), `moves`, `activities`, `programmes`, `draws`, `library`, `tunes`, `worlds` (stock and maps), and `asks` (what owners ask for, tested against the entries) |
-| `worlds/` | `templates` (the worlds a new world is made from), `patches` (dated changes to live worlds), `core-assets`, `render`, and the sources of Eden and Little Martians |
+| `worlds/` | `templates` (the worlds a new world is made from), `patches` (dated changes to live worlds), `core-assets`, and the sources of Eden and Little Martians |
 | `packages/` | Shared TypeScript (below) |
 | `tools/` | Command line tools for media, content, tests, proof, playtests and releases (below) |
 | `docs/` | These pages |

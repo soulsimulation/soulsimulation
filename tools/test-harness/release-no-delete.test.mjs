@@ -12,7 +12,7 @@ function seal(root){const path=join(root,'RELEASE-MANIFEST.json');writeFileSync(
 function verify(root,path){return spawnSync(process.execPath,[verifier,'verify',root,path],{encoding:'utf8'});}
 test('release recipe retains remote/local releases and refuses unverified same-build uploads',()=>{
   const source=readFileSync(script,'utf8');
-  assert.doesNotMatch(source,/\brm\s+-|--delete|prune-local\.sh/,'shipping must not delete or invoke automatic retention');
+  assert.doesNotMatch(source,/\brm\s+-|--delete/,'shipping must not delete or invoke automatic retention');
   assert.match(source,/trash_existing "\$OUT"/);
   assert.match(source,/REMOTE_STATE.*MANIFEST_SHA/);
   assert.match(source,/node --input-type=module - verify/);

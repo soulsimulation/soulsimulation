@@ -144,8 +144,8 @@ struct Named {
 
 /// How many world seconds a grant looks back over for the busiest.
 pub const WINDOW: usize = 10;
-/// How many times coarser than N16's cells the counts by cell are, by side: chosen by measured bytes (#3151, the
-/// `subscription` bench's table of forms).
+/// How many times coarser than N16's cells the counts by cell are, by side: chosen by measured bytes
+/// (#3151).
 pub const GRID: i64 = 4;
 
 fn fault(name: &'static str, detail: impl Into<String>) -> Refusal {
@@ -2057,18 +2057,6 @@ fn node_second(
         changes,
         count: bytes_of(map(count))?,
     })
-}
-
-/// The bytes of a node's counts by cell in one world second, whole and as changes since `prev`: for measuring the
-/// forms (the `subscription` bench).
-pub fn cell_bytes(
-    node: Id,
-    second: i64,
-    now: &(i64, Table),
-    prev: Option<&(i64, Table)>,
-) -> R<(usize, Option<usize>)> {
-    let ns = node_second(node, second, now, prev)?;
-    Ok((ns.cells.len(), ns.changes.map(|c| c.len())))
 }
 
 #[cfg(test)]

@@ -1,22 +1,14 @@
-// Lane PUX (Gene 2026-10-20: "it would be nice if the approval request comes up in your existing window"): the signed-in
-// page asks the world, every few seconds while it is visible, which Soul requests are waiting for this account (requests
-// an agent addressed with this person's window code). GodPanel shows the newest one the person has not closed in this tab.
-import { useEffect, useState, useSyncExternalStore } from 'react';
+// What this tab keeps about Soul requests: the ones closed here, a New Soul its person waits for, and the words the cards
+// say. The list itself is the directory's (V2PairDialog.tsx).
+import { useSyncExternalStore } from 'react';
 import { local as safeLocal, session as safeSession } from '../start/browser-storage.ts';
 import { worldKey } from '../start/world-path.ts';
-import * as J from './join-api.ts';
+import type * as J from './join-api.ts';
 import type { WaitingPair } from './V2PairDialog.tsx';
 
 export const WINDOW_POLL_MS = 2000; // PAIR: worst case 2 s + one request, under the 3 s bar (was 4500: the modal took 0-4.5 s, walked 4.3 s)
 const KEY = `sim.approvalsClosed:${worldKey}`;
 
-/** The request to show: the newest waiting one this tab has not closed. Soul approvals and account requests (#2245) come
- *  together, newest first by `createdAt`; the server lists each newest first, and that order stands where times tie. */
-export type WindowItem = { id: string; status: string; createdAt?: number };
-export function pickWindowApproval(waiting: readonly WindowItem[], closed: ReadonlySet<string>): string | null {
-  const newest = [...waiting].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
-  return newest.find((a) => a.status === 'pending' && !closed.has(a.id))?.id ?? null;
-}
 export function closedApprovals(storage: Pick<Storage, 'getItem'> | null = safeSession()): Set<string> {
   try { const v = JSON.parse(storage?.getItem(KEY) ?? '[]'); return new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []); } catch { return new Set(); }
 }
@@ -78,34 +70,6 @@ export const STALE_REQUEST_MS = 24 * 60 * 60_000;
 export function staleRequestNote(q: Pick<J.AccountRequest, 'status' | 'createdAt' | 'confirm'>, now = Date.now()): string | null {
   if (q.status !== 'pending' || !(now - q.createdAt > STALE_REQUEST_MS)) return null;
   return `This request is more than a day old. Answer it only if your agent is still asking and shows ${q.confirm}.`;
-}
-
-/** Requests waiting for the signed-in account; polls only while `enabled` and the tab is visible; stops for good when the
- *  world has no such list (an older server). With `requests` (#2245, the new worlds' god panel) the account requests
- *  (login, retire) come too. */
-export function useWindowApprovals(enabled: boolean, requests = false): (J.Approval | J.AccountRequest)[] {
-  const [waiting, setWaiting] = useState<(J.Approval | J.AccountRequest)[]>([]);
-  useEffect(() => {
-    if (!enabled) { setWaiting([]); return; }
-    let live = true, timer: ReturnType<typeof setTimeout> | undefined, stopped = false, asking = false;
-    const tick = async () => {
-      clearTimeout(timer);
-      if (!live || stopped || asking) return;
-      if (typeof document !== 'undefined' && document.hidden) return;   // resumes on visibilitychange
-      asking = true;
-      const answer = await J.waitingApprovals().finally(() => { asking = false; });
-      if (!live) return;
-      if (answer === null) { stopped = true; setWaiting([]); return; }
-      const list = requests ? [...answer.approvals, ...answer.requests] : answer.approvals;
-      setWaiting((prev) => (prev.length === list.length && prev.every((a, i) => a.id === list[i]!.id && a.status === list[i]!.status) ? prev : list));
-      timer = setTimeout(() => void tick(), WINDOW_POLL_MS);
-    };
-    const onVisible = () => { if (!document.hidden) void tick(); };
-    document.addEventListener('visibilitychange', onVisible);
-    void tick();
-    return () => { live = false; clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible); };
-  }, [enabled, requests]);
-  return waiting;
 }
 
 /** The codes closed here: this tab's cards, and those said not to be this person's in any tab (#11909). */

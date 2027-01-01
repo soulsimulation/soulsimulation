@@ -1,5 +1,5 @@
-//! The tree in memory (Engine v2 K2, #2646). Each `aN_` test is one acceptance box (A2's memory and A3's times are
-//! the `tree` bench, `v2/tools/bench`); each test prints what it saw.
+//! The tree in memory (Engine v2 K2, #2646). Each `aN_` test is one acceptance box (A2's memory and A3's times were
+//! measured once, #2646); each test prints what it saw.
 
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, FIXTURE_HEADER, FIXTURES, Header,
