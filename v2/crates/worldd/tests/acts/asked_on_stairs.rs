@@ -27,7 +27,13 @@ struct Stairs {
 
 impl Stairs {
     fn new(who: &[(Id, Size, usize)]) -> Stairs {
-        let (mut town, nodes) = town_named();
+        Stairs::among(who, 0)
+    }
+
+    /// The same with so many small things in the world.
+    fn among(who: &[(Id, Size, usize)], things: usize) -> Stairs {
+        let text = testworld::generate(1, things).expect("the test world").text;
+        let (mut town, nodes) = town_from(&text);
         town.prepare_classes([Size::Small, Size::Standard, Size::Medium])
             .expect("the ground of each size");
         let floors = ["building/floor-0", "building/floor-1"].map(|n| nodes[n]);
@@ -202,5 +208,86 @@ fn two_sent_again_and_again_on_a_staircase_both_arrive() {
         println!("sent again every {every} ticks: {orders} orders, {} refused", refused.len());
         assert!(refused.is_empty(), "every {every}: {refused:?}");
         assert_eq!(done, [true; 2], "both arrive, sent again every {every} ticks");
+    }
+}
+
+/// One sent again on the stairs and then stopped walks no further than the floor it lands on, and its next order is
+/// carried out.
+#[test]
+fn one_stopped_on_a_staircase_lands_and_stays() {
+    let who = id(100);
+    for wait in [1, 6, 20] {
+        let mut s = Stairs::new(&[(who, Size::Standard, 0)]);
+        s.send(who, 1, 0);
+        while !s.on_stairs(who) {
+            s.tick();
+        }
+        for _ in 0..wait {
+            s.tick();
+        }
+        let again = s.send(who, 1, 0);
+        s.tick();
+        assert!(s.b.cancel(again).is_some(), "its walk was going on");
+        for _ in 0..200 {
+            s.tick();
+        }
+        assert!(!s.on_stairs(who), "it landed");
+        let stood = s.was[&who].0;
+        for _ in 0..40 {
+            s.tick();
+        }
+        assert_eq!(s.was[&who].0, stood, "stopped, it stays where it landed");
+        let next = s.send(who, 0, 0);
+        assert_eq!(s.until(next), Ok(()), "stopped {wait} ticks up, then sent back");
+    }
+}
+
+/// How long an order given on the stairs takes to arrive and what its ticks cost, in a small world and a large one.
+#[test]
+#[ignore = "a measurement, by hand and in a release build: cargo test --release … -- --ignored measures_orders_on"]
+#[allow(clippy::disallowed_methods)]
+fn measures_orders_on_a_staircase() {
+    let who = id(100);
+    for things in [0, 10_000] {
+        let mut s = Stairs::among(&[(who, Size::Standard, 0)], things);
+        // Where it was at every tick, in one number: the same on every machine.
+        let mut print = 0xcbf2_9ce4_8422_2325_u64;
+        let (mut took, mut cost) = (BTreeMap::<&str, Vec<String>>::new(), Vec::new());
+        for at in (0..60).step_by(4) {
+            let orders = [("same", 1, 0), ("beside", 1, 600_000), ("back", 0, 0)];
+            for (name, side, aside) in orders {
+                s.send(who, 1, 0);
+                while !s.on_stairs(who) {
+                    s.tick();
+                }
+                for _ in 0..at {
+                    s.tick();
+                }
+                let (order, mut n) = (s.send(who, side, aside), 0);
+                let how = loop {
+                    let from = std::time::Instant::now();
+                    let ended = s.tick();
+                    cost.push(from.elapsed().as_micros());
+                    n += 1;
+                    let p = s.was[&who].0;
+                    for v in [p.x, p.y, p.z] {
+                        print = (print ^ v as u64).wrapping_mul(0x0100_0000_01b3);
+                    }
+                    if let Some((_, how)) = ended.into_iter().find(|(o, _)| *o == order) {
+                        break how;
+                    }
+                };
+                let said = how.map_or_else(|e| e, |()| n.to_string());
+                took.entry(name).or_default().push(said);
+                let back = s.send(who, 0, 0);
+                let _ = s.until(back);
+            }
+        }
+        cost.sort_unstable();
+        let (half, most) = (cost[cost.len() / 2], cost[cost.len() * 99 / 100]);
+        println!("{things} things: a tick {half} µs, 99 of 100 under {most} µs; walks {print:016x}");
+        for (name, n) in took {
+            println!("  {name}: ticks to arrive {}", n.join(" "));
+        }
     }
 }
