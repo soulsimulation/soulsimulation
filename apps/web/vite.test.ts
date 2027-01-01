@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { checkPhaseOne, grownSinceMain, kindBounds, kindModels, phaseOne, PHASE_ONE_CEILING, withoutDracoDefaults } from './vite.config.ts';
+import { gzipSync } from 'node:zlib';
+import { build } from 'vite';
+import { coreLibrary } from '@souls/world-compiler';
+import { checkPhaseOne, grownSinceMain, kindBounds, kindModels, kitWords, phaseOne, PHASE_ONE_CEILING, withoutDracoDefaults } from './vite.config.ts';
 import { LOOKS } from './src/creatures/looks.ts';
 import { thingFront } from './src/camera/place-shot.ts';
 import { movedLook } from './src/v2-engine/moved-bodies.ts';
@@ -296,4 +299,26 @@ test('two on a court the page knows from its build alone: they stand ready befor
 
 test('who only stands on the court without a ball is in no rally', () => {
   assert.deepEqual(play('player')(3).players.filter(Boolean), []);
+});
+
+test('the page\'s core library is the worlds\' own but for the words no page reads, and every def keeps its hash', async () => {
+  const entry = new URL('../../packages/world-compiler/src/library.ts', import.meta.url).pathname;
+  const built = async (plugins: object[]) => {
+    const out = await build({ configFile: false, logLevel: 'silent', plugins, build: { write: false, minify: true, lib: { entry, formats: ['es'], fileName: 'library' } } }) as unknown as { output: { code: string }[] }[];
+    assert.equal(out[0].output.length, 1, 'one file'); return out[0].output[0].code;
+  };
+  const code = await built([kitWords()]), whole = await built([]);
+  const page = (await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`) as { coreLibrary: typeof coreLibrary }).coreLibrary(), own = coreLibrary();
+  assert.equal(page.version, own.version);
+  assert.equal(page.all().length, own.all().length);
+  type Words = { description?: unknown; synonyms?: unknown; params?: Record<string, { doc?: unknown }> };
+  const without = ({ description: _d, synonyms: _s, params, ...rest }: Words) => ({ ...rest, params: params && Object.fromEntries(Object.entries(params).map(([k, { doc: _doc, ...p }]) => [k, p])) });
+  for (const d of own.all()) {
+    const p = page.get(d.ref);
+    assert.deepEqual(p && without(p as Words), without(d as Words), d.ref);
+    assert.equal(page.get(`sha:${d.hash}`), p, `${d.ref} by its hash`);
+  }
+  const words = (lib: typeof own) => lib.all().reduce((n, d) => n + d.description.length, 0);
+  assert.ok(words(page) < words(own) / 4, `${words(page)} of ${words(own)} letters of description are left`);
+  assert.ok(gzipSync(code).length < gzipSync(whole).length * 0.95, 'a twentieth less to fetch');
 });
