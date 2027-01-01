@@ -5,6 +5,7 @@ import { browserNearBuild } from '../drawing/quality-tier.ts';
 declare const __SIM_V2_REPLICA_SERVED__: boolean | undefined;   // vite.config.ts: false when V2_REPLICA_PKG bundles one
 export const makeReader = (replica: string) => {
   const worker = new Worker(new URL('./source/worker.ts', import.meta.url), { type: 'module', name: 'page-needs-it' });   // start/app-cdn.ts NEEDED, written out: the build reads it here
+  (globalThis as { __soulsBoot?: { need?(w: Worker): void } }).__soulsBoot?.need?.(worker);   // first, before any listener: index.html's boot watch says when its code does not come
   if (typeof __SIM_V2_REPLICA_SERVED__ === 'undefined' || __SIM_V2_REPLICA_SERVED__) worker.postMessage({ replica });
   const near = browserNearBuild(); if (near) worker.postMessage({ few: near.things });   // #8120: less memory at once (source/worker.ts)
   return worker;

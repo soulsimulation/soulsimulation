@@ -2,10 +2,11 @@
 // #5604: a page that cannot start says so, with a way to try again, instead of a loading screen that never ends.
 // Forced failures in a real browser against a built copy of the web app (apps/web/dist), served here on 127.0.0.1:
 // the entry cannot be fetched (from the host, and from the app CDN where the page's config names it), the entry
-// throws as it starts, and one chunk it needs cannot be fetched; each on a world page and the homepage, on a desktop
+// throws as it starts, one chunk it needs, a style sheet or the stream reader's worker cannot be fetched; each on a world page and the homepage, on a desktop
 // and on a phone (a world page there loads in two phases, phased-entry.ts). For each: the message is up within
 // FAIL_WITHIN_MS, it is a labelled dialog whose Try again button has the focus, the error is in the console, and
-// Try again (pressed with the keyboard) opens the page once the fault is gone. A slow load (both entries and each chunk
+// Try again (pressed with the keyboard) opens the page once the fault is gone. A file that hangs (LATE_MS) brings the
+// message too, which goes by itself when the file comes. A slow load (both entries and each chunk
 // the faults name, held longer than FAIL_WITHIN_MS) and a CDN entry that fails over to the host open with no message
 // ever shown, and so does a page where another module script fails, or an unrelated error comes before another module
 // script loads, while the main entry is still on its way. A part that fails after the start (the homepage's launcher
@@ -21,7 +22,7 @@
 // Isolation: nothing leaves this machine. The server listens on 127.0.0.1 only; the browser's requests to any other
 // host are refused, and the app CDN's files are answered from --dist by the browser's own request routing.
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -30,6 +31,8 @@ const CDN = 'https://cdn.soul.game/assets/app/';   // app-cdn.ts APP_CDN: the on
 const WORLD = '/w/boot-test/';                     // a new world's address: the head script's prefetch and phases apply
 const FAIL_WITHIN_MS = 5_000;                      // a start failure shows its message within this
 const HOLD_MS = 6_000;                             // a slow load holds every script longer than that
+const LATE_MS = 14_000;                            // a file that hangs comes this late after all
+const HUNG_WITHIN_MS = 12_500;                     // one that hangs shows the message within this, from the page's first byte
 const OPEN_WITHIN_MS = 45_000;                     // a slow load still opens within this (two phases of held files)
 const DEVICES = {
   desktop: { viewport: { width: 1280, height: 720 } },
@@ -62,7 +65,10 @@ function files(dist) {
   const own = (main.imports ?? []).filter((k) => !seen.has(k)).map((k) => m[k].file);
   const chunk = own.find((f) => /\/app-shared-/.test(f)) ?? own[0];
   if (!chunk) throw Error('manifest: the main entry has no chunk of its own');
-  return { main: basename(main.file), early: basename(early.file), chunk: basename(chunk), launcher: basename(launcher.file) };
+  const style = (name) => { const f = readdirSync(join(dist, 'assets')).filter((x) => x.startsWith(`${name}-`) && x.endsWith('.css') && readFileSync(join(dist, 'index.html'), 'utf8').includes(x)); if (f.length !== 1) throw Error(`index.html names ${f.length} ${name} style sheets`); return f[0]; };
+  const reader = readdirSync(join(dist, 'assets')).filter((x) => /^worker-[\w-]{8}\.js$/.test(x));
+  if (reader.length !== 1) throw Error(`${reader.length} files named worker-*.js, expected the stream reader alone`);
+  return { main: basename(main.file), early: basename(early.file), chunk: basename(chunk), launcher: basename(launcher.file), mainCss: style('main'), sharedCss: style('app-shared'), reader: reader[0] };
 }
 
 /** A fault: what happens to which file, at the host (`origin`) and at the CDN (`cdn`). */
@@ -72,6 +78,16 @@ const FAULTS = {
   'entry-throws': (f) => ({ origin: { [f.main]: 'throw' } }),
   'chunk-missing': (f) => ({ origin: { [f.chunk]: 'missing' } }),
   'launcher-chunk-missing': (f) => ({ late: true, origin: { [f.launcher]: 'missing' } }),
+  // the page's other first files: its two style sheets, and the worker that reads the world's stream
+  'main-css-missing': (f) => ({ origin: { [f.mainCss]: 'missing' } }),
+  'shared-css-missing': (f) => ({ origin: { [f.sharedCss]: 'missing' } }),
+  'reader-missing': (f) => ({ stream: true, origin: { [f.reader]: 'missing' } }),
+  // refused once: asked for again, and no message
+  'main-css-missing-once': (f) => ({ opens: true, origin: { [f.mainCss]: 'missing-once' } }),
+  // nothing comes for LATE_MS: the message, and it goes by itself when the file comes after all
+  'chunk-late': (f) => ({ comes: true, origin: { [f.chunk]: 'late' } }),
+  'main-css-late': (f) => ({ comes: true, origin: { [f.mainCss]: 'late' } }),
+  'reader-late': (f) => ({ comes: true, stream: true, origin: { [f.reader]: 'late' } }),
   slow: (f) => ({ opens: true, origin: { [f.early]: 'hold', [f.main]: 'hold', [f.chunk]: 'hold', [f.launcher]: 'hold' } }),
   'cdn-falls-back': (f) => ({ opens: true, cdn: true, cdnFiles: { [f.main]: 'missing' } }),
   // not the page's start: another module script fails, or an error and then another module script, while main is held
@@ -97,13 +113,15 @@ function serve(dist, state) {
       const file = basename(url.pathname), path = join(dist, 'assets', file);
       if (!existsSync(path)) { res.statusCode = 404; res.end(); return; }
       const rule = state.fault?.origin?.[file];
-      if (rule === 'missing') { res.statusCode = 404; res.end(); return; }
+      if (rule === 'missing-once') state.fault.origin[file] = 'here';
+      if (rule === 'missing' || rule === 'missing-once') { res.statusCode = 404; res.end(); return; }
       const send = () => { res.setHeader('content-type', type(file)); res.end(rule === 'throw' ? THROW + readFileSync(path, 'utf8') : readFileSync(path)); };
-      if (rule === 'hold') setTimeout(send, HOLD_MS); else send();
+      if (rule === 'hold') setTimeout(send, HOLD_MS); else if (rule === 'late') setTimeout(send, state.since + LATE_MS - Date.now()); else send();   // late: whenever it was asked for
       return;
     }
     if (url.pathname === '/' || /^\/w\/[a-z][a-z0-9-]*\/?$/.test(url.pathname)) {
-      const config = state.fault?.cdn ? `<script>window.__simConfig={"appCdn":${JSON.stringify(CDN)}}</script>` : '';
+      state.since = Date.now();
+      const config = state.fault?.cdn ? `<script>window.__simConfig={"appCdn":${JSON.stringify(CDN)}}</script>` : state.fault?.stream ? '<script>window.__simConfig={"v2Stream":"/s/boot-test/"}</script>' : '';
       res.setHeader('content-type', 'text/html'); res.setHeader('cache-control', 'no-store');
       res.end(index.replace('<head>', `<head>${config}`).replace('</body>', `${state.fault?.inject ?? ''}</body>`));
       return;
@@ -156,18 +174,28 @@ async function runCase(browser, origin, dist, state, c, out, shots) {
       r.checks.opened = true;
       r.checks.neverShown = shown.length === 0;
       r.checks.notFailed = await page.evaluate(opened);
+      if (c.fault === 'main-css-missing-once') r.checks.looksIn = await page.evaluate(() => [...document.querySelectorAll('link[rel=stylesheet]')].every((l) => l.sheet));
       if (c.fault === 'cdn-falls-back') r.checks.fellBackToHost = /[?&]appcdn=0/.test(page.url());
     } else {
       const dialog = page.getByRole('alertdialog');
-      await dialog.waitFor({ state: 'visible', timeout: FAIL_WITHIN_MS });
+      await dialog.waitFor({ state: 'visible', timeout: state.fault.comes ? HUNG_WITHIN_MS : FAIL_WITHIN_MS });
       r.shownMs = Date.now() - t0;
-      r.checks.withinTime = r.shownMs <= FAIL_WITHIN_MS;
+      r.checks.withinTime = r.shownMs <= (state.fault.comes ? HUNG_WITHIN_MS : FAIL_WITHIN_MS);
       r.checks.dialogNamed = (await dialog.getAttribute('aria-labelledby')) !== null && (await page.getByRole('alertdialog', { name: late ? /something went wrong/i : /could not start/i }).count()) === 1;
       r.checks.saysWhatToDo = /try again/i.test(await dialog.innerText());
       r.checks.buttonFocused = await page.evaluate(() => document.activeElement?.tagName === 'BUTTON' && /try again/i.test(document.activeElement.textContent ?? ''));
       r.checks.errorInConsole = consoleErrors.length > 0;
       if (c.device === 'phone' && c.page === 'world') r.checks.twoPhase = await page.evaluate(() => window.__soulsPhased === true);
       if (shots) await page.screenshot({ path: join(out, `${c.name}.png`) });
+      if (state.fault.comes) {   // nobody presses anything: the same page opens
+        await page.evaluate(() => { window.__samePage = true; });
+        await page.waitForFunction(opened, null, { timeout: OPEN_WITHIN_MS, polling: 200 });
+        r.openedMs = Date.now() - t0;
+        r.checks.opensByItself = await page.evaluate(() => window.__samePage === true && !document.getElementById('root').inert && [...document.querySelectorAll('link[rel=stylesheet]')].every((l) => l.sheet));
+        state.fault = null; await context.close();
+        r.pass = Object.values(r.checks).every((v) => v === true);
+        return r;
+      }
       state.fault = null;   // the cause is gone: Try again, by keyboard, opens the page
       await page.keyboard.press('Enter');
       await page.waitForFunction(opened, null, { timeout: OPEN_WITHIN_MS, polling: 200 });
@@ -177,6 +205,7 @@ async function runCase(browser, origin, dist, state, c, out, shots) {
     }
   } catch (e) {
     r.error = String(e?.message ?? e).split('\n')[0];
+    if (shots) await page.screenshot({ path: join(out, `${c.name}-failed.png`), timeout: 5000 }).catch(() => {});   // (a page that waits for its style sheet has no picture)
   }
   r.consoleErrors = consoleErrors.slice(0, 5);
   r.pass = !r.error && Object.values(r.checks).every((v) => v === true);
@@ -206,7 +235,7 @@ async function main() {
   mkdirSync(out, { recursive: true });
   const cases = [];
   for (const page of ['world', 'home']) for (const device of ['desktop', 'phone']) {
-    for (const fault of ['entry-missing', 'entry-missing-cdn', 'entry-throws', 'chunk-missing', ...(page === 'home' ? ['launcher-chunk-missing'] : []), 'slow', 'cdn-falls-back', 'other-module-missing', 'error-then-other-module'])
+    for (const fault of ['entry-missing', 'entry-missing-cdn', 'entry-throws', 'chunk-missing', 'main-css-missing', 'shared-css-missing', ...(page === 'world' ? ['reader-missing'] : []), ...(page === 'world' && device === 'desktop' ? ['main-css-missing-once', 'chunk-late', 'main-css-late', 'reader-late'] : []), ...(page === 'home' ? ['launcher-chunk-missing'] : []), 'slow', 'cdn-falls-back', 'other-module-missing', 'error-then-other-module'])
       cases.push({ name: `${page}-${device}-${fault}`, page, device, fault });
   }
   const browser = await pw.chromium.launch({ headless: true, args: launchArgs({ gpu: 'swiftshader' }).args });
