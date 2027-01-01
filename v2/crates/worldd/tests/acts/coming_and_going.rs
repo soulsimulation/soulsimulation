@@ -79,17 +79,17 @@ fn goes_off_and_comes_back(one: One, first: Option<&str>, join: &str, link: &str
     );
     assert!(!is_in(&r, 0), "beyond its reach: out");
     assert!(is_in(&r, 1), "the other stays");
-    let out = Some(Value::Text(name("souls:out-of-reach")));
+    let out = Value::Text(name("souls:out-of-reach"));
     assert_eq!(
         why,
-        vec![(Audience::Of(member(0)), out.clone())],
+        vec![(Audience::Of(member(0)), Some(out.clone()))],
         "told, alone"
     );
     // What each one's Soul is sent: who went off, who stays, and who only passes by.
     let born = [0, 1, 2].map(|k| (member(k), g.starts[k]));
     let sent = table_leave::ends_sent(&g.store, &born, band());
     println!("#8136 {link}: sent to who went, who stays, who passes by: {sent:?}");
-    assert_eq!(sent, [vec![out.unwrap()], vec![], vec![]], "sent, once");
+    assert_eq!(sent, [vec![out], vec![], vec![]], "sent, once");
     let (a, r) = at_once(&mut g, 0..1, join);
     assert!(a[0].is_ok() && is_in(&r, 0), "in again: {a:?}");
     g.world.stop();
