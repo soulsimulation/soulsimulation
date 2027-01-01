@@ -1540,8 +1540,8 @@ impl PartMaps {
     }
 
     /// Has each of `shut` go to a place from which there is a way out once the part is in ([`Bodies::goes_out`]), or with
-    /// `now` carried there at once. One search for all on one floor: whoever comes after the first looks about that one's
-    /// place. Each with where it is, where it goes, and how.
+    /// `now` carried there at once, but for one who sits or lies in a place, who gets up first. One search for all on one
+    /// floor: whoever comes after the first looks about that one's place. Each with where it is, where it goes, and how.
     fn leads_out(
         &self,
         b: &mut Bodies,
@@ -1559,15 +1559,16 @@ impl PartMaps {
             let Some(from) = buildsafe::body_at(&b.town.tree, w) else {
                 continue;
             };
+            let carry = now && !b.in_place(w.body);
             // Who goes already has its place.
-            let goes = !now && b.on_its_way(w.body);
+            let goes = !carry && b.on_its_way(w.body);
             let first = found.get(&from.0).copied().unwrap_or(from);
             let to = (!goes).then(|| b.place_out(w.body, first, &taken, &open));
             let to = to.flatten();
             let how = match to {
                 None if goes => crate::bodies::Out::Goes,
                 None => crate::bodies::Out::Stays,
-                Some(to) if now => match b.carries_out(w.body, to) {
+                Some(to) if carry => match b.carries_out(w.body, to) {
                     true => crate::bodies::Out::Carried,
                     false => crate::bodies::Out::Stays,
                 },

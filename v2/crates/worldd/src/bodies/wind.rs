@@ -1073,7 +1073,7 @@ impl Bodies {
             return Out::Goes;
         }
         let r = &self.runner;
-        if self.slots.held_by(body).is_some() {
+        if self.in_place(body) {
             self.wake_ground(body);
             return match self.starts_own(body, Ask::Rise) {
                 Some(_) => Out::Rises,
@@ -1101,6 +1101,11 @@ impl Bodies {
         }
     }
 
+    /// Whether `body` sits or lies in a place of a thing.
+    pub fn in_place(&self, body: Id) -> bool {
+        self.slots.held_by(body).is_some()
+    }
+
     /// Whether `body` walks, gets up or is carried already.
     pub fn on_its_way(&self, body: Id) -> bool {
         let r = &self.runner;
@@ -1111,7 +1116,7 @@ impl Bodies {
     /// place of a thing, nor on its way across a link. Whether it goes.
     pub fn carries_out(&mut self, body: Id, (node, to): (Id, Vec3)) -> bool {
         use sim::unstick::Unstick;
-        if self.slots.held_by(body).is_some() {
+        if self.in_place(body) {
             return false;
         }
         let Some(from) = self.runner.controller.body(body).map(|m| m.pose.frame.node) else {

@@ -251,7 +251,7 @@ impl Clock {
                 && let (Some(e), Some(b)) = (&mut self.engine, &mut self.bodies)
                 && let Ok(Some(pm)) = &mut checked
                 && let shut = pm.shuts_in(b)
-                && !shut.is_empty()
+                && e.shuts_some(r.activity, !shut.is_empty())
             {
                 let wait = e.waits_for_shut(r.activity, now);
                 let (forms, tree) = (&mut self.forms, self.replica.tree());

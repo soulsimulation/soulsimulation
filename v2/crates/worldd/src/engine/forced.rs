@@ -77,6 +77,9 @@ struct Going {
     ground: Id,
 }
 
+/// Which step it is: the parts it moves and the places it fills.
+type Moves = (Vec<Id>, Vec<u64>);
+
 /// How a build gets on.
 pub(in crate::engine) struct Pace {
     /// How many of its places are filled, and since when.
@@ -89,8 +92,9 @@ pub(in crate::engine) struct Pace {
     /// How many tries in a row were refused, and when the next is.
     tries: usize,
     next: Micros,
-    /// Since when it would shut somebody in, and whether the last try waits for them.
-    shuts: Option<Micros>,
+    /// The step that would shut somebody in and since when, and whether the last try waits for them. Forgotten once the
+    /// build goes on by itself: who is in there at the next try is led out from the beginning.
+    shuts: Option<(Moves, Micros)>,
     goes: bool,
 }
 
@@ -137,7 +141,11 @@ impl Pace {
                 }
             }
         }
-        now - self.still >= LONG || now - self.changed >= MOST
+        let due = now - self.still >= LONG || now - self.changed >= MOST;
+        if !due {
+            self.shuts = None;
+        }
+        due
     }
 
     /// Whether a step may be sent now.
@@ -989,12 +997,30 @@ impl Engine {
         self.collect(None);
     }
 
-    /// How the step for `build` waits now for those it would shut in.
+    /// Whether the step for `build` would shut in `some`: with nobody in there, what it waited for before is over.
+    pub(crate) fn shuts_some(&mut self, build: Id, some: bool) -> bool {
+        if let Some(pace) = self.forcing.get_mut(&build).filter(|_| !some) {
+            pace.shuts = None;
+        }
+        some
+    }
+
+    /// How the step for `build` waits now for those it would shut in: from the beginning for another step than the last.
     pub(crate) fn waits_for_shut(&mut self, build: Id, now: Micros) -> Shut {
         let Some(pace) = self.forcing.get_mut(&build) else {
             return Shut::Never;
         };
-        match now - *pace.shuts.get_or_insert(now) {
+        let Some(going) = &pace.going else {
+            return Shut::Never;
+        };
+        let parts = going.parts.iter().map(|(part, _)| *part);
+        let step = (parts.collect(), going.fills.clone());
+        let since = match &pace.shuts {
+            Some((of, since)) if *of == step => *since,
+            _ => now,
+        };
+        pace.shuts = Some((step, since));
+        match now - since {
             t if t < SHUTS => Shut::Walk,
             t if t < 2 * SHUTS => Shut::Carry,
             _ => Shut::Never,
