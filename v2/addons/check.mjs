@@ -17,12 +17,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkAddon, rawChanges } from '../../.github/scripts/guards.mjs';
+import { OFFICIAL, saysOf } from '../../tools/lib/addons.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const USAGE = `usage: node v2/addons/check.mjs <name> --worldd <path to worldd> [--base <ref>]
   --worldd  the engine's program, built from this checkout: an older one doesn't know a newer question
   --base    the official main, when neither upstream/main nor origin/main is that`;
-const OFFICIAL = /[:/]soulsimulation\/soulsimulation(\.git)?\/?$/i;
 const lastOf = (said, n) => String(said ?? '').trim().split('\n').slice(-n).join('\n');
 
 /** What the first step has to say of add-on `name` in the checkout `root`: [{ ok, said }], one for each thing it asks. */
@@ -80,6 +80,11 @@ export function check({ root = ROOT, name, worldd, base }) {
   return all;
 }
 
+/** The pull request's text, to be read and sent as it is: others find an add-on that waits by its folder's name in there. */
+export function request(name, { rule, took }) {
+  return [`title: Add-on: ${name}`, '', saysOf(rule) || '<one line: what it does>', '', `It changes only \`v2/addons/${name}\`. ${took.split('\n').at(-1)}`, `\`node v2/addons/check.mjs ${name}\` found nothing against it.`, '', 'For soulsimulation/soulsimulation#<the issue it was claimed on>.'].join('\n');
+}
+
 function main(argv) {
   const opt = flag => { const i = argv.indexOf(flag); return i < 0 ? undefined : argv.splice(i, 2)[1]; };
   const worldd = opt('--worldd'), base = opt('--base'), [name, ...more] = argv;
@@ -88,6 +93,7 @@ function main(argv) {
   const all = check({ name, worldd, base }), bad = all.filter(a => !a.ok).length;
   for (const { ok, said } of all) console.log(`${ok ? 'ok ' : 'NO '} ${said.replaceAll('\n', '\n    ')}`);
   console.log(bad ? `\nNot ready to send: ${bad} to mend.` : '\nNothing found against it. On GitHub the first step asks the same, with the engine of the official main. Two throwaway worlds follow, then an agent reads it, and a maintainer decides.');
+  if (!bad) console.log(`\nNothing is sent by this. A text for the pull request, its title on the first line: the owner of the account it goes out from reads it, and it is sent on their yes. Keep the folder's name in it: others find the add-on by that while it waits.\n\n${request(name, { rule: readFileSync(join(ROOT, 'v2/addons', name, 'rule.rs'), 'utf8'), took: all.at(-1).said })}`);
   return bad ? 1 : 0;
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));

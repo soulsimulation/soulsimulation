@@ -62,7 +62,8 @@ pub const F_POSTED_BY: u64 = 86;
 pub const F_STEER: u64 = 87;
 /// The courses of a ride's seats that move with their cabins (N14, `sim::courses::rides::seat_runs`): `{slot: course}`,
 /// each a [`course::Course`] of the slot's point in its thing's frame, as [`F_COURSE`] is a node's. Written by the world
-/// from the ride's entry; the page reads where a seat and its rider are from it.
+/// from the ride's entry; the page reads where a seat and its rider are from it. On the world's own node the number is
+/// the date of its sky ([`crate::sky::F_SKY_DATE`]): read it on things alone.
 pub const F_SEAT_COURSES: u64 = 88;
 /// The end at which the world has ended what was held at a timed thing's place (#7911, `worldd::entry_ends`): a
 /// thing whose kind's entry says one of its fields `ends` its place, written once nobody holds a role there any more,

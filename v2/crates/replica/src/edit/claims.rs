@@ -399,8 +399,9 @@ pub const F_PARAMS: u64 = 19;
 /// openings for a hedge, 172, #11141; and 0 for a title, other names, a
 /// description or uses, as `about --clear` writes, and for the world's words for its kinds, as `kind-words --clear` does,
 /// #9804; and 0 for a thing's or a place's hours, since an empty list is a place always closed, and for a named place's
-/// building, 107, as the creator's client writes for a place that leaves its building, #9876), so an undo can take back a
-/// batch that added the field: T6 has no unset, and a set to this value reads the same as none.
+/// building, 107, as the creator's client writes for a place that leaves its building, #9876; the whole of its kind's
+/// size for a thing's size), so an undo can take back a batch that added the field: T6 has no unset, and a set to this
+/// value reads the same as none.
 pub fn neutral(field: u64) -> Option<Value> {
     match field {
         crate::ground_palette::F_GROUND_PALETTE => Some(crate::ground_palette::unset()),
@@ -412,6 +413,8 @@ pub fn neutral(field: u64) -> Option<Value> {
         | crate::arrival::F_ARRIVAL => Some(Value::Array(Vec::new())),
         crate::who_may::F_OWNER | crate::who_may::F_ACCESS | F_KIND_WORDS => Some(Value::Uint(0)),
         crate::schedule::F_HOURS | crate::kinds::defined::F_SHOWN_AS | 107 => Some(Value::Uint(0)),
+        // A thing of no size of its own is as large as its kind.
+        crate::tree::F_SCALE => Some(Value::Uint(1_000_000)),
         F_PARAMS => Some(Value::Bytes(b"{}".to_vec())),
         // Not a labelled part's box (108): it is set as the label is placed.
         n if n != 108 && crate::fields::WORDS.contains(&n) => Some(Value::Uint(0)),

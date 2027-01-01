@@ -886,9 +886,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         if !sure {
             return Ok(None);
         }
-        let delta = self
-            .player
-            .row_delta(tree.next(), rows, Vec::new(), Vec::new(), &self.made)?;
+        let delta = self.player.told_delta(tree.next(), rows, &self.made)?;
         let Some(delta @ Value::Map(_)) = delta else {
             return Ok(None);
         };

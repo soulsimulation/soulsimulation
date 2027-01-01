@@ -76,6 +76,7 @@ import { type BodyPart, type ClipOrigin, type Diag, type DrawnOrigin, type Gathe
 import { HEAD_SETTLED, LOW_PLACE, REST_FULL_EVERY, REST_KEEP, _vp, computeBodySphere, eachSkinnedWorld, groundNeed, groundUnder, headAndTrunk, headOnBed, highestAlong, limbsOnMat, lowestY, measure, poseBones, restNeed, skinOf, skinnedPoints } from './human-surface.ts';
 import { GRASP, PALM_THICK, type Poles, REACH_AT, REACH_LEAN, REACH_LEAN_MAX, REACH_LEAN_OUT, REACH_TURN, type Reaching, SIDES, SKIN_SLOPE, _m, applyWaterPose, armLean, bendOf, besideAs, closeHands, dangle, flatHand, gripHandle, handOnThigh, handled, heldAs, heldShare, hipsDown, leanOver, leanToHold, lookAtReach, near, openFingers, reachFrame, reachHandle, reachLean, reachOut, reachOver, reachTo, rollBeside, sideOf, turnsTo, warmHands } from './human-arms.ts';
 import { PELVIS, _axis, _inv, _tilt, activityLegs, armOnGround, bendTorso, expressionLegs, fitFreeGround, fitGroundFeet, fitSeatedFoot, footPitch, frameLegs, frontLegs, headStraight, kneeWay, lyingFloor, lyingLegs, pedalLegs, postureLegs, restOnGround, seatedAlready, seatedSo, sitPose, stairLegs, surfaceSwimBody, treadOf, turnedBy, uprightLegs, waterLegs } from './human-legs.ts';
+import { drawnPart } from '../start/drawn-part.ts';
 export { type GestureSpan, type PointAim, type Snap, type ClipOrigin, type DrawnOrigin, type SeatGlide, type LayGlide, type View, type Diag, type SampledHuman, type Place, type ReachLeft, type BodyPart } from './human-view.ts';
 export { REACH_LEAN_OUT, REACH_TURN } from './human-arms.ts';
 export { restNeed, lowestY, lowestEach, eachSkinnedWorld, computeBodySphere } from './human-surface.ts';
@@ -83,24 +84,24 @@ export { restNeed, lowestY, lowestEach, eachSkinnedWorld, computeBodySphere } fr
 /** #11292: how two hug is reckoned in a file of its own (hug-pose.ts), fetched once two bodies are here, so no page
  *  waits for it to show its first picture. Until it is here, or if it cannot be had, two who hug are drawn by the pose in activity-poses.ts. */
 let hugs: typeof import('./hug-pose.ts') | undefined, hugsAsked: Promise<void> | undefined;
-export const hugReady = (): Promise<void> => hugsAsked ??= import('./hug-pose.ts').then((m) => { hugs = m; }, () => {});
+export const hugReady = (): Promise<void> => hugsAsked ??= drawnPart('Hugs', () => import('./hug-pose.ts')).then((m) => { hugs = m ?? undefined; });
 /** #11419, #11690: so is how idle hands lie on the thighs, fetched with the first body. Until it is here they stay where the clip has them. */
 let naps: typeof import('./asleep-standing.ts') | undefined, napsAsked: Promise<void> | undefined;
-export const napReady = (): Promise<void> => napsAsked ??= import('./asleep-standing.ts').then((m) => { naps = m; }, () => {});
+export const napReady = (): Promise<void> => napsAsked ??= drawnPart('Sleep', () => import('./asleep-standing.ts')).then((m) => { naps = m ?? undefined; });
 let laps: typeof import('./hands-on-lap.ts') | undefined, lapsAsked: Promise<void> | undefined;
-export const lapReady = (): Promise<void> => lapsAsked ??= import('./hands-on-lap.ts').then((m) => { laps = m; }, () => {});
+export const lapReady = (): Promise<void> => lapsAsked ??= drawnPart('Hands on a lap', () => import('./hands-on-lap.ts')).then((m) => { laps = m ?? undefined; });
 
 /** #11938: so is the old engine's bicycle (bicycle.ts), fetched as somebody rides one: until it is here the rider is drawn without it. */
 let bikes: typeof import('../things/bicycle.ts') | undefined, bikesAsked: Promise<void> | undefined;
-export const bikesReady = (): Promise<void> => bikesAsked ??= import('../things/bicycle.ts').then((m) => { bikes = m; }, () => {});
+export const bikesReady = (): Promise<void> => bikesAsked ??= drawnPart('Bicycles', () => import('../things/bicycle.ts')).then((m) => { bikes = m ?? undefined; });
 
 /** #12026: so is the hand on the keys (piano-hands.ts), fetched as somebody begins to play: until it is here the arms are at rest. */
 let keysHand: typeof import('./piano-hands.ts').posePianoHand | undefined, keysAsked: Promise<void> | undefined;
-export const keysReady = (): Promise<void> => keysAsked ??= import('./piano-hands.ts').then((m) => { keysHand = m.posePianoHand; }, () => {});
+export const keysReady = (): Promise<void> => keysAsked ??= drawnPart('Hands on keys', () => import('./piano-hands.ts')).then((m) => { keysHand = m?.posePianoHand; });
 
 /** #11834: so is the stroke of a rally (stroke.ts), fetched as somebody stands ready for the ball: until it is here they stand at rest. */
 let strokes: typeof import('./stroke.ts') | undefined, strokesAsked: Promise<void> | undefined;
-export const strokeReady = (): Promise<void> => strokesAsked ??= import('./stroke.ts').then((m) => { strokes = m; }, () => {});
+export const strokeReady = (): Promise<void> => strokesAsked ??= drawnPart('Strokes in a rally', () => import('./stroke.ts')).then((m) => { strokes = m ?? undefined; });
 
 /** #11483: how a held guitar or bass is played (held-strum.ts). take-replay.ts fetches it once a body has one in its hand, before
  *  it plays, so no page waits for it to show its first picture. Until it is here the instrument is only held. */
