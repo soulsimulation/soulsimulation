@@ -16,9 +16,9 @@ pub const KEYS: [&str; 5] = ["drive", "steer", "speed_mm_s", "turn_mm", "ground"
 pub const GROUNDS: [&str; 2] = ["level", "deep_water"];
 /// The fastest anything is driven, mm a second: 30 m/s.
 pub const FASTEST_MM_S: i128 = 30_000;
-/// The longest and the widest a boat is, mm: 200 m. All of it is kept clear of the shore wherever it goes, and that is
+/// The longest and the widest a boat is, mm: 80 m. All of it is kept clear of the shore wherever it goes, and that is
 /// looked at while the world waits (`sim::courses::punts::LOOKS`): a larger one is steered nowhere.
-pub const LONGEST_AFLOAT_MM: i128 = 200_000;
+pub const LONGEST_AFLOAT_MM: i128 = 80_000;
 /// The widest a tightest bend is, mm.
 pub const WIDEST_TURN_MM: i128 = 1_000_000;
 
@@ -228,7 +228,7 @@ mod tests {
             let r = taken(cart("thing", size, good, "sit", steers));
             assert!(r.is_ok(), "{good}: {r:?}");
         }
-        let largest = r#""bounds_mm":[200000,1000,200000]"#;
+        let largest = r#""bounds_mm":[80000,1000,80000]"#;
         let r = taken(cart("thing", largest, &says("deep_water", ""), "sit", steers));
         assert!(r.is_ok(), "{r:?}");
         let anyones = steers.replace("holder", "anyone");
@@ -271,7 +271,7 @@ mod tests {
             (
                 cart(
                     "thing",
-                    r#""bounds_mm":[900,1000,200001]"#,
+                    r#""bounds_mm":[900,1000,80001]"#,
                     &says("deep_water", ""),
                     "sit",
                     steers,

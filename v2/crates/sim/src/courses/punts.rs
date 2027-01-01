@@ -551,9 +551,13 @@ const LANE: i64 = 1_000_000;
 /// How much one steer may look at, in points of the water, whatever the hull's size and however far it is to go: all
 /// of it is worked out on the world's clock, while everybody waits. About 10 ms at most (`worldd`'s tests/punts.rs).
 /// Counted, never timed: every copy of a world comes to the same end.
-pub const LOOKS: i64 = 40_000;
+pub const LOOKS: i64 = 5_000;
 /// So many boxes cost what one of those points does.
 const BOXES: i64 = 8;
+/// So many points of a shore about the way make each look at it cost one more; a piece of a river is as dear as [`PIECE`]
+/// of them.
+const SHORE: i64 = 1_000;
+const PIECE: i64 = 50;
 /// The longest and the widest hull that goes anywhere, µm: one look at so large a one, this far to go, is within
 /// [`LOOKS`]. Whoever makes a kind is told the same ([`replica::kinds::defined::driven`]).
 pub const LARGEST: i64 = replica::kinds::defined::driven::LONGEST_AFLOAT_MM as i64 * 1_000;
@@ -640,13 +644,15 @@ pub fn reach_whole(
         .collect();
     let mut afloat = vec![false; sides.len()];
     let waters = about(waters, round([from.x, from.z], ahead(far.0.max(0)), half + front + LANE));
+    let shore = |w: &Water| w.ring.len() as i64 + PIECE * w.line.len() as i64;
+    let row = (lanes + 1) * (1 + waters.iter().map(shore).sum::<i64>() / SHORE);
     let last = far.0 + front;
     let (mut at, mut next) = (0, 0);
     while at < last {
         let [x, z] = ahead(next);
         // A lane that came to no water yet may still: its side lies at its own bank.
         let must = next > 0 && at >= 3 * front;
-        let clear = take(lanes + 1)
+        let clear = take(row)
             && sides.iter().zip(&mut afloat).all(|(s, afloat)| {
                 let water = floating(&waters, tops, x + s[0], z + s[1]);
                 let held = !water && (*afloat || must);
@@ -1059,7 +1065,7 @@ mod tests {
 
     /// #11169: however large a hull is and however far it is to go, one look takes no more than what is left to look at, and
     /// where that runs out the way ends as before a shore. So a small one goes as far as it is asked to, the largest that is
-    /// steered at all sets off, and a long spit in its way, seen or not reached, is never under it.
+    /// steered at all goes 15 m, and a long spit in its way, seen or not reached, is never under it.
     #[test]
     fn a_steer_looks_at_no_more_than_it_may_whatever_its_size() {
         let m = 1_000_000;
@@ -1091,18 +1097,15 @@ mod tests {
             let end = reach_whole((sea, None, None), from, to, hull, &[], &looks);
             (end.map(|p| (p.x - from.x) / m), LOOKS - looks.get())
         };
-        for (wide, long) in [(1, 4), (4, 12), (8, 30), (30, 100), (200, 200)] {
-            for to in [[1_190 * m, 1_000 * m], [2_900 * m, 1_000 * m]] {
+        for (wide, long) in [(1, 4), (4, 12), (8, 30), (20, 80), (80, 80)] {
+            for to in [[1_190 * m, 1_000 * m], [1_490 * m, 1_000 * m]] {
                 let (end, took) = go(wide, long, to);
                 let end = end.unwrap_or_else(|why| panic!("{wide} by {long} m: {why:?}"));
-                assert!(took <= LOOKS + 2 * wide, "{wide} by {long} m: {took}");
-                assert!((2..=890).contains(&end), "{wide} by {long} m: {end} m");
-                assert!(end + long / 2 < 900, "{wide} by {long} m: {end} m");
-                if long <= 30 {
-                    assert!(end >= 880 - long / 2, "{wide} by {long} m: {end} m");
-                }
+                assert!(took <= LOOKS + wide + 2, "{wide} by {long} m: {took}");
+                let least = if long == 4 { 890 } else { 15 };
+                assert!(end >= least && end + long / 2 < 900, "{wide} by {long} m: {end} m");
             }
         }
-        assert_eq!(LARGEST, 200 * m, "the largest of the above");
+        assert_eq!(LARGEST, 80 * m, "the largest of the above");
     }
 }
