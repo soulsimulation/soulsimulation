@@ -56,10 +56,10 @@ fn home_at(c: &Course, home: Vec3, from: Micros) -> Option<Micros> {
         .find(|&at| matches!(t.stopped(at), Ok(Some(_))) && t.at(at).is_ok_and(|(p, _)| p == home))
 }
 
-/// The "in N s" a refusal names, N.
+/// The "back at its stop in N s" a refusal names, N.
 fn back_in(r: &Refusal) -> Option<i64> {
-    let (_, tail) = r.detail.rsplit_once(" in ")?;
-    tail.strip_suffix(" s")?.parse().ok()
+    let (_, tail) = r.detail.split_once("back at its stop in ")?;
+    tail.split_once(" s")?.0.parse().ok()
 }
 
 /// A rider aboard `thing` on `c` asks to rise at `t`: refused `boarding-frame-away` saying when it is back, and that is
