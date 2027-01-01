@@ -14,6 +14,20 @@ import { pack, packedColour, packedNormal, unpack, type Packed } from './packed.
 export type Layer = 'wall' | 'floor' | 'roof' | 'trim' | 'glass' | 'glow';
 export type Col = THREE.ColorRepresentation;
 const tmpC = new THREE.Color();
+/** The colours read so far: a house names a few dozen, each very many times. */
+const painted = new Map<string, THREE.Color>();
+function paint(col: Col) {
+  if (typeof col !== 'string') { tmpC.set(col); return; }
+  let c = painted.get(col); if (!c) { if (painted.size > 999) painted.clear(); painted.set(col, c = new THREE.Color(col)); }
+  tmpC.copy(c);
+}
+/** The four corners of the face being drawn, its two triangles, and the one loose triangle being drawn: written over each time. */
+const Q = new Float64Array(12), TWO = [0, 1, 2, 0, 2, 3], TP = new Float32Array(9), TN = new Float32Array(9);
+const oneTri = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(TP, 3)).setAttribute('normal', new THREE.BufferAttribute(TN, 3));
+function corner(o: number, e: readonly number[], x: number, y: number, z: number) {
+  const w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
+  Q[o] = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w; Q[o + 1] = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w; Q[o + 2] = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w;
+}
 
 const unit = new Map<string, THREE.BufferGeometry>();
 function prim(key: string, make: () => THREE.BufferGeometry) {
@@ -22,12 +36,16 @@ function prim(key: string, make: () => THREE.BufferGeometry) {
   return g;
 }
 
+const NONE = new Float32Array(0);
 /** A growable float32 array: the values land rounded to float32 exactly as Float32BufferAttribute(number[]) rounds them. */
 class F32 {
-  a = new Float32Array(768); n = 0;
-  push3(x: number, y: number, z: number) {
-    if (this.n + 3 > this.a.length) { const b = new Float32Array(this.a.length * 2); b.set(this.a); this.a = b; }
-    const a = this.a, n = this.n; a[n] = x; a[n + 1] = y; a[n + 2] = z; this.n = n + 3;
+  a: Float32Array<ArrayBuffer>; n = 0;
+  constructor(room = 768) { this.a = room ? new Float32Array(room) : NONE; }
+  /** Room for `k` more numbers; the array they go into, from `n` on. The caller writes them itself: numbers handed over one call at a
+   *  time are each an object to throw away in some engines. */
+  room(k: number): Float32Array<ArrayBuffer> {
+    if (this.n + k > this.a.length) { const b = new Float32Array(Math.max(768, this.a.length * 2, this.n + k)); b.set(this.a); this.a = b; }
+    return this.a;
   }
   get length() { return this.n; }
   view() { return this.a.subarray(0, this.n); }
@@ -51,7 +69,7 @@ const WALLS = ['running brick', 'Flemish brick', 'ashlar', 'clapboard', 'limewas
 export type RawSoup = { k: string; p: Float32Array; n: Float32Array | Packed['n']; c: Float32Array | Uint16Array; face?: number[]; foot?: number[]; pane?: Float32Array; topCeilingVertices?: number };
 /** The layers whose finish lays bricks, boards or tiles along the normal. */
 const patterned = (layer: Layer) => layer === 'wall' || layer === 'floor' || layer === 'roof';
-const f32 = (a: Float32Array) => { const x = new F32(); x.a = a as Float32Array<ArrayBuffer>; x.n = a.length; return x; };
+const f32 = (a: Float32Array) => { const x = new F32(0); x.a = a as Float32Array<ArrayBuffer>; x.n = a.length; return x; };
 /** A packed soup as floats again: it is added to, or read. */
 function floats(b: Buf) { const { n, c } = unpack(b.packed!); b.n = f32(n); b.c = f32(c); b.packed = undefined; }
 /** The soups as the card takes them; one the card's small formats cannot hold stays as it is. Pure (building.worker.ts). */
@@ -60,6 +78,12 @@ export class Builder {
   readonly buf = new Map<string, Buf>();
   group = 'level-0';
   private enabled = true;
+  /** `count`: nothing is drawn, only the corners of every soup are counted. `like`: a builder that counted the same drawing, so that
+   *  every array is made once, as long as it will be (#8120: a house grown array by array left many times its own size behind). */
+  constructor(count = false, like?: Builder) { this.count = count; this.like = like; this.slabs = like?.slabs ?? (count ? new Map() : undefined); }
+  private readonly count: boolean; readonly like?: Builder;
+  /** The slabs cut so far for a house that is counted first: each is cut once. */
+  private readonly slabs?: Map<string, THREE.BufferGeometry>;
   /** Consume the same seeded detail choices while omitting an optional ornament's geometry. */
   optional(enabled: boolean, draw: () => void) { const was = this.enabled; this.enabled = was && enabled; try { draw(); } finally { this.enabled = was; } }
   /** W2: effect anchors (chimney smoke) in the builder's current frame; enabled ornaments only. */
@@ -76,37 +100,44 @@ export class Builder {
    *  front, -1 its back); null = plain glass. Read by the night-windows glass (rooms behind lit windows). */
   pane: { w: number; h: number; sill: number; out: number } | null = null;
   anchor(x: number, y: number, z: number) { if (this.enabled) { const v = new THREE.Vector3(x, y, z).applyMatrix4(this.m); this.anchors.push([v.x, v.y, v.z]); } }
-  private m = new THREE.Matrix4(); private stack: THREE.Matrix4[] = [];
+  private m = new THREE.Matrix4(); private turn = new THREE.Matrix4(); /** The frames outside this one: `deep` of them; the rest are written over. */ private stack: THREE.Matrix4[] = []; private deep = 0;
   private l = new THREE.Matrix4(); private nm = new THREE.Matrix3(); private v = new THREE.Vector3(); private q = new THREE.Quaternion(); private s = new THREE.Vector3(); private t = new THREE.Vector3(); private e = new THREE.Euler();
-  push(x: number, y: number, z: number, yaw = 0) { this.stack.push(this.m.clone()); this.m.multiply(new THREE.Matrix4().makeRotationY(yaw).setPosition(x, y, z)); return this; }
-  pop() { this.m = this.stack.pop() ?? new THREE.Matrix4(); return this; }
+  push(x: number, y: number, z: number, yaw = 0) { (this.stack[this.deep++] ??= new THREE.Matrix4()).copy(this.m); this.m.multiply(this.turn.makeRotationY(yaw).setPosition(x, y, z)); return this; }
+  pop() { if (this.deep) this.m.copy(this.stack[--this.deep]); else this.m.identity(); return this; }
   at(x: number, y: number, z: number, yaw: number, f: () => void) { this.push(x, y, z, yaw); try { f(); } finally { this.pop(); } return this; }
-  private bufOf(layer: Layer) { const k = `${this.group}|${layer}`; let b = this.buf.get(k); if (!b) { b = { p: new F32(), n: new F32(), c: new F32() }; this.buf.set(k, b); } if (b.packed) floats(b); return b; }
+  /** The soup drawn into last, so that a face does not put its name together again. */
+  private last: { group: string; layer: Layer; b: Buf } | null = null;
+  private bufOf(layer: Layer) {
+    const l = this.last; if (l && l.layer === layer && l.group === this.group && !l.b.packed) return l.b;
+    const k = `${this.group}|${layer}`; let b = this.buf.get(k);
+    if (!b) { const room = this.count ? 0 : this.like?.buf.get(k)?.p.length; b = { p: new F32(room), n: new F32(room), c: new F32(room) }; this.buf.set(k, b); }
+    if (b.packed) floats(b); this.last = { group: this.group, layer, b }; return b;
+  }
   private add(g: THREE.BufferGeometry, cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, col: Col, layer: Layer, rx = 0, ry = 0, rz = 0) {
     if (!this.enabled) return;
+    if (this.count) { this.bufOf(layer).p.n += g.attributes.position.count * 3; return; }
     this.q.setFromEuler(this.e.set(rx, ry, rz, 'YXZ')); this.l.compose(this.t.set(cx, cy, cz), this.q, this.s.set(sx, sy, sz)); this.l.premultiply(this.m); this.nm.getNormalMatrix(this.l);
-    const b = this.bufOf(layer), P = g.attributes.position as THREE.BufferAttribute, N = g.attributes.normal as THREE.BufferAttribute; tmpC.set(col);
-    const from = b.p.length / 3;
+    const b = this.bufOf(layer), P = g.attributes.position as THREE.BufferAttribute, N = g.attributes.normal as THREE.BufferAttribute; paint(col);
+    const count = P.count, o0 = b.p.n, p = b.p.room(count * 3), n = b.n.room(count * 3), c = b.c.room(count * 3);
     const cr = tmpC.r, cg = tmpC.g, cb = tmpC.b;
     if (P.normalized || N.normalized || P.itemSize !== 3 || N.itemSize !== 3 || (P as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute || (N as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute) {
-      for (let i = 0; i < P.count; i++) {
-        this.v.fromBufferAttribute(P, i).applyMatrix4(this.l); b.p.push3(this.v.x, this.v.y, this.v.z);
-        this.v.fromBufferAttribute(N, i).applyMatrix3(this.nm).normalize(); b.n.push3(this.v.x, this.v.y, this.v.z); b.c.push3(cr, cg, cb);
+      for (let i = 0, t = o0; i < count; i++, t += 3) {
+        this.v.fromBufferAttribute(P, i).applyMatrix4(this.l).toArray(p, t); this.v.fromBufferAttribute(N, i).applyMatrix3(this.nm).normalize().toArray(n, t); c[t] = cr; c[t + 1] = cg; c[t + 2] = cb;
       }
-      this.mark(b, layer, from);
-      return;
+    } else {
+      // Vector3.fromBufferAttribute + applyMatrix4 / applyMatrix3 + normalize, inlined term for term (same operations, same order)
+      const pa = P.array, na = N.array, e = this.l.elements, m = this.nm.elements;
+      for (let i = 0, o = 0, t = o0; i < count; i++, o += 3, t += 3) {
+        const x = pa[o], y = pa[o + 1], z = pa[o + 2], w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
+        p[t] = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w; p[t + 1] = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w; p[t + 2] = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w;
+        const u = na[o], v = na[o + 1], s = na[o + 2];
+        const nx = m[0] * u + m[3] * v + m[6] * s, ny = m[1] * u + m[4] * v + m[7] * s, nz = m[2] * u + m[5] * v + m[8] * s;
+        const k = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
+        n[t] = nx * k; n[t + 1] = ny * k; n[t + 2] = nz * k; c[t] = cr; c[t + 1] = cg; c[t + 2] = cb;
+      }
     }
-    // Vector3.fromBufferAttribute + applyMatrix4 / applyMatrix3 + normalize, inlined term for term (same operations, same order)
-    const pa = P.array, na = N.array, e = this.l.elements, m = this.nm.elements;
-    for (let i = 0, o = 0; i < P.count; i++, o += 3) {
-      const x = pa[o], y = pa[o + 1], z = pa[o + 2], w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
-      b.p.push3((e[0] * x + e[4] * y + e[8] * z + e[12]) * w, (e[1] * x + e[5] * y + e[9] * z + e[13]) * w, (e[2] * x + e[6] * y + e[10] * z + e[14]) * w);
-      const u = na[o], v = na[o + 1], t = na[o + 2];
-      const nx = m[0] * u + m[3] * v + m[6] * t, ny = m[1] * u + m[4] * v + m[7] * t, nz = m[2] * u + m[5] * v + m[8] * t;
-      const k = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
-      b.n.push3(nx * k, ny * k, nz * k); b.c.push3(cr, cg, cb);
-    }
-    this.mark(b, layer, from);
+    b.p.n = b.n.n = b.c.n = o0 + count * 3;
+    this.mark(b, layer, o0 / 3);
   }
   /** Box by its bottom-centre (x, y = bottom, z), size and yaw. */
   box(x: number, y: number, z: number, w: number, h: number, d: number, col: Col, layer: Layer = 'trim', yaw = 0) { if (w > 1e-4 && h > 1e-4 && d > 1e-4) this.add(prim('box', () => new THREE.BoxGeometry(1, 1, 1)), x, y + h / 2, z, w, h, d, col, layer, 0, yaw, 0); return this; }
@@ -115,25 +146,28 @@ export class Builder {
   /** Rounded box with real fillets (108 tris): use sparingly. */
   roundBox(x: number, y: number, z: number, w: number, h: number, d: number, col: Col, layer: Layer = 'trim', yaw = 0) { if (w > 1e-4 && h > 1e-4 && d > 1e-4) this.add(prim('rbox', () => new RoundedBoxGeometry(1, 1, 1, 1, 0.18)), x, y + h / 2, z, w, h, d, col, layer, 0, yaw, 0); return this; }
   /** One planar quad (a, b, c, d counter-clockwise seen from its front) under the current transform; 2 tris, no geometry allocation. */
-  face(a: THREE.Vector3Tuple, b: THREE.Vector3Tuple, c: THREE.Vector3Tuple, d: THREE.Vector3Tuple, col: Col, layer: Layer = 'wall') {
+  face(a: THREE.Vector3Tuple, b: THREE.Vector3Tuple, c: THREE.Vector3Tuple, d: THREE.Vector3Tuple, col: Col, layer: Layer = 'wall') { return this.face4(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2], col, layer); }
+  /** The same by its twelve numbers: a wall has very many faces, and a list for every corner would be thrown away at once. */
+  private face4(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, x3: number, y3: number, z3: number, col: Col, layer: Layer) {
     if (!this.enabled) return this;
-    const buf = this.bufOf(layer); tmpC.set(col);
+    const buf = this.bufOf(layer);
+    if (this.count) { buf.p.n += 18; return this; }
+    paint(col);
     // Vector3.applyMatrix4 on each corner, then subVectors/cross/normalize for the normal, inlined term for term
-    const e = this.m.elements, X: number[] = [], Y: number[] = [], Z: number[] = [];
-    for (const p of [a, b, c, d]) {
-      const x = p[0], y = p[1], z = p[2], w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
-      X.push((e[0] * x + e[4] * y + e[8] * z + e[12]) * w); Y.push((e[1] * x + e[5] * y + e[9] * z + e[13]) * w); Z.push((e[2] * x + e[6] * y + e[10] * z + e[14]) * w);
-    }
-    const ax = X[1] - X[0], ay = Y[1] - Y[0], az = Z[1] - Z[0], bx = X[2] - X[0], by = Y[2] - Y[0], bz = Z[2] - Z[0];
+    const e = this.m.elements; corner(0, e, x0, y0, z0); corner(3, e, x1, y1, z1); corner(6, e, x2, y2, z2); corner(9, e, x3, y3, z3);
+    const ax = Q[3] - Q[0], ay = Q[4] - Q[1], az = Q[5] - Q[2], bx = Q[6] - Q[0], by = Q[7] - Q[1], bz = Q[8] - Q[2];
     const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx, k = 1 / (Math.sqrt(cx * cx + cy * cy + cz * cz) || 1);
     const nx = cx * k, ny = cy * k, nz = cz * k, cr = tmpC.r, cg = tmpC.g, cb = tmpC.b;
-    const from = buf.p.length / 3;
-    for (const i of [0, 1, 2, 0, 2, 3]) { buf.p.push3(X[i], Y[i], Z[i]); buf.n.push3(nx, ny, nz); buf.c.push3(cr, cg, cb); }
+    const o0 = buf.p.n, from = o0 / 3, pa = buf.p.room(18), na = buf.n.room(18), ca = buf.c.room(18);
+    for (let i = 0, t = o0; i < 6; i++, t += 3) {
+      const o = TWO[i] * 3; pa[t] = Q[o]; pa[t + 1] = Q[o + 1]; pa[t + 2] = Q[o + 2]; na[t] = nx; na[t + 1] = ny; na[t + 2] = nz; ca[t] = cr; ca[t + 1] = cg; ca[t + 2] = cb;
+    }
+    buf.p.n = buf.n.n = buf.c.n = o0 + 18;
     this.mark(buf, layer, from);
     if (layer === 'glass' && this.pane) {
       // corners a, b, c, d = lower left, lower right, upper right, upper left of the pane seen from the face's front
-      const P = this.pane, a = paneOf(buf, from + 6), U = [0, P.w, P.w, 0], V = [0, 0, P.h, P.h], sw = P.w * (P.out < 0 ? -1 : 1);
-      [0, 1, 2, 0, 2, 3].forEach((i, k) => { a.set([U[i], V[i], sw, P.sill], (from + k) * 4); });
+      const P = this.pane, a = paneOf(buf, from + 6), sw = P.w * (P.out < 0 ? -1 : 1);
+      for (let k = 0; k < 6; k++) { const i = TWO[k], o = (from + k) * 4; a[o] = i === 1 || i === 2 ? P.w : 0; a[o + 1] = i > 1 ? P.h : 0; a[o + 2] = sw; a[o + 3] = P.sill; }
     }
     return this;
   }
@@ -144,14 +178,14 @@ export class Builder {
   wallSlab(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, plus: Col, minus: Col, opts: { top?: Col; bottom?: Col; ends?: Col; endL?: boolean; endR?: boolean; /** W2b: which side is the outer face (1 plus, -1 minus); its reveals go with it */ outer?: number; /** how far that outer face goes past x0 and x1, to close a corner */ past?: number[] } = {}, layer: Layer = 'wall') {
     if (x1 - x0 < 1e-4 || y1 - y0 < 1e-4) return this;
     const out = opts.outer ?? 0, was = this.facade, l = x0 - (opts.past?.[0] ?? 0), r = x1 + (opts.past?.[1] ?? 0);
-    const [pl, pr] = out > 0 ? [l, r] : [x0, x1], [ml, mr] = out < 0 ? [l, r] : [x0, x1];
-    this.facade = was || out > 0; this.face([pl, y0, z1], [pr, y0, z1], [pr, y1, z1], [pl, y1, z1], plus, layer);
-    this.facade = was || out < 0; this.face([mr, y0, z0], [ml, y0, z0], [ml, y1, z0], [mr, y1, z0], minus, layer);
+    const pl = out > 0 ? l : x0, pr = out > 0 ? r : x1, ml = out < 0 ? l : x0, mr = out < 0 ? r : x1;
+    this.facade = was || out > 0; this.face4(pl, y0, z1, pr, y0, z1, pr, y1, z1, pl, y1, z1, plus, layer);
+    this.facade = was || out < 0; this.face4(mr, y0, z0, ml, y0, z0, ml, y1, z0, mr, y1, z0, minus, layer);
     this.facade = was || out !== 0;
-    if (opts.top) this.face([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], opts.top, layer);
-    if (opts.bottom) this.face([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], opts.bottom, layer);
-    if (opts.endL && opts.ends) this.face([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], opts.ends, layer);
-    if (opts.endR && opts.ends) this.face([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], opts.ends, layer);
+    if (opts.top) this.face4(x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, opts.top, layer);
+    if (opts.bottom) this.face4(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, opts.bottom, layer);
+    if (opts.endL && opts.ends) this.face4(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, opts.ends, layer);
+    if (opts.endR && opts.ends) this.face4(x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, opts.ends, layer);
     this.facade = was;
     return this;
   }
@@ -179,15 +213,22 @@ export class Builder {
   /** A flat polygon slab (plan polygon, bottom y, thickness h). */
   slab(poly: [number, number][], y: number, h: number, col: Col, layer: Layer = 'floor') {
     if (poly.length < 3) return this;
+    const key = this.slabs ? `${y} ${h} ${poly.join(' ')}` : '', had = this.slabs?.get(key);
+    if (had) { this.add(had, 0, 0, 0, 1, 1, 1, col, layer); return this; }
     const shape = new THREE.Shape(poly.map(([x, z]) => new THREE.Vector2(x, -z)));
     const g0 = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false }); g0.rotateX(-Math.PI / 2); g0.translate(0, y, 0);
     const g = g0.index ? g0.toNonIndexed() : g0; if (g !== g0) g0.dispose(); g.computeVertexNormals();
-    this.add(g, 0, 0, 0, 1, 1, 1, col, layer); g.dispose(); return this;
+    this.add(g, 0, 0, 0, 1, 1, 1, col, layer); if (this.slabs) this.slabs.set(key, g); else g.dispose(); return this;
   }
   /** Raw triangle (world-of-builder coordinates under the current transform). */
   tri(a: THREE.Vector3Tuple, b: THREE.Vector3Tuple, c: THREE.Vector3Tuple, col: Col, layer: Layer = 'roof') {
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c], 3)); g.computeVertexNormals();
-    this.add(g, 0, 0, 0, 1, 1, 1, col, layer); g.dispose(); return this;
+    // what BufferGeometry.computeVertexNormals gives one triangle, step for step: corners, direction and unit direction are float32 each
+    for (let i = 0; i < 3; i++) { TP[i] = a[i]; TP[3 + i] = b[i]; TP[6 + i] = c[i]; }
+    const ux = TP[6] - TP[3], uy = TP[7] - TP[4], uz = TP[8] - TP[5], vx = TP[0] - TP[3], vy = TP[1] - TP[4], vz = TP[2] - TP[5];
+    TN[0] = uy * vz - uz * vy; TN[1] = uz * vx - ux * vz; TN[2] = ux * vy - uy * vx;
+    const k = 1 / (Math.sqrt(TN[0] * TN[0] + TN[1] * TN[1] + TN[2] * TN[2]) || 1);
+    for (let i = 0; i < 3; i++) TN[i] = TN[3 + i] = TN[6 + i] = TN[i] * k;
+    this.add(oneTri, 0, 0, 0, 1, 1, 1, col, layer); return this;
   }
   quad(a: THREE.Vector3Tuple, b: THREE.Vector3Tuple, c: THREE.Vector3Tuple, d: THREE.Vector3Tuple, col: Col, layer: Layer = 'roof') { this.tri(a, b, c, col, layer); this.tri(a, c, d, col, layer); return this; }
   /** Called only at the generator's final ceiling slab emission. Later geometry
@@ -195,11 +236,11 @@ export class Builder {
   markTopCeiling() { const b = this.buf.get(`${this.group}|wall`); if (b) b.topCeilingVertices = b.p.length / 3; }
   tris(): number { let n = 0; for (const b of this.buf.values()) n += b.p.length / 9; return n; }
   /** Lane W1: the accumulated soups as plain arrays (to cross to or from a worker), in the order emit takes them. */
-  raw(): RawSoup[] { return [...this.buf].map(([k, b]) => (b.packed && floats(b), { k, p: b.p.view().slice(), n: b.n.view().slice(), c: b.c.view().slice(), ...(b.face ? { face: b.face.slice() } : {}), ...(b.foot ? { foot: b.foot.slice() } : {}), ...(b.pane ? { pane: paneView(b).slice() } : {}), ...(b.topCeilingVertices !== undefined ? { topCeilingVertices: b.topCeilingVertices } : {}) })); }
+  raw(): RawSoup[] { const own = (x: F32) => (this.like && x.n === x.a.length ? x.a : x.a.slice(0, x.n)); return [...this.buf].map(([k, b]) => (b.packed && floats(b), { k, p: own(b.p), n: own(b.n), c: own(b.c), ...(b.face ? { face: b.face.slice() } : {}), ...(b.foot ? { foot: b.foot.slice() } : {}), ...(b.pane ? { pane: paneView(b).slice() } : {}), ...(b.topCeilingVertices !== undefined ? { topCeilingVertices: b.topCeilingVertices } : {}) })); }
   /** A builder holding soups made elsewhere (raw()), ready to emit exactly as the builder that made them would. */
   static fromRaw(raw: readonly RawSoup[]): Builder {
     const b = new Builder(), f = f32;
-    for (const r of raw) b.buf.set(r.k, { p: f(r.p), ...(!(r.n instanceof Float32Array) && r.c instanceof Uint16Array ? { n: new F32(), c: new F32(), packed: { n: r.n, c: r.c } } : { n: f(r.n as Float32Array), c: f(r.c as Float32Array) }), ...(r.face ? { face: r.face.slice() } : {}), ...(r.foot ? { foot: r.foot.slice() } : {}), ...(r.pane ? { pane: r.pane.slice() } : {}), ...(r.topCeilingVertices !== undefined ? { topCeilingVertices: r.topCeilingVertices } : {}) });
+    for (const r of raw) b.buf.set(r.k, { p: f(r.p), ...(!(r.n instanceof Float32Array) && r.c instanceof Uint16Array ? { n: new F32(0), c: new F32(0), packed: { n: r.n, c: r.c } } : { n: f(r.n as Float32Array), c: f(r.c as Float32Array) }), ...(r.face ? { face: r.face.slice() } : {}), ...(r.foot ? { foot: r.foot.slice() } : {}), ...(r.pane ? { pane: r.pane.slice() } : {}), ...(r.topCeilingVertices !== undefined ? { topCeilingVertices: r.topCeilingVertices } : {}) });
     return b;
   }
   /** One mesh per (group, layer) under one THREE.Group per group. */
@@ -229,7 +270,7 @@ export class Builder {
       let grp = groups.get(gname); if (!grp) { grp = new THREE.Group(); grp.name = gname; groups.set(gname, grp); }
       grp.add(mesh); draws++; tris += b.p.length / 9;
     }
-    this.buf.clear();
+    this.buf.clear(); this.last = null;
     return { groups, draws, tris };
   }
 }
