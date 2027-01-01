@@ -14,6 +14,7 @@
 //   facts.partners(body)            // the other bodies it shares an activity or a conversation with
 //   facts.activity(id)              // one activity by its node id
 //   facts.roomAt(floor, x, z)       // the room of `floor` that holds the point (mm, the floor's frame), or null
+//   facts.floor(id)                 // #10938: who has the floor in an activity, or whose turn it is (floor.ts)
 //   facts.version                   // goes up whenever anything changed: a planner can skip work while it stands
 //   facts.changesSince(version)     // #6510: things added, removed or with a published state field changed since then
 //   facts.happenings                // #10941: what goes on, when it started and ends, what is announced (happenings.ts)
@@ -51,6 +52,7 @@ import { kindEntriesGeneration, kindEntry } from '../v2-engine/kind-entries.ts';
 import type { LookRow } from '../../../../packages/form-rules/src/looks.ts';
 import { strikesOf, type Strike, type Struck } from '../gen-mesh/struck.ts';
 import { Happenings } from './happenings.ts';
+import { floorNow, floorRule, type FloorMember, type FloorRule } from './floor.ts';
 
 /** Whom a line said aloud reaches (v2/crates/worldd/src/words.rs): a `say`, mm, by one in an activity with others reaches its members
  *  so far, mm, and nobody else. */
@@ -81,6 +83,8 @@ export type Place = {
   room: string | null; roomName: string | null;
   building: string | null; buildingName: string | null;
 };
+/** #10938: who has the floor of an activity now, or whose turn it is, and everybody in it. */
+export type ActivityFloor = { holders: string[]; members: FloorMember[]; started: boolean };
 export type Conversation = { id: string; members: string[]; at: number };
 /** #6510: a thing added, removed, or with a published state field (its plain fields, its texts) changed, as a part told
  *  it: its node id, the `version` it came at, its world time (µs, the part's end), and where it stands (metres; null when
@@ -290,6 +294,8 @@ export class WorldFacts {
     for (const h of happened) {
       const n = h.field !== undefined ? this.nodes.get(h.node) : undefined;
       if (n && toldOf(n) && !added.some(([id]) => id === h.node)) added.push([h.node, 'state']);
+      // (#10938: an activity's own field: a number is kept as its record would say it)
+      if (n?.crew && Number.isFinite(h.to) && this.floorRuleOf(entryOf(n))) n.fields = { ...n.fields, [h.field!]: h.to! };
     }
     // #10095: a set that names an event with a sound (a chime rung), heard once where its thing is
     if (t !== null) for (const h of happened) {
@@ -401,6 +407,50 @@ export class WorldFacts {
     if (n.parent && isBody(n.parent)) out.add(n.parent);
     for (const [, other] of this.linksAt.get(id) ?? []) { const b = this.bodyOf(other); if (b && isBody(b)) out.add(b); }
     return [...out];
+  }
+
+  private floorRules = new Map<string, { rule: FloorRule; state: Record<string, StateDef> } | null>();
+  private floorsGen = -1;
+  private floors = new Map<string, ActivityFloor | null>();
+  private floorsAt = '';
+  private floorRuleOf(kind: string): { rule: FloorRule; state: Record<string, StateDef> } | null {
+    let k = this.floorRules.get(kind);
+    if (k === undefined) {
+      const bytes = this.defined.get(kind) ?? kindEntry(kind.split('@')[0]);
+      let e: unknown = null; try { e = bytes ? JSON.parse(new TextDecoder().decode(bytes)) : null; } catch { /* none */ }
+      const rule = floorRule(e);
+      this.floorRules.set(kind, k = rule ? { rule, state: Object.fromEntries(Object.entries((e as { state?: Record<string, StateDef> }).state ?? {}).filter(([, d]) => typeof d?.n === 'number')) } : null);
+    }
+    return k;
+  }
+  /** #10938: who has the floor in activity `id` now; null for one whose kind declares no floor and no turn, or whose node is not public. */
+  floor(id: string): ActivityFloor | null {
+    this.build();
+    if (this.floorsGen !== kindEntriesGeneration()) { this.floorsGen = kindEntriesGeneration(); this.floorRules.clear(); this.floorsAt = ''; }
+    const now = `${this.version}`; if (this.floorsAt !== now) { this.floorsAt = now; this.floors.clear(); }
+    const had = this.floors.get(id); if (had !== undefined) return had;
+    const n = this.nodes.get(id), k = n ? this.floorRuleOf(entryOf(n)) : null;
+    let out: ActivityFloor | null = null;
+    if (n && k) {
+      const isBody = (b: string) => { const x = this.nodes.get(b); return !!x?.soul || x?.plain === 'body'; }, type = (link: string) => `${n.kind.split(':')[0]}:${link}`;
+      const ends = (link: string) => (this.linksAt.get(id) ?? []).flatMap(([t, o]) => (t === type(link) ? [this.bodyOf(o) ?? o] : []));
+      const held = (link: string) => ends(link).flatMap((thing) => { const p = this.nodes.get(thing)?.parent; return p && isBody(p) ? [p] : []; });
+      // (a member is one of the crew with its role, or the body at the other end of the role's link: a talk, a table have no crew)
+      const members = (this.byActivity.get(id)?.members ?? []).map((m) => ({ body: m.body, role: m.role }));
+      for (const role of k.rule.roles) for (const body of ends(role)) if (isBody(body)) { const m = members.find((x) => x.body === body); if (!m) members.push({ body, role }); else m.role ??= role; }
+      out = { holders: floorNow(k.rule, kindState(n.fields, k.state), members, (l) => ends(l).filter(isBody), held), members, started: this.byActivity.get(id)?.started ?? true };
+    }
+    this.floors.set(id, out);
+    return out;
+  }
+
+  private floorIds: { at: string; ids: string[] } = { at: '', ids: [] };
+  /** #10938: the things somebody is linked to, or a crew's, whose kind declares a floor or turns. */
+  withFloor(): readonly string[] {
+    this.build();
+    const at = `${this.version}:${kindEntriesGeneration()}`;
+    if (this.floorIds.at !== at) this.floorIds = { at, ids: [...new Set([...this.linksAt.keys(), ...this.byActivity.keys()])].filter((id) => { const n = this.nodes.get(id); return !!n && !n.soul && n.plain !== 'body' && !!this.floorRuleOf(entryOf(n)); }) };
+    return this.floorIds.ids;
   }
 
   /** #6832: the things (as the page draws them) whose kind's looks table plays a tune. */

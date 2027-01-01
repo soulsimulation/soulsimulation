@@ -9,8 +9,11 @@
 // It is in the lazy camera chunk: nothing of it loads without the flag.
 import type { Pose } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
+import type { FloorPage } from './floor-page.ts';
+import type { FaceAsk, FacePose } from './floor-face.ts';
+import type { DirectorFloor } from './WorldDirector.ts';
 import { GroupFinder, type Group } from './planner/subject-group.ts';
-import { NewFollow, groupsIn, nodeFor, type Entity, type PlanFrame } from './follow-page.ts';
+import { NewFollow, entityFor, groupsIn, nodeFor, type Entity, type PlanFrame } from './follow-page.ts';
 import { freshOpening, inView, Programme, Trajectories, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
 import type { Beat as Step, Lens, Scale, Sequences } from './broadcast-sequences.ts';
 import { bustInView, Moves, onScreen, want, type MoveIn, type MoveKind, SHARES } from './broadcast-moves.ts';
@@ -23,7 +26,8 @@ import { errorText } from '../start/retry-import.ts';
 /** `souls` (#6883): the Souls the shot films. `scale` (#6509, the sequences only): the scale its beat asked. `move`:
  *  the stage's own move on the planner's pose, else (#6512) the planner's arc or push round a still subject, asked by the
  *  stage and taken this beat. */
-export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: MoveKind | 'arc' | 'push' | null; souls: string[]; scale?: Scale; /** a wide whose people fill more than a wide's share: it still counts as one */ wide?: true };
+export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: MoveKind | 'arc' | 'push' | null; souls: string[]; scale?: Scale; /** a wide whose people fill more than a wide's share: it still counts as one */ wide?: true;
+  /** #10938: filmed from a place near them that the caller looks for in the drawn scene (`pose` is none), or refuses (`unread`). */ near?: FaceAsk };
 /** #6577: a beat that is a move round the story (`move: 'round'`): reported, not planned; the caller films it with the
  *  group tracker (broadcast-tracking.ts), or refuses it (`refuse`). `souls`: the scene's Souls drawn, its focus first. */
 export type StageRound = { round: Step; lead: string; souls: string[] };
@@ -105,10 +109,29 @@ export class BroadcastStage {
   /** Every story of the last call, of each tier. */
   private tellAll: Story[] | null = null;
 
+  /** #10938: the activities that one has the floor of, for the director (none in the past: the world's facts are the present's). Their pictures are in
+   *  a chunk of their own, loaded when somebody first has the floor of one; until then it is filmed like anything else. */
+  floors(entities: Record<string, Entity | undefined>, speaking: ReadonlyMap<string, { at: number }>, now: number, past = false, asleep?: ReadonlySet<string>): DirectorFloor[] {
+    if (past) return [];
+    const facts = this.follow.world.facts, has = facts.withFloor();
+    if (!this.floor) { if (has.some((id) => facts.floor(id)?.holders.length)) void this.floorPart(); return []; }
+    return this.floor.on(this.floorMade!.activitiesOf(facts, has, (node) => entityFor(entities, node)), entities, speaking, now, asleep);
+  }
+  floorPart(): Promise<void> {
+    return this.floorLoading ??= loadAlone(() => import('./floor-page.ts')).then((m) => { this.floorMade = m; this.floor = new m.FloorPage(); }, (e: unknown) => { console.warn(`Broadcast: floor-page did not load (${errorText(e)})`); });
+  }
+  private floorLoading: Promise<void> | null = null; private floorMade: typeof import('./floor-page.ts') | null = null; private floor: FloorPage | null = null;
+  /** Where that picture is taken from (floor-face.ts); null: from nowhere. */
+  facePose(...a: Parameters<typeof import('./floor-face.ts').facePose>): FacePose | null { return this.floorMade?.facePose(...a) ?? null; }
+  /** There is no such place: whether to ask again at once (the face, for the whole). */
+  unread(now: number): boolean { return !!this.floor?.unread(now); }
+  /** The last picture was one of these: the next one of the planner is a cut. */
+  private nearer = false;
+
   /** Broadcast shows something else: the planner lets go, and the next choice starts with no beat to finish. */
   leave(): void {
     if (this.away) return;
-    this.away = true; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
+    this.away = true; this.floor?.leave(); this.nearer = false; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
     this.moves.reset(); this.planned = this.moved = this.near = this.nearBy = this.nearOff = null; this.cueLead = null; this.shownKey = null; this.with = null; this.rounded = false; this.stays = -Infinity; this.traj.reset();
   }
 
@@ -186,6 +209,13 @@ export class BroadcastStage {
     const talk = seq?.facts(f.entities, group, group ? this.groups.find((x) => x.id === group.id)?.scene.at ?? null : null, choice.focus, now, speaking, prior, mine,
       !!story && this.tellAll !== null && !this.tellAll.some((s) => s.key === story));
     if (seq) { seq.hold = this.arriving; seq.stays = this.stays; }
+    if (choice.key.startsWith('floor:')) { // #10938
+      const held = this.floor?.beat(choice.key.slice(6), speaking, f.entities, now, lastCutAt);
+      if (!held) { this.leave(); return 'reject'; }
+      if (this.beat !== held.beat) { this.follow.release(); this.moves.reset(); this.planned = this.moved = this.near = this.nearBy = this.nearOff = null; this.rounded = false; }
+      this.nearer = true; this.beat = held.beat; this.shownKey = choice.key;
+      return { near: held.ask, pose: { eye, look, fov: f.fov, cut: false, shot: 'near', reason: 'wait', high: false }, beat: held.beat, lead: held.lead, souls: held.souls, move: null };
+    }
     const b = this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn, big, talk);
     if (!('kind' in b)) { this.leave(); return 'reject'; }
     if (!route(b.kind === 'soul' ? 'soul' : 'scene')) { this.leave(); return null; }
@@ -232,7 +262,7 @@ export class BroadcastStage {
     // its beat runs, and chosen afresh on its first frame
     const close = asked?.scale === 'C' && b.kind !== 'scene';
     if (close) input.close = true;
-    if ((b.fresh || opens || close) && b !== this.beat) input.fresh = true;
+    if ((b.fresh || opens || close || this.nearer) && b !== this.beat) input.fresh = true;
     else if (souls.length && souls.every((m) => inView(eye, look, f.fov, f.aspect, m.p))) input.same = true;
     // #6512: the trajectory asked of the planner (a walker's travelling shot, an arc round a still subject), and its answer
     const lead = input.members[0], doing = lead ? f.entities[lead.id]?.activity : null;
@@ -240,6 +270,7 @@ export class BroadcastStage {
     if (ask) input.prefer = ask;
     let out = this.follow.plan({ ...f, id: b.lead }, input, eye, look);
     if (this.arriving && out.cut) out = { ...out, cut: false };
+    if (this.nearer) { this.nearer = false; out = { ...out, cut: true }; }
     this.traj.answer(this.follow.planner.preferred);
     this.beat = b; this.shownKey = choice.key;
     // (#6510: a close of the sequences, or their closing wide; on the programme, a member filmed closer)
