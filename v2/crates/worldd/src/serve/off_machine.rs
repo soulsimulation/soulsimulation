@@ -1053,6 +1053,7 @@ pub(super) fn off_machine(
             handover: Arc::clone(&handover),
             checkpoints: dir.join("checkpoints"),
             waits: SETTLES,
+            room: Room::LIMITS,
             end,
             header: built.header.clone(),
             closed,

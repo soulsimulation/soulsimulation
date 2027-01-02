@@ -46,7 +46,7 @@ mod locks;
 pub mod loose;
 mod made_things;
 pub mod measures;
-mod memory_room;
+pub mod memory_room;
 pub mod moves;
 pub mod needs;
 pub mod no_reach;

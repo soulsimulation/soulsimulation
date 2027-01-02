@@ -5,6 +5,9 @@
 //! checkpoints the world keeps and the log after it, a few seconds' work whatever the world's age, then follows the log
 //! ([`archive::live::Edge`]); the archiver's thread stores and names what it makes. It ends, and lets go of its copy of
 //! the world, when the archiver has caught up. A fault of it costs only the time it would have saved.
+//!
+//! It holds the world a few times over beside the archiver's own copies, so it begins only where the world's memory limit
+//! leaves room for that, and lets go where the room gets short ([`Room`]). Without it the latest minutes wait for the rest.
 
 use super::*;
 use archive::live::{Edge, Found, Minutes};
@@ -12,6 +15,7 @@ use replica::history::events::{ClosedKinds, KeptFields};
 use replica::views::Redactions;
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
+use worldd::memory_room;
 
 /// What an edge starts from.
 #[derive(Clone)]
@@ -22,6 +26,7 @@ pub(super) struct Latest {
     pub(super) checkpoints: PathBuf,
     /// How long it waits before it begins ([`SETTLES`]).
     pub(super) waits: Duration,
+    pub(super) room: Room,
     /// The log's end when the world started: what is before it is on the disk.
     pub(super) end: u64,
     pub(super) header: Header,
@@ -35,6 +40,30 @@ pub(super) struct Latest {
 /// A start takes its most memory about when the world begins to listen. An edge begun then added some 200 MB to a closed
 /// Eden's 1.4 GB; begun this much later it added nothing to the peak (#12168).
 pub(super) const SETTLES: Duration = Duration::from_secs(12);
+/// The memory an edge may take, as the limits of the world's group leave it; none where nothing limits it.
+#[derive(Clone, Copy)]
+pub(super) struct Room {
+    /// What is left if the world takes again as much as it ever has: an edge begins with [`TAKES`] of it.
+    pub(super) to_begin: fn() -> Option<u64>,
+    /// What is left now: an edge goes on with [`FLOOR`] of it.
+    pub(super) to_go_on: fn() -> Option<u64>,
+}
+
+impl Room {
+    pub(super) const LIMITS: Room = Room {
+        to_begin: memory_room::left_at_its_highest,
+        to_go_on: memory_room::left,
+    };
+}
+
+/// The room an edge asks for, in bytes for each byte of the checkpoint it begins from: what it takes at its highest, and what
+/// the start itself still rises by just after. Most in a copied world, whose history holds the public's whole world written
+/// out: a closed Eden's start rose by about 1,060 MB from there on, 101 for each byte of its checkpoint (#12168).
+const TAKES: u64 = 128;
+/// With less than this left, bytes, an edge ends.
+pub(super) const FLOOR: u64 = 150 << 20;
+/// How often one that has no room yet asks again.
+const ASKS: Duration = Duration::from_secs(1);
 /// How often it looks for more records once it has come to the log's end.
 const LOOKS: Duration = Duration::from_millis(250);
 /// How many of its answers wait for the archiver's thread, which may wait for the store: past them it waits itself.
@@ -91,6 +120,7 @@ impl Latest {
         let began = Instant::now();
         std::thread::sleep(self.waits);
         alive(tx)?;
+        self.has_room(tx)?;
         // Durable records only, as the archiver's: those there at the start, and those handed on since.
         let end = || self.handover.end().max(self.end);
         let redactions = self.redactions();
@@ -107,6 +137,7 @@ impl Latest {
                 }));
             }
             while at < to {
+                self.goes_on()?;
                 let was = reader.at;
                 let (records, reached) = reader.batch(at, to)?;
                 if records.is_empty() && reader.at == was {
@@ -139,7 +170,42 @@ impl Latest {
                 }
             }
             alive(tx)?;
+            self.goes_on()?;
             std::thread::sleep(LOOKS);
+        }
+    }
+
+    /// Waits until the world's limits leave room for an edge, or the archiver has caught up without one.
+    fn has_room(&self, tx: &SyncSender<Minutes>) -> Result<(), Ended> {
+        let mut said = false;
+        loop {
+            let newest = checkpoints(&self.checkpoints).into_iter().next();
+            let size = newest.and_then(|p| std::fs::metadata(p).ok());
+            let takes = size.map_or(0, |m| m.len()).saturating_mul(TAKES);
+            let Some(left) = (self.room.to_begin)().filter(|left| *left < takes) else {
+                return Ok(());
+            };
+            if !std::mem::replace(&mut said, true) {
+                let _ = writeln!(
+                    std::io::stdout(),
+                    "archive: the history's latest minutes wait for memory: {} MB are left at the world's highest, they take up to {} MB",
+                    left >> 20,
+                    takes >> 20
+                );
+            }
+            alive(tx)?;
+            std::thread::sleep(ASKS);
+        }
+    }
+
+    /// Ends an edge where the memory left gets short: the world needs it more.
+    fn goes_on(&self) -> Result<(), Ended> {
+        match (self.room.to_go_on)().filter(|left| *left < FLOOR) {
+            None => Ok(()),
+            Some(left) => Err(Ended::Fault(Refusal {
+                name: "history-memory",
+                detail: format!("{} MB are left under the world's limit", left >> 20),
+            })),
         }
     }
 
