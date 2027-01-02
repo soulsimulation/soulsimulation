@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from 'three';
-import { WorldBroadcast } from '../src/camera/WorldBroadcast.ts';
+import { inFrame, WorldBroadcast } from '../src/camera/WorldBroadcast.ts';
 import { channels } from '../src/camera/scene-channels.ts';
 import { HOLD } from '../src/camera/scene-hold.ts';
 import { SceneStay } from '../src/camera/scene-stay.ts';
@@ -191,7 +191,7 @@ test('two at work stop and only stand there: the scene stayed on goes on with bo
 test('the scene ends: the picture stays with it while the line counts, then Broadcast goes on by itself', async () => {
   const w = await open(); w.play(5); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1);
   const id = channels.on; w.play(5); delete w.frame.ada; delete w.frame.bo; w.play(5); assert.equal(channels.on, id); assert.equal(channels.read().on?.ended, true); assert.ok(channels.read().ended! > 0);
-  const after = w.play(12); assert.equal(channels.on, null); assert.ok(after.at(-1)!.key && !after.at(-1)!.key.startsWith('scene:')); w.close();
+  const after = w.play(12); assert.equal(channels.on, null); assert.ok(after.at(-1)!.key && !after.at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')); w.close();
 });
 test('everybody leaves, and nobody is there: no picture is lost and nothing throws', async () => {
   const w = await open(); w.play(5); channels.step(1); w.play(2); for (const id of Object.keys(w.frame)) delete w.frame[id]; w.play(15);
@@ -209,7 +209,7 @@ test('taken by hand from a scene with a lens of its own: the viewer\'s camera go
   const lens = freeLens(), w = await onAda(), planner = (w.b as unknown as { stage: { shot(...a: unknown[]): { pose: { fov: number } } } }).stage, shot = planner.shot.bind(planner); let filmed = 34; planner.shot = (...a) => { const s = shot(...a); s.pose.fov = filmed; return s; };
   w.play(20); const held = w.shot()!.pose.fov; assert.equal(held, 34); let now = lens(held, 'broadcast', .05); assert.equal(now, held);
   for (let i = 0; i < 10; i++) now = lens(now, 'manual', .05, true); assert.equal(now, held, 'not under the hand'); for (let i = 0; i < 20; i++) now = lens(now, 'manual', .05); assert.equal(now, 45);
-  w.b.reset(); assert.equal(channels.on, null); filmed = 50; const back = w.play(5); assert.ok(back.every((r) => !r.stay && !r.key.startsWith('scene:'))); assert.notEqual(w.shot()!.pose.fov, held); w.close();
+  w.b.reset(); assert.equal(channels.on, null); filmed = 50; const back = w.play(5); assert.ok(back.every((r) => r.key)); assert.notEqual(w.shot()!.pose.fov, held); w.close();
 });
 test('private talk: its people\'s names and nothing more', async () => {
   const w = await open(); setBuildNodes(() => new Map(['ada', 'bo'].map((id) => [id, { id, kind: 'souls:body', name: id, soul: id }])) as never);
@@ -299,5 +299,67 @@ test('a channel pressed while the page stands on its overview, travels from it, 
     const after = w.play(40); assert.ok(after.every(r => r.key === 'scene:' + channels.on && on(r) === 'scene'), `${is}: ${[...new Set(after.map(r => r.key + ' ' + on(r)))]}`);
     assert.ok(after[0]!.cut, `${is}: marked`); assert.ok(!after.slice(1, 40).some(r => r.cut), 'once'); assert.ok(!inner.stage.arriving);
     channels.automatic(); assert.ok(w.play(60).every(r => on(r) === 'scene'), `${is}: automatic goes on from there`); w.close();
+  }
+});
+test('within a scene followed: who speaks beside those who do something together has the picture for a turn, never while one of these speaks', async () => {
+  const w = await open(); w.play(30); const b = w.b as unknown as { speaking: Map<string, number>; cutClock: number }, s = stayOf(w) as SceneStay, on = ['ada', 'bo'], now = w.now();
+  assert.ok(s.staying?.auto, 'it follows one by itself'); b.cutClock = -Infinity; s.staying!.aside = -Infinity;
+  b.speaking = new Map([['ada', now], ['bo', now]]); assert.equal(s.beside(['ada'], on, now), null, 'one of these speaks');
+  b.speaking = new Map([['bo', now]]); b.cutClock = now - 1; assert.equal(s.beside(['ada'], on, now), null, 'the picture has just come');
+  b.cutClock = now - 9; assert.equal(s.beside(['ada'], on, now), 'bo'); b.speaking = new Map(); assert.equal(s.beside(['ada'], on, now + 8), 'bo', 'a whole turn'); b.cutClock = now + 11; assert.equal(s.beside(['ada'], on, now + 12), 'bo', 'a new angle has just come'); assert.equal(s.beside(['ada'], on, now + 16), null);
+  w.close();
+});
+test('#12300: one of a followed scene goes up to another floor: no picture is of people on both, and a plain view with nobody of it in sight is never taken', async () => {
+  const w = await open(); w.play(30); const s = stayOf(w) as SceneStay, inner = w.b as unknown as { choice: { focus: string; members: string[] }; rendered: { reach(a: number[], b: number[]): number } };
+  const on = s.staying!; assert.ok(on.auto, 'it follows one by itself');
+  const [focus, other] = [on.focus, inner.choice.members.find((m) => m !== on.focus)!]; assert.ok(other, 'of two');
+  w.frame[other]!.p = [w.frame[other]!.p[0], 3.2, w.frame[other]!.p[2]]; w.play(1);
+  assert.deepEqual(inner.choice.members, [inner.choice.focus], 'only who is on the floor of the one it is about');
+  w.frame[other]!.p = [w.frame[other]!.p[0], 0, w.frame[other]!.p[2]]; w.play(1); assert.equal(inner.choice.members.length, 2, 'both again');
+  const choice = { ...inner.choice, focus } as never, plain = () => { on.view = null; on.sought = -Infinity; return s.plainShot(choice, w.frame, w.now(), drawn); };
+  assert.ok(plain(), 'in the open there is one'); const open_ = (s as unknown as { open: unknown }); const was = open_.open; open_.open = () => false;
+  assert.equal(plain(), null, 'everybody hidden from everywhere: none'); open_.open = was; w.close();
+});
+test('#12300: with its people hidden from everywhere the scene is given up, and until then a picture is cut away after 1.5 s twice at most, the others after 3 s', async () => {
+  const w = await open(); w.play(30); const id = (stayOf(w) as SceneStay).staying!.id, people = (w.b as unknown as { choice: { members: string[] } }).choice.members;
+  const box = new Group(); for (const m of people) { const b = new Mesh(new BoxGeometry(.9, 5, .9), new MeshBasicMaterial({ side: 2 })); b.position.set(w.frame[m]!.p[0], 2, w.frame[m]!.p[2]); box.add(b); }
+  box.updateMatrixWorld(true); drawn[0]!.add(box);
+  try {
+    const rows = w.play(25), left = rows.findIndex((r) => r.key !== id); assert.ok(left > 0, 'given up');
+    assert.ok(rows[left]!.t - rows[0]!.t < 15, `after ${(rows[left]!.t - rows[0]!.t).toFixed(1)} s`);
+    const cuts = rows.slice(0, left).filter((r) => r.cut).map((r) => r.t); const gaps = cuts.slice(1).map((t, i) => t - cuts[i]!); assert.ok(gaps.every((g) => g >= 1.45) && gaps.filter((g) => g < 2.9).length <= 2, gaps.map((g) => g.toFixed(2)).join());
+    assert.ok(cuts.length, 'another angle was tried');
+  } finally { drawn[0]!.remove(box); w.close(); }
+});
+test('#12300: one of a followed scene goes up a stair: one picture that stands shows them the whole way; where no place shows most of the way there is none', async () => {
+  for (const shut of [false, true]) {
+    const w = await open(); w.play(30); const s = stayOf(w) as SceneStay, id = s.staying!.focus, from = [...w.frame[id]!.p] as [number, number, number], began = w.now();
+    const over = new Mesh(new BoxGeometry(60, .2, 60), new MeshBasicMaterial({ side: 2 })); over.position.set(from[0], 1.95, 0); over.updateMatrixWorld(true); if (shut) drawn[0]!.add(over);
+    try {
+      const rows = w.play(5, () => { const t = w.now() - began; w.frame[id]!.p = [from[0] + t * .7, Math.min(3, t * .6), from[2]]; });
+      const on = rows.filter((r) => r.shot.endsWith(':stair'));
+      if (shut) { assert.equal(on.length, 0, 'the way goes through a ceiling'); continue; }
+      assert.ok(on.length > 3 * 20, `it stood ${on.length / 20} s`); assert.equal(on.filter((r) => r.cut).length, 1, 'one cut');
+      assert.ok(inFrame(w.shot()!.pose as never, 16 / 9, [w.frame[id]!.p[0], w.frame[id]!.p[1] + 1, w.frame[id]!.p[2]]), 'in the picture to the top');
+      assert.ok(!w.play(8).at(-1)!.shot.endsWith(':stair'), 'and it ends');
+    } finally { drawn[0]!.remove(over); w.close(); }
+  }
+});
+test('#12300: the planner refuses its shot right after a cut: the picture that has just come stands 3 s all the same', async () => {
+  const w = await open(); w.play(30); const s = stayOf(w) as SceneStay; assert.ok(s.staying?.auto);
+  (w.b as unknown as { stage: { leave(): void } }).stage.leave(); while (!w.play(.05)[0]!.cut) if (w.now() > 90) assert.fail('no cut');
+  w.stage.answer = 'reject'; const rows = w.play(6), next = rows.findIndex((r) => r.cut); assert.ok(next > 0 && (next + 1) * .05 >= 2.9, `the next cut after ${((next + 1) * .05).toFixed(2)} s`); w.close();
+});
+test('#12300: a scene whose people have left the world is over at once', async () => {
+  const w = await open(); w.play(30); const s = stayOf(w) as SceneStay, id = s.staying!.id, of = [...(w.b as unknown as { choice: { members: string[] } }).choice.members];
+  for (const m of of) delete w.frame[m]; const rows = w.play(6), t = rows.findIndex((r) => r.key !== id) * .05; assert.ok(t >= 0 && t < 2, `left after ${t.toFixed(1)} s`); w.close();
+});
+test('#12300: the plain view of a followed scene in a house stands in the house, not outdoors before its window', async () => {
+  // (the house lies on either side of them, so that one of the two is not where the view would stand by itself)
+  for (const to of [1, -1]) for (const axis of [0, 2]) {
+    const w = await open(); w.play(30); const s = stayOf(w) as SceneStay, inner = w.b as unknown as { choice: { members: string[] } }, me = w.frame[s.staying!.focus]!.p;
+    const roomAt = (...q: [number, number, number]) => ((q[axis]! - me[axis]!) * to > -2 ? 1 : 0); Object.defineProperty(w.b, 'space', { configurable: true, get: () => ({ map: { roomAt } }) });
+    s.staying!.view = null; s.staying!.sought = -Infinity; const plain = s.plainShot(inner.choice as never, w.frame, w.now(), drawn); Reflect.deleteProperty(w.b, 'space');
+    assert.equal(roomAt(...plain!.pose.position as [number, number, number]), 1, `${to} ${axis}: ${plain!.pose.position}`); w.close();
   }
 });

@@ -52,6 +52,15 @@ export const EMPTY = {
   /** #7964: the share of a Soul's body points (bodyPoints) in clear sight for it to be seen, and how many Souls in the
    *  frame are looked for (the largest first). */
   clear: .6, look: 4,
+  /** #12300: no picture stands without its people: with less than `trace` of every one filmed in sight for `gone` s it is
+   *  left; at once when one who goes up or down (`climb` m/s) will be gone `gone` s from now (the floor of a stair). */
+  trace: .12, gone: .5, climb: .3,
+  /** #12300: a scene Broadcast follows of which there has been no good picture for so long (s), whatever the angle, is given up. */
+  give: 6,
+  /** And a picture of it that has just come stands for so long (s), whatever is wrong with it: one cut right after another is a flash. */
+  stands: 3,
+  /** But one with nobody of them in it only so long (s), `often` times in `within` s at most. */
+  blank: 1.5, often: 2, within: 12,
   /** #7980: a solid in the nearer `short` of the way to the subject, facing the lens (the cosine of its face to the line
    *  of sight at least `facing`: a side wall met edge on is none), over `cover` of the frame's area, stands between the
    *  lens and the subject. #7991: 0.12, not a sixth: an open leaf beside the Soul a fifth of the frame wide and two thirds
@@ -71,7 +80,7 @@ export const EMPTY = {
    *  the director another subject (BroadcastStage.screen). */
   rest: 60,
 };
-export type EmptyWhy = 'near' | 'hidden' | 'wall' | 'none' | 'cover';
+export type EmptyWhy = 'near' | 'hidden' | 'wall' | 'none' | 'cover' | 'gone';
 
 /** #7964: points over a body standing at `p`, `height` tall, as the lens at `eye` sees it: head, chest and hips, each at
  *  its middle and a shoulder's width to either side across the line of sight, each `short` m nearer to the lens. */
@@ -136,18 +145,33 @@ export function emptyWhy(depths: readonly number[], look: number, lead: boolean 
 export class EmptyWatch {
   private key: string | null = null;
   private since: number | null = null;
+  private lost: number | null = null;
   private at = -Infinity;
   /** Whether a measure is due at `now` (seconds). */
   due(now: number): boolean { return now - this.at >= EMPTY.every || now < this.at; }
-  update(now: number, key: string, why: EmptyWhy | null): boolean {
+  update(now: number, key: string, why: EmptyWhy | null, /** What is in the way is waited for no longer than anything else. */ soon = false): boolean {
     this.at = now;
-    if (key !== this.key) { this.key = key; this.since = null; }
+    if (key !== this.key) { this.key = key; this.since = this.lost = null; }
+    this.lost = why === 'gone' ? this.lost ?? now : null;
     if (!why) { this.since = null; return false; }
     this.since ??= now;
-    return now - this.since >= (why === 'none' ? EMPTY.establish : why === 'cover' ? EMPTY.screen : EMPTY.hold);
+    if (this.lost !== null && now - this.lost >= EMPTY.gone) return true;
+    return now - this.since >= (why === 'none' ? EMPTY.establish : why === 'cover' && !soon ? EMPTY.screen : EMPTY.hold);
   }
-  reset(): void { this.key = null; this.since = null; this.at = -Infinity; }
+  reset(): void { this.key = null; this.since = this.lost = null; this.at = -Infinity; }
 }
+
+/** #12300: for how long a scene has had no good picture: good ones count back twice as fast. True once it is to be given up. */
+export class BadPictures {
+  private of: string | null = null; private at = 0; private s = 0;
+  update(now: number, of: string, bad: boolean): boolean {
+    const dt = of === this.of && now > this.at ? Math.min(SLOWEST, now - this.at) : 0; if (of !== this.of) this.s = 0;
+    this.of = of; this.at = now; this.s = Math.max(0, this.s + (bad ? dt : -2 * dt));
+    if (this.s < EMPTY.give) return false;
+    this.s = 0; return true;
+  }
+}
+const SLOWEST = 2;
 
 /** #7924: whether the page keeps time: the p95 of its frame times over the last `window` s is at most `p95` s. The
  *  empty-shot check (and its gathering of the drawn meshes) runs only while it does, so a slow device never pays it. */

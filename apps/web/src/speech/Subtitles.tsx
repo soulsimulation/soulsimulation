@@ -6,7 +6,7 @@ import {coloursFor,soulColours} from '../souls/soul-colours.ts';
 import {session,watchSession} from '../account/auth-session.ts';
 import {playSpeed} from '../v2-engine/history.ts';
 import {bubbleCould,headPlaces,POPUP_NEAR_M,showSpeech,speakingNow} from './dialogue-speaking.ts';
-import {arrowOf,besideWords,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,liftOver,noRoomOver,onConversationChoice,RECENT_MS,rowsOf,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
+import {arrowOf,arrowStands,type Arrow,besideWords,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,liftOver,noRoomOver,onConversationChoice,RECENT_MS,rowsOf,sceneOnAir,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
 import {TICK_US} from '../v2-engine/tick.ts';
 import './Subtitles.css';
 
@@ -100,9 +100,9 @@ export function useScreen(scope:string,threads:()=>Iterable<DialogueThread>):Scr
  now.viewer=viewer;return now;
 }
 
-/** Subtitles at the bottom of the picture: one conversation, at most two speakers, each with its name in its own colour. */
+/** Subtitles at the bottom of the picture: one conversation, at most two speakers, each with its name in its own colour; in the scene Broadcast follows one line at a time. */
 export function Subtitles({root,screen:s,state,threads,held,look,build,readInCard,chatColour}:{root:RefObject<HTMLDivElement|null>;screen:Screen;state:WorldViewerState|null;threads:readonly DialogueThread[];held:boolean;look:SpeechLook;/** The Build bar's reach (useBuildBar). */build:number;/** The panel's thread whose newest line is seen in the open card: its words aren't drawn here as well. Its speakers keep their marks. */readInCard:string|null;/** With Soul chat open: each Soul's colour there, which its subtitles take too. */chatColour?:ReadonlyMap<string,string>}){
- const cuts=useRef<{wide:number;cut:ReturnType<typeof cutter>}|null>(null),box=useRef<HTMLDivElement>(null),rows=useRef(new Map<string,{row:number;top:number}>()),foot=useRef<number|null>(null),plates=useRef(new Map<string,HTMLElement>());
+ const cuts=useRef<{wide:number;cut:ReturnType<typeof cutter>}|null>(null),box=useRef<HTMLDivElement>(null),rows=useRef(new Map<string,{row:number;top:number}>()),foot=useRef<number|null>(null),plates=useRef(new Map<string,HTMLElement>()),arrows=useRef(new Map<string,Arrow>());
  const past=state?.presentation==='history',on=held&&look==='subtitles'&&!(past&&playSpeed()>=TOO_FAST),tick=state?.shownTick??0,now=tick*TICK_MS;
  const {up,places,colours,speakers}=useMemo(()=>{
   if(!on){s.of.hide();return {up:[] as Up[],places:new Map<string,Place>(),colours:new Map<string,string>(),speakers:NOBODY};}
@@ -110,7 +110,7 @@ export function Subtitles({root,screen:s,state,threads,held,look,build,readInCar
   for(const [id,h] of headPlaces){const out=h.ahead<=0||Math.abs(h.x)>1||Math.abs(h.y)>1,near=h.distance<=POPUP_NEAR_M;
    places.set(id,{p:h.p,out,near,seen:!out&&near&&(clear.has(id)||bubbleCould(id,clock)),off:Math.hypot(h.x,h.y)+h.distance/POPUP_NEAR_M/2,side:h.x<0?-1:1});}
   const wide=root.current?.clientWidth||innerWidth;if(cuts.current?.wide!==wide)cuts.current={wide,cut:cutter(wide)};
-  const shown=s.of.at({threads,places,now,clock,tickMs:TICK_MS,past,followed:followedIn(state),subject:state?.broadcastSoulId,cut:cuts.current.cut}),up=shown?.up??[];
+  const shown=s.of.at({threads,places,now,clock,tickMs:TICK_MS,past,followed:followedIn(state),subject:state?.broadcastSoulId,scene:state?.cameraMode==='broadcast'&&!state.flyingTo?sceneOnAir():null,cut:cuts.current.cut}),up=shown?.up??[];
   // the panel's colour, unless two who talk here have one much alike there; it stays while the conversation is shown
   if(shown&&shown.id!==s.talk){s.talk=shown.id;s.threads.clear();s.colours=new Map([...s.colours].filter(([id])=>up.some(u=>u.soulId===id)));}
   for(const u of up)s.threads.set(u.thread,now);
@@ -150,9 +150,9 @@ export function Subtitles({root,screen:s,state,threads,held,look,build,readInCar
   rows.current=next;
  });
  if(look!=='subtitles')return null;
- const drawn=up.filter(u=>u.thread!==readInCard);
+ const drawn=up.filter(u=>u.thread!==readInCard);arrows.current=new Map(drawn.map(u=>[u.key,arrowStands(arrows.current.get(u.key),arrowOf(places.get(u.soulId)),now)]));
  return <>
-  <div className="subtitles" ref={box} aria-hidden="true" hidden={!drawn.length}>{drawn.map(u=>{const arrow=arrowOf(places.get(u.soulId));
+  <div className="subtitles" ref={box} aria-hidden="true" hidden={!drawn.length}>{drawn.map(u=>{const arrow=arrows.current.get(u.key)?.shown;
    return <p key={u.key} data-line={u.key} data-row={u.row} data-older={u.row===0&&drawn.length>1?'':undefined} style={{'--soul':colours.get(u.soulId)} as CSSProperties}><span><b>{arrow==='left'&&<i>←</i>}{u.name}{arrow==='right'&&<i>→</i>}:</b> {u.private?'🔒 ':''}{u.text}</span></p>;})}</div>
   {/* read out once each, as it comes up: what the eye sees now, here or in the card, and nothing else */}
   <div className="subtitles-read" role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation">{up.map(u=><p key={`${u.key}/${u.part}`}>{u.name}{u.private?', privately':''}: {u.text}</p>)}</div>

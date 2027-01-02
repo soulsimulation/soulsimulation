@@ -12,6 +12,8 @@ import type { inFrame, WorldBroadcast } from './WorldBroadcast.ts';
 import type { activityScore, candidates, DirectorInput, SubjectChoice } from './WorldDirector.ts';
 import { besides, goingRound, HOLD, otherSide, RIDE_ANEW, SceneHold, type HeldView, type RideSide } from './scene-hold.ts';
 import { channels, groupScenes, SceneBook, type Scene } from './scene-channels.ts';
+import { OneScene, type Followed, type Part } from './one-scene.ts';
+import { setSceneOnAir, subtitlesOnAir } from '../speech/subtitles.ts';
 import { distinctNames, sceneName, SceneReader } from './scene-names.ts';
 import { buildNodes } from '../v2-engine/creator-build.ts';
 import { entityOf } from '../v2-engine/bridge.ts';
@@ -20,7 +22,7 @@ import type { RoomPlans, Vantage } from './interior.ts';
 
 /** #10946: how often the scenes are worked out (s) while the page shows their line, and while the viewer stays on one; how
  *  long the picture may hold before the scene stayed on is shown plainly, and how long it is shown so. */
-const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, FAST = 3.5, SLOWER = 2.5, WAY_WAIT = 2.5, SLOW = 2;
+const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, TURN = 10, SETTLED = 4, OPENING = 8, ELSEWHERE = 20, LEVEL = 1.8, ANGLE = 23, ANGLE_WAIT = 2, FAST = 3.5, SLOWER = 2.5, WAY_WAIT = 2.5, SLOW = 2;
 /** In a room: how often the picture is judged (s; `SLOW` on a page that does not keep time), how long it may be worse before
  *  another place is looked for, and the lens (degrees tall), from the closest to the widest. */
 const JUDGED = 1, WORSE = 3, LENS = [30, 62] as const;
@@ -39,13 +41,15 @@ const SMALL = .5;
 /** The lines of sight the indoor camera's own search gets of one step: one look at the first of them (`INTERIOR.direct.lead`). */
 export const LOOK = 24;
 /** A scene's row while only the number of scenes is shown. */
-const bare = (s: Scene) => ({ id: s.id, name: '', detail: '', mine: false, idle: s.rank === 2, ended: false });
+const bare = (s: Scene) => ({ id: s.id, name: '', detail: '', mine: false, idle: s.rank === 2, ended: false, members: s.members });
 
 /** What Broadcast hands over of itself and its director: imported here, both would leave the page's first file for one that
  *  every piece shares. */
 export type Handed = { activityScore: typeof activityScore; candidates: typeof candidates; inFrame: typeof inFrame; maxHold: number; fov: number };
 
 type V3 = readonly [number, number, number];
+/** One picture for a whole stair: how high a floor is taken to be and how far from the middle of the way it stands at most and at least (m), how long a climb it looks for and stays on after it (s), how much of the way is to be seen, and how long until the next is looked for (s). */
+const STAIR = { rise: 3, far: 8, near: 2.5, most: 9, after: 1.5, seen: .65, again: 4 };
 const off = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const at3 = (a: V3, b: V3, k: number): [number, number, number] => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 const tall = (s: SampledEntity) => s.activity === 'sit' ? 1.35 : 1.75, headOf = (s: SampledEntity): [number, number, number] => [s.p[0], s.p[1] + tall(s) * .92, s.p[2]];
@@ -83,22 +87,44 @@ export class SceneStay {
   sight: { of: string; eye: V3; head: V3; seen: boolean; /** Where Broadcast's own view would stand, and whether it shows them (null: not looked yet, since `asked`), seen from `from`. */ other: V3; shows: boolean | null; from: V3; asked: number } | null = null; path: { places: readonly V3[]; next: number; since: number; free: boolean | null } | null = null;
   /** The hold's own look on a page that does not keep time: when it last looked, and listed the scene. */
   slowAt = -Infinity; private slowPage = -Infinity; slowListed = -Infinity;
+  /** Whether Broadcast followed one by itself at the last look. */
+  private alone = false;
   scenesAt = -Infinity;
-  staying: { id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
+  /** Where the scene on screen is, or the last one was. */
+  private place: V3 | null = null;
+  staying: { /** The picture of somebody on a stair, until when, and from when another may be looked for. */ climb: { pose: CameraPose; id: string; until: number; cut: boolean } | null; climbed: number; /** Since when the camera is on this scene. */ from: number; /** Until when it is of one who spoke beside what goes on (s). */ aside: number; /** Until when its opening picture is a wide one (s): it began somewhere else. */ opens: number; /** Broadcast's own choice (one-scene.ts), not the viewer's: the planner cuts as it does for any scene. */ auto: boolean; id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
     /** Since when it is shown plainly; the planner's own shot came soon after; how long each of its Souls was the one shown, s. */
     plainAt: number; settled: boolean; /** When a plain view was last looked for; another one is wanted; since when it is bad. */ sought: number; again: boolean; badAt: number | null; room: Place | null; search: Search | null; /** No place in their room: asked again then. */ roomless: number; seen: Map<string, number>; /** When the planner was last asked for another framing of them. */ anew: number;
     /** The Soul shown, where it was a frame ago, and how fast it goes, m/s. */ went?: { id: string; p: number[]; v: number; fast: boolean } } | null = null;
   /** The page shows the line; and another scene is asked for than the one that is on. */
   get wanted(): boolean { return channels.wanted; }
-  get turned(): boolean { return channels.wanted && channels.on !== (this.staying?.id.slice(6) ?? null); }
+  get turned(): boolean { return channels.wanted && channels.on !== this.chosen; }
+  /** The scene the viewer stays on, as the camera has it; and whether he does. */
+  private get chosen(): string | null { return this.staying && !this.staying.auto ? this.staying.id.slice(6) : null; }
+  get viewers(): boolean { return this.turned || this.chosen !== null; }
+  /** The scene Broadcast follows by itself. */
+  readonly one = new OneScene();
   /** Broadcast begins anew. (Whether the line is shown now or not: in Follow it is not, and what was stayed on is over all the same.) */
-  reset(): void { this.staying = null; this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.sight = this.path = null; this.book.clear(); this.scenesAt = -Infinity; if (channels.wanted) channels.automatic(); }
+  reset(): void { this.staying = null; this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.sight = this.path = null; this.book.clear(); this.scenesAt = -Infinity; this.one.reset(); this.did.clear(); setSceneOnAir(null); if (channels.wanted) channels.automatic(); }
+  /** No picture of Broadcast's own scene was found for so long (EMPTY.give): it is given up, and its people are left alone for a while. */
+  giveUp(now: number): void {
+    const on = this.staying; if (!on?.auto) return;
+    this.one.giveUp(this.book.get(this.one.on)?.members ?? [on.focus], now); this.staying = null; this.onAir(null); this.scenesAt = -Infinity; this.b.stage?.leave(); this.b.blank = null; this.b.lastPick = -Infinity;
+  }
   /** Nobody is there. */
-  nobody(now: number): void { if (!channels.wanted) return; channels.hear(this.book.on(now).length ? this.rows(now) : [], null); this.staying = null; }
+  nobody(now: number): void { this.one.end(now, 'gone'); setSceneOnAir(null); channels.hear(this.book.on(now).length ? this.rows(now) : [], null); this.staying = null; }
   /** Whether the plain view is due a try before the planner's; whether the planner is asked for another framing of the same
    *  people (their shot has stood its longest); whether the picture has waited long enough, and is a plain view now. */
   plainly(now: number): boolean { return !!this.staying && now - this.staying.plainAt >= PLAIN_TRIES; }
-  stoodLong(now: number): boolean { const on = this.staying; if (!on || this.hold.age(now) < HOLD.long || now - on.anew < HOLD.quiet) return false; on.anew = now; return true; }
+  /** Broadcast's own scene may last, a picture of it not: after ANGLE s without a cut another place is asked of the planner, and where it has none ANGLE_WAIT s on
+   *  the plain view is from elsewhere. */
+  angleDue(now: number): boolean {
+    const on = this.staying; if (!on?.auto) return false;
+    const old = now - Math.max(this.b.cutClock, on.from); if (old < ANGLE || now - on.anew < ANGLE_WAIT) return false;
+    if (old >= ANGLE + ANGLE_WAIT && !on.climb) { on.plain = now + PLAIN_HOLD; on.plainAt = -Infinity; on.tried = 0; if (on.view) on.again = true; on.sought = -Infinity; }
+    on.anew = now; return true;
+  }
+  stoodLong(now: number): boolean { const on = this.staying; if (!on || on.auto || this.hold.age(now) < HOLD.long || now - on.anew < HOLD.quiet) return false; on.anew = now; return true; }
   waited(seconds: number, now: number): boolean { const on = this.staying; if (!on || seconds < STAY_WAIT) return false; on.plain = now + PLAIN_HOLD; on.plainAt = now; return true; }
   /** The picture on its way to the screen: while the viewer stays, its shots last longer and change calmly (a ride's shot is one
    *  long one already); null: as Broadcast has it. */
@@ -106,7 +132,7 @@ export class SceneStay {
     const b = this.b;
     // (a ride that starts has its own place and lens: the picture jumps there)
     const starts = !!this.staying && !!pose && !!b.onScreen && b.framing?.path === 'ride' && b.rundownHeld()?.path !== 'ride' && differs(b.onScreen, pose);
-    if (!this.staying || b.framing?.path === 'ride') { if ((this.steadied || starts) && b.framing && !held) b.framing = { ...b.framing, cut: true }; this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }
+    if (!this.staying || this.staying.auto || b.framing?.path === 'ride') { if ((this.steadied || starts) && b.framing && !held) b.framing = { ...b.framing, cut: true }; this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }
     // (in a room the place is the hold's own already)
     if (this.staying.room) { this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }
     return pose && b.framing ? this.calmly(pose, cut, planned, frame, aspect, now, dt) : null;
@@ -137,6 +163,8 @@ export class SceneStay {
     const on = this.staying; if (!on || on.room || on.search) return;
     const s = this.sight, plain = now < on.plain;
     on.badAt = null;
+    // (they are up, or down: whatever shows them there)
+    if (on.climb) { on.climb = null; on.climbed = now + STAIR.again; on.view = null; this.b.stage?.leave(); return; }
     if (plain) { on.plain = now + PLAIN_HOLD; on.again = true; return; }
     this.hold.lose(); this.b.blank = null;
     // (the camera stands on a view of its own, and the planner's is another that shows them)
@@ -150,10 +178,13 @@ export class SceneStay {
   private frame: Record<string, SampledEntity> = {};
   /** #10946: the scenes going on, told to the page's line at most once a second (twice while staying); and the scene the
    *  viewer stays on as the director's choice, or null. */
-  scenes(input: DirectorInput, frame: Record<string, SampledEntity>, records: Record<string, Entity>, tick: number, dt: number, past: boolean): SubjectChoice | null {
+  scenes(input: DirectorInput, frame: Record<string, SampledEntity>, records: Record<string, Entity>, tick: number, dt: number, past: boolean, /** Broadcast may follow one by itself (not behind a world's opening). */ alone = false): SubjectChoice | null {
     this.frame = frame;
-    const now = input.now, asked = channels.on, came = asked !== (this.staying?.id.slice(6) ?? null);
-    if (now - this.scenesAt >= (asked ? STAYING_EVERY : SCENES_EVERY) || now < this.scenesAt) {
+    const now = input.now, viewer = channels.on, came = viewer !== this.chosen; if (viewer !== null || !alone) this.one.end(now, 'viewer'); const asked = viewer ?? this.one.on;
+    this.noticed(input);
+    // (as Broadcast begins to follow one it is found at once: no other picture flashes by before it)
+    const begins = alone && !this.alone; this.alone = alone;
+    if (begins || now - this.scenesAt >= (asked ? STAYING_EVERY : SCENES_EVERY) || now < this.scenesAt) {
       this.scenesAt = now;
       const started = performance.now(), at = (id: string) => frame[id]?.p, nodes = buildNodes() as ReadonlyMap<string, NodeRec> | null;
       // (the director's own candidates of a moment ago; what Souls do together from the world's published activities)
@@ -170,24 +201,71 @@ export class SceneStay {
       const named = channels.detailed, live = this.book.update(groups, now, at, named ? read : null, asked, !channels.open, this.mostSeen()), on = this.book.get(asked), lead = this.b.subject;
       const names = () => { for (const s of live) this.book.tell(s, read(s.members, s), now); return this.rows(now, live); };
       channels.hear(named ? this.rows(now, live) : live.map(bare), live.find(s => lead !== null && s.members.includes(lead))?.id ?? null, on && !live.includes(on) ? this.book.joined(on, now)?.id ?? null : null, named ? null : names);
+      if (viewer === null && alone) this.follow(live, input, tick, dt);
       const cost = ((globalThis as unknown as { __soulsScenesCost?: number[] }).__soulsScenesCost ??= []); cost.push(performance.now() - started); if (cost.length > 600) cost.shift();
     }
-    const id = channels.on, scene = this.book.get(id);
-    if (!id || !scene) { this.staying = null; return null; }
+    // (a scene that ends gives automatic the camera while this runs)
+    const id = channels.on ?? this.one.on, auto = channels.on === null, scene = this.book.get(id);
+    if (!id || !scene) { this.staying = null; this.onAir(null); return null; }
     const here = scene.members.filter(m => frame[m]);
-    let on = this.staying?.id === 'scene:' + id ? this.staying : null;
+    let on = this.staying?.id === 'scene:' + id && this.staying.auto === auto ? this.staying : null;
     if (!on) {
       // a press (or the scene its people joined): the picture goes there at once, whatever was cut to a moment ago
-      if (came) { this.b.stage?.leave(); this.b.cutClock = -Infinity; this.b.blank = null; this.b.refused = null; this.b.round = null; this.b.tracker.reset(); }
-      on = this.staying = { id: 'scene:' + id, focus: here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, sought: -Infinity, again: false, badAt: null, room: null, search: null, roomless: -Infinity, seen: new Map(), anew: -Infinity };
+      if (came && !auto) { this.b.stage?.leave(); this.b.cutClock = -Infinity; this.b.blank = null; this.b.refused = null; this.b.round = null; this.b.tracker.reset(); }
+      on = this.staying = { climb: null, climbed: -Infinity, from: now, auto, id: 'scene:' + id, focus: auto && this.b.subject !== null && here.includes(this.b.subject) ? this.b.subject : here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, sought: -Infinity, again: false, badAt: null, room: null, search: null, roomless: -Infinity, seen: new Map(), anew: -Infinity, aside: -Infinity,
+        opens: auto && !(this.place ? off(this.place, scene.place as V3) < ELSEWHERE : this.b.subject !== null && here.includes(this.b.subject)) ? now + OPENING : -Infinity };
     }
+    this.place = [...scene.place] as unknown as V3;
+    this.onAir(here, auto && this.one.leaving);
     // (nobody of it is here any more: the last picture stays while the line counts down)
-    if (!here.length) return this.b.choice?.kind === 'subjects' && this.b.choice.key === on.id ? this.b.choice : null;
+    if (!here.length) return this.b.choice?.kind === 'subjects' && (auto || this.b.choice.key === on.id) ? this.b.choice : null;
     if (!here.includes(on.focus)) { on.focus = here[0]; on.since = now; }
     // (Souls the planner films one at a time take turns, as long as the director holds one)
+    // (by itself Broadcast goes to who speaks or does something, not to one after another)
+    else if (auto && !this.one.leaving) { const to = this.leader(here, on.focus, now); if (to !== on.focus && this.b.lastBeat?.kind !== 'scene' && this.b.lastBeat?.kind !== 'member' && now - on.since >= TURN && now - this.b.cutClock >= SETTLED) { on.focus = to; on.since = now; } }
     else if (!on.room && here.length > 1 && this.b.lastBeat?.kind === 'soul' && now - on.since >= this.of.maxHold) { on.focus = here[(here.indexOf(on.focus) + 1) % here.length]; on.since = now; }
-    const c = scene.choice, members = [on.focus, ...here.filter(m => m !== on.focus)].slice(0, 6);
-    return { kind: 'subjects', key: on.id, label: c.label, score: c.score, focus: on.focus, members, phase: c.phase, twoShot: c.twoShot && members.length === 2, tier: 1, why: 'stay' };
+    const c = scene.choice, at = frame[on.focus]!.p, level = (m: string) => !auto || Math.abs(frame[m]!.p[1] - at[1]) < LEVEL,
+      // (who is on another floor is in no picture with them: a middle between two floors shows nobody)
+      members = [on.focus, ...here.filter(m => m !== on.focus && level(m)).sort((a, b) => auto ? this.last(b) - this.last(a) : 0)].slice(0, 6);
+    return { kind: 'subjects', key: on.id, label: c.label, score: c.score, focus: on.focus, members, phase: c.phase, twoShot: c.twoShot && members.length === 2, tier: 1, why: 'stay', ...(auto ? { followed: true as const, ...(now < on.opens ? { opens: true as const } : {}), ...(this.one.leaving ? { leaving: true as const } : {}) } : {}) };
+  }
+  /** When each Soul last did something, and last began a line: what makes a scene eventful (one-scene.ts). Asked four times a second. */
+  private readonly did = new Map<string, number>(); private said1 = new Map<string, number>();
+  private last(id: string): number { return Math.max(this.did.get(id) ?? -Infinity, this.said1.get(id) ?? -Infinity); }
+  private noticed(input: DirectorInput): void {
+    for (const b of input.bodies) if (b.riding || b.carries || b.acts || this.of.activityScore(b.activity).score >= 4) this.did.set(b.id, input.now);
+    for (const [id, s] of input.speaking) this.said1.set(id, s.at);
+    if (this.did.size + this.said1.size > 400) { const here = new Set(input.bodies.map(b => b.id)); for (const m of [this.did, this.said1]) for (const id of m.keys()) if (!here.has(id)) m.delete(id); }
+  }
+  /** Whom a picture of one of them is of: who speaks, else who did something last. */
+  private leader(here: readonly string[], on: string, now: number): string {
+    const speaks = this.speaker(here); if (speaks) return speaks;
+    return now - this.last(on) < 12 ? on : [...here].sort((a, b) => this.last(b) - this.last(a))[0]!;
+  }
+  /** Who of the scene speaks beside those who do something together (`of`), while nobody of these does: the picture is theirs for a turn. */
+  beside(of: readonly string[], here: readonly string[], now: number): string | null {
+    const on = this.staying; if (!on) return null;
+    const who = this.speaker(here);
+    if (who && !of.includes(who) && !of.some(m => this.b.speaking.has(m)) && now >= on.aside && now - this.b.cutClock >= SETTLED) { on.focus = who; on.since = now; on.aside = now + TURN; }
+    // (nor is a picture that has just come left because the turn is over)
+    if (now >= on.aside && now - this.b.cutClock >= SETTLED) on.aside = -Infinity;
+    return on.aside > -Infinity && here.includes(on.focus) ? on.focus : null;
+  }
+  /** Broadcast's own scene, asked as often as the scenes are worked out. */
+  private follow(live: readonly Scene[], input: DirectorInput, tick: number, dt: number): void {
+    const { now } = input, one = this.one, bodies = new Map(input.bodies.map(b => [b.id, b])), was = one.on, old = this.book.get(was);
+    if (old && !live.includes(old)) { const to = this.book.joined(old, now); if (to) one.becomes(to.id); }
+    // (from what the viewer stayed on it goes to somebody else, if there is anybody)
+    const left = this.book.get(this.chosen); if (left) one.saw(left.members, now); if (was === null && this.b.subject) one.saw([this.b.subject], now);
+    const people = (id: string): Part | null => { const b = bodies.get(id); if (!b) return null; const l = this.of.activityScore(b.activity).label;
+      return { awake: !input.asleep?.has(id) && !/sleeping|swimming/.test(l) && !b.inWater, did: this.did.get(id) ?? -Infinity, said: this.said1.get(id) ?? -Infinity, walks: l === 'walking', p: b.p }; };
+    const of = () => this.book.get(one.on)?.members ?? [];
+    one.pick(live, people, now, since => now - this.b.cutClock < SETTLED || of().some(id => (input.saying?.get(id) ?? Infinity) <= since) || !!subtitlesOnAir()?.speaking.some(l => l.from <= tick - (now - since) / dt), was === null && !left ? this.b.subject : null);
+    (globalThis as unknown as { __soulsScenes?: readonly Followed[] }).__soulsScenes = one.log;
+  }
+  /** Tells the subtitles whose words belong to the picture. */
+  private onAir(here: readonly string[] | null, leaving = false): void {
+    const hints = this.b.hints?.(); setSceneOnAir(here && hints ? { id: this.staying!.id, leaving, has: soul => { const id = hints.soulEntity(soul); return !!id && here.includes(id); } } : null);
   }
   /** #10946: the picture while the viewer stays: the shot on screen for its time, then what Broadcast shows by then. */
   calmly(view: CameraPose, cut: boolean, planned: boolean, frame: Record<string, SampledEntity>, aspect: number, now: number, dt: number): CameraPose | null {
@@ -245,7 +323,7 @@ export class SceneStay {
   }
   rows(now: number, live: readonly Scene[] = this.book.on(now)) {
     const names = distinctNames(live.map(s => ({ name: s.name.name, facts: s.facts })));
-    return live.map((s, i) => ({ id: s.id, name: names[i], detail: s.name.detail, mine: s.facts.people.some(p => p.mine), idle: s.rank === 2, ended: false }));
+    return live.map((s, i) => ({ id: s.id, name: names[i], detail: s.name.detail, mine: s.facts.people.some(p => p.mine), idle: s.rank === 2, ended: false, members: s.members }));
   }
   /** #10946: the scene stayed on could not be filmed as asked: another of its Souls, and once each has been tried a plain view
    *  of it for a while. The scene itself is never left. */
@@ -318,7 +396,7 @@ export class SceneStay {
   /** #10946: a scene in a room: the best place for all of its people there at once, kept, the camera turning after them, until they are gone or hidden; then,
    *  after some seconds, the best one by then, with a cut. The planner is not asked. Null: they are in no room. */
   roomShot(choice: SubjectChoice, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[], aspect: number, dt: number): { pose: CameraPose; shot: string; planned?: undefined; round?: undefined; held?: true } | null {
-    const on = this.staying, plans = this.rooms, r = this.b.rendered, here = choice.members.filter(id => frame[id]);
+    const on = this.staying?.auto ? null : this.staying, plans = this.rooms, r = this.b.rendered, here = choice.members.filter(id => frame[id]);
     if (!on || !plans || !here.length || now < on.roomless) return null;
     const roomOf = (id: string) => plans.map.roomAt(frame[id].p[0], frame[id].p[1] + 1, frame[id].p[2]), was = on.room, wait = now - this.slowPage < 1 ? SLOW : JUDGED, within = (room: number) => here.filter(id => roomOf(id) === room);
     const from = performance.now(), who = (of: readonly string[]) => [...of].sort().join(); let cut = false, listed = false;
@@ -360,6 +438,35 @@ export class SceneStay {
     this.b.framing = { path: 'view', id: `${choice.key}|room|${at.pose.position.map(x => x.toFixed(1))}`, cut, key: choice.key, why: 'stay', tier: 1, souls: here, move: 'still' };
     return { pose: at.pose, shot: `${choice.label}:room` };
   }
+  /** Somebody of Broadcast's own scene goes up or down a stair, `way` m/s: one picture that stands, from the foot, the landing or above, in which
+   *  the most of the way is to be seen from now on. False: there is none, or it is that picture already. */
+  stair(id: string, way: V3, frame: Record<string, SampledEntity>, now: number): boolean {
+    const on = this.staying, e = frame[id]; if (!on?.auto || !e || on.climb || now < on.climbed) return false;
+    on.climbed = now + STAIR.again;
+    const lasts = Math.min(STAIR.most, STAIR.rise / Math.abs(way[1])), low = way[1] > 0 ? e.p[1] : e.p[1] - STAIR.rise, mid: V3 = [e.p[0] + way[0] * lasts / 2, e.p[1] + way[1] * lasts / 2 + .9, e.p[2] + way[2] * lasts / 2];
+    const along = [0, .2, .4, .6, .8, 1].map(k => [e.p[0] + way[0] * lasts * k, e.p[1] + way[1] * lasts * k + 1.4, e.p[2] + way[2] * lasts * k] as V3), from = Math.atan2(way[2], way[0]), r = this.b.rendered;
+    const best = r.evaluate(() => {
+      let top: { pose: CameraPose; worth: number } | null = null;
+      for (const up of [1.7, STAIR.rise * .8, STAIR.rise + 1.6]) for (let i = 0; i < 12; i++) {
+        const a = from + Math.PI + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 6, h = low + up, out: V3 = [mid[0] + Math.cos(a) * STAIR.far, h, mid[2] + Math.sin(a) * STAIR.far], level: V3 = [mid[0], h, mid[2]];
+        // (as far back as the room lets it, seen from the first of the way)
+        const k = Math.min(1, (r.reach(along[0]!, out) - .5) / off(along[0]!, out)), p = at3(along[0]!, out, k); if (k * STAIR.far < STAIR.near || off(p, level) < 1 || !r.clear(p, .35) || !this.b.sameSide(e.p, p)) continue;
+        const pose: CameraPose = { position: p, target: [...mid], fov: this.of.fov }, seen = along.filter(x => this.of.inFrame(pose, 16 / 9, x) && this.open(p, x)).length / along.length;
+        const worth = seen + k * .1; if (seen >= STAIR.seen && (!top || worth > top.worth)) top = { pose, worth };
+      }
+      return top;
+    });
+    if (!best) return false;
+    on.climb = { pose: best.pose, id, until: now + lasts + STAIR.after, cut: true }; on.focus = id; on.since = now; on.view = null; this.hold.lose(); this.b.stage?.leave(); return true;
+  }
+  /** That picture, as long as it lasts. */
+  stairShot(choice: SubjectChoice, now: number): { pose: CameraPose; shot: string; planned?: undefined; round?: undefined; held?: undefined } | null {
+    const on = this.staying, c = on?.climb; if (!on || !c) return null;
+    if (now >= c.until || !choice.members.includes(c.id)) { on.climb = null; on.climbed = now + STAIR.again; this.b.stage?.leave(); return null; }
+    const cut = c.cut; c.cut = false; this.b.opening = null; this.b.blank = null; this.b.staged = c.id;
+    this.b.framing = { path: 'view', id: `${choice.key}|stair|${c.pose.position.map(x => x.toFixed(1))}`, cut, key: choice.key, why: 'stay', tier: 1, souls: [c.id], move: 'still' };
+    return { pose: c.pose, shot: `${choice.label}:stair` };
+  }
   /** #10946: a scene shown plainly: from where most of its people are seen, their faces first and the speaker's most of all;
    *  never through anything. */
   plainShot(choice: SubjectChoice, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[], aspect = 16 / 9, dt = 0): { pose: CameraPose; shot: string; planned?: undefined; round?: undefined; held?: undefined } | null {
@@ -377,8 +484,10 @@ export class SceneStay {
           const out: [number, number, number] = [aim[0] + Math.cos(a) * far, aim[1] + far * .22, aim[2] + Math.sin(a) * far]; const k = Math.min(1, (this.b.rendered.reach(aim, out) - .5) / off(out, aim)), p = at3(aim, out, k);
           return k * far < 1.4 ? [] : [{ p, fov: this.of.fov, room: k >= 1 && !this.b.rendered.clear(p, .4) ? .5 : k }];
         });
+        const seen = (v: { p: V3 }) => ids.some((id, i) => this.open(v.p, heads[i]!) && !this.coveredFrom(v.p, id)), first = (v: { p: V3 }) => on.auto && ids[0] === choice.focus && this.open(v.p, heads[0]!) ? 4 : 0, side = (v: { p: V3 }) => on.auto && at[0] && this.b.sameSide(at[0], v.p) ? 8 : 0;
         const worth = (v: { p: V3; fov: number; room: number }) => v.room * .3 + ids.reduce((sum, id, i) => sum + (i > 5 || !this.open(v.p, heads[i]) || this.coveredFrom(v.p, id) ? 0 : (turned(frame[id], v.p) > 0 ? 2 : 1) * (id === speaker ? 2 : 1)), 0);
-        return all.map((v, i) => ({ ...v, i, worth: worth(v) })).sort((x, y) => y.worth - x.worth || x.i - y.i)[0] ?? null;
+        // (Broadcast's own scene: whom it is about first, and no view that shows none of them)
+        const shown = on.auto && this.b.onScreen ? this.b.onScreen.position as V3 : null; return all.filter(v => !on.auto || seen(v) && (!shown || off(shown, v.p) > 1.5)).map((v, i) => ({ ...v, i, worth: worth(v) + first(v) + side(v) })).sort((x, y) => y.worth - x.worth || x.i - y.i)[0] ?? null;
       });
       if (!best && !on.view) return null;
       if (best) { cut = true; on.view = { position: best.p, target: aim, fov: best.fov }; }

@@ -38,6 +38,8 @@ import type { UsedPlaces } from './used-places.ts';
 
 /** `returning` (#6507): these Souls were on screen in the director's memory and are back. */
 export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true;
+  /** One scene followed for a minute or two: `followed` below. */
+  followed?: true; opens?: true; leaving?: true;
   /** 1: Souls together (a conversation, a pair, an activity): it is never spent (#6883). */
   tier?: number | null;
   /** #6510: the story it films; `things`, the things it is about (a Soul and a thing: tier 2). */
@@ -143,6 +145,11 @@ export const SEQUENCES = {
   /** #7739 (the reel's repeat index): within one choice, a step that would film the same lead at the same scale within
    *  this long is passed over for the next; with none left the shot on screen holds (seconds). */
   repeat: 180,
+  /** Within one scene that is followed (one-scene.ts) the same few faces and the group come back after so long (seconds), and the steps
+   *  are longer by `slower`. */
+  followed: { again: 14, repeat: 24, slower: 1.3,
+    /** A scene that begins somewhere else opens wide, so that one sees where it is (`opens`), whatever wides there were. */
+    opening: { why: 'establish', scale: 'W', move: 'pull-out', on: 'group', len: [6, 7] } as Step },
 };
 
 
@@ -206,7 +213,9 @@ export class Sequences {
   private readonly onAt = new Map<string, number>();
   /** #7739: when each scene (else choice) last filmed each lead at each scale (`scene|lead|scale`, seconds). */
   private readonly made = new Map<string, number>();
-  private repeats(key: string, lead: string, scale: Scale, t: number): boolean { return t - (this.made.get(`${key}|${lead}|${scale}`) ?? -Infinity) < SEQUENCES.repeat; }
+  private repeats(key: string, lead: string, scale: Scale, t: number): boolean { return t - (this.made.get(`${key}|${lead}|${scale}`) ?? -Infinity) < (this.followed ? SEQUENCES.followed.repeat : SEQUENCES.repeat); }
+  /** The choice is a scene that is followed. */
+  private followed = false;
   /** #6510: the choice whose place beat was filmed (once a choice). */
   private placed: string | null = null;
   /** #6509: what the stage knew of the Souls at the last call. */
@@ -244,11 +253,11 @@ export class Sequences {
   next(t: number, choice: ProgrammeChoice, group: ProgrammeGroup | null, lastCutAt: number, stuckFor: number, drawn: (id: string) => boolean = () => true,
     big: readonly ProgrammeGroup[] = [], talk: ProgrammeTalk = {}): Beat | Reject {
     if (stuckFor >= SEQUENCES.stuck) { this.cur = null; return { why: 'stuck' }; }
-    this.talk = talk;
+    this.talk = talk; this.followed = !!choice.followed;
     if (this.roundKey !== null && this.roundKey !== choice.key) this.roundKey = null; // (another story: the visit is over)
     const cur = this.cur;
     if (this.hold && cur && cur.key === choice.key && drawn(cur.lead) && cur.move !== 'round' && (this.hold === 'going' || cur.kind === 'scene' || !group || choice.members.length < 2)) { cur.until += t - cur.at; cur.at = t; return this.shown(cur, t); }
-    if (t < this.stays && cur && cur.key === choice.key && drawn(cur.lead)) return this.shown(cur, t);
+    if ((t < this.stays || choice.leaving) && cur && cur.key === choice.key && drawn(cur.lead)) return this.shown(cur, t);
     // (#5708: the shot on screen runs from the last cut, or from when the programme started: a start is a cut too)
     if (!cur) this.startedAt = t;
     const last = Math.max(lastCutAt, this.startedAt);
@@ -350,7 +359,7 @@ export class Sequences {
     for (const [k, at] of this.onAt) if (t - at > SEQUENCES.again) this.onAt.delete(k);
     if (this.cur && this.souls(this.cur) === set) return false;
     const at = this.onAt.get(set);
-    return at !== undefined && t - at < SEQUENCES.again;
+    return at !== undefined && t - at < (this.followed ? SEQUENCES.followed.again : SEQUENCES.again);
   }
 
   /** #5708: when a scene beat last showed this group whole: its own id, or a group that then held all its members. */
@@ -377,7 +386,7 @@ export class Sequences {
 
   private length(range: readonly [number, number], id: string, n: number): number {
     const [lo, hi] = range;
-    return lo + (hi - lo) * unit(this.seed, `${id}#${n}`);
+    return (lo + (hi - lo) * unit(this.seed, `${id}#${n}`)) * (this.followed ? SEQUENCES.followed.slower : 1);
   }
   private range(b: Held): readonly [number, number] {
     return (b.seq === 'event' ? SEQUENCES.event : SEQUENCES.sequence)[b.step]?.len ?? SEQUENCES.scene;
@@ -386,7 +395,7 @@ export class Sequences {
   /** A beat made from a step. */
   private held(t: number, choice: ProgrammeChoice, step: Step, i: number, n: number, kind: Beat['kind'], lead: string, scene: string | null, order: readonly string[], seq: Held['seq']): Held {
     // (#6513: a wide step over the wides' cap, broadcast-wides.ts, is taken at M; a move round the story as a pan)
-    if (step.scale === 'W' && overWide()) step = { ...step, scale: 'M', move: step.move === 'round' ? 'pan' : step.move };
+    if (step.scale === 'W' && !choice.opens && overWide()) step = { ...step, scale: 'M', move: step.move === 'round' ? 'pan' : step.move };
     return { kind, lead, wide: false, scene, why: step.why, scale: step.scale, move: step.move, on: step.on, ...(step.fresh ? { fresh: true as const } : {}),
       key: choice.key, until: t + this.length(step.len, scene ?? lead, n), n, step: i, at: t, order, seq, ...(step.line ? { line: true as const } : {}) };
   }
@@ -395,6 +404,11 @@ export class Sequences {
     const cur = this.cur;
     const isScene = !!group && choice.members.length > 1 && group.age >= SEQUENCES.age && choice.members.filter((id) => group.members.includes(id)).length >= 2;
     if (!isScene || !group) {
+      if (choice.opens && cur?.key !== choice.key) return this.held(t, choice, SEQUENCES.followed.opening, 0, 0, 'soul', choice.focus, null, [], 'event');
+      // (a scene of one: after its opening, and each time its steps are through, the Soul from near)
+      const opening = cur?.key === choice.key && cur.seq === 'event' && cur.why === 'establish', same = cur?.lead === choice.focus;
+      if (opening && same && t < cur.until) return cur;
+      if (this.followed && (opening || cur?.key === choice.key && cur.seq === 'event' && same && cur.step === 2 && t >= cur.until)) return this.held(t, choice, SEQUENCES.event[0], 0, cur.n + 1, 'soul', choice.focus, null, [], 'event');
       if (cur && cur.kind === 'soul' && cur.lead === choice.focus) { cur.key = choice.key; return this.event(t, cur, choice); }
       // (#7010, the bands: a Soul acting when it is chosen opens on its close where its medium would be the third in a
       // row (#6507 bound 3): each choice of one Soul began on a medium, six in a row on the reel)
@@ -413,7 +427,7 @@ export class Sequences {
       const first = group.members.includes(choice.focus) ? choice.focus : group.cast[0] ?? group.members[0];
       const rest = group.cast.filter((id) => id !== first), k = rest.length ? Math.floor(unit(this.seed, group.id + '@order') * rest.length) : 0;
       const order = [first, ...rest.slice(k), ...rest.slice(0, k)];
-      const wide = this.lastShown(group, t) === -Infinity;
+      const wide = !!choice.opens || this.lastShown(group, t) === -Infinity;
       this.sceneMembers.set(group.id, group.members);
       // (#6577: a move round the story, when `rounds` holds)
       const step = this.rounds(choice) ? { ...SEQUENCES.sequence[0], move: 'round' as const, len: SEQUENCES.round.len } : SEQUENCES.sequence[0];

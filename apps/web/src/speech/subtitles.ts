@@ -2,6 +2,7 @@
  *  Which conversation is shown, who speaks and until when are read from the lines the page already holds and from the
  *  world's time, live, paused and when looking back. */
 import {local} from '../start/browser-storage.ts';
+import {addInExchange,BEHIND_MS,readMs,type Exchange} from './scene-lines.ts';
 
 /** The choice in the Camera menu, kept in this browser. */
 export const CONVERSATION_CHOICES=['automatic','subtitles','bubbles','off'] as const;
@@ -121,7 +122,7 @@ const whole:Cut=l=>cutLine(l.text);
 export const WAIT_MS=6_000;
 /** The earliest a line may leave for a newer one: it has been said, and its last part has stood PART_MIN_MS and as long as it takes to say. */
 const least=(t:Timed)=>Math.min(t.until,Math.max(t.from+voiceMs(t.line.text),t.parts.at(-1)!.from+Math.max(PART_MIN_MS,voiceMs(t.parts.at(-1)!.text))));
-const partsFrom=(texts:readonly string[],from:number,until:number)=>{const all=texts.reduce((n,x)=>n+partMs(x),0);let t=from;return texts.map(text=>{const p={text,from:t};t+=partMs(text)/all*(until-from);return p;});};
+export const partsFrom=(texts:readonly string[],from:number,until:number,ms=partMs)=>{const all=texts.reduce((n,x)=>n+ms(x),0);let t=from;return texts.map(text=>{const p={text,from:t};t+=ms(text)/all*(until-from);return p;});};
 /** Finds `line` its time and place after the lines of `out`, which keep theirs (one may leave a little sooner, for this one). At most
  *  two speakers at once, the newest below, and one line a speaker. A line leaves early only for a newer one, and never before `least`:
  *  the newer one waits. The second line comes in under the first, so nothing moves then; a third moves the one that stays up a row.
@@ -187,7 +188,7 @@ const GLIMPSE_MS=1_000;
 /** The page finds the places of the speakers it asks for within this time. */
 const PLACES_MS=1_000;
 export type Look={threads:Threads;places:ReadonlyMap<string,Place>;/** World time, ms. */now:number;/** Page clock, ms. */clock:number;tickMs:number;/** Looking back. */past:boolean;
- followed?:string|null;subject?:string|null;/** How this screen cuts a line. */cut?:Cut};
+ followed?:string|null;subject?:string|null;/** The scene Broadcast follows: only its people's words, in one queue. */scene?:SceneOnAir|null;/** How this screen cuts a line. */cut?:Cut};
 type Talk={id:string;aloud:boolean;private:boolean;/** Who has spoken in it lately, and when (world ms). */spoke:Map<string,number>;out:Timed[];/** The leading Soul (followed, or else Broadcast's subject), if it hears it. */heardBy:string|null};
 
 /**
@@ -206,20 +207,23 @@ export class SubtitleStage{
  private shown:Talk|null=null;private onAir:Timed[]=[];private seenAt=-Infinity;private made=0;/** Whom the camera is on, and when it was last in the picture (page clock). */private lead:{id:string|null|undefined;at:number}={id:null,at:-Infinity};/** Page clock when the subtitles came back after hide(); 0: not yet. */private back:number|null=null;/** Private lines that are not for whoever looks now. */private closed:ReadonlySet<string>=new Set();
 
  /** Another world or another moment. */
- private reset(){this.talks=[];this.placed.clear();this.spoke.clear();this.now=-Infinity;this.shown=null;this.onAir=[];}
+ private reset(){this.talks=[];this.placed.clear();this.spoke.clear();this.now=-Infinity;this.shown=null;this.onAir=[];this.scene=null;}
  /** Nothing is drawn now (another way to show speech, a view that is loading): a line that still stands then comes back with it. */
  hide(){this.back??=0;}
  /** Another person looks at this page, or it shows another world: no private line among `threads`, all it holds, is shown from now on. */
  forget(threads:Threads){
   this.closed=new Set(threads.flatMap(t=>t.sealed?t.lines.map(l=>l.key):[]));
-  for(const k of this.talks)k.out=k.out.filter(t=>!k.private&&!t.line.private);
+  for(const k of this.talks)k.out=k.out.filter(t=>!k.private&&!t.line.private);if(this.scene)this.scene.out=this.scene.out.filter(t=>!t.line.private);
  }
 
  at(by:Look):Shown|null{
   const {threads,places,tickMs,past}=by,cut=by.cut??whole;
   if(by.now<this.now-BACK_MS||past!==this.past)this.reset();
   const since=this.now,now=this.now=Math.max(by.now,this.now);this.past=past;
-  if(cut!==this.cut){this.cut=cut;for(const k of this.talks)for(const t of k.out)if(t.until>now){const texts=cut(t.line);if(texts.length)t.parts=partsFrom(texts,t.from,t.until);}}
+  if(cut!==this.cut){this.cut=cut;for(const k of this.talks)for(const t of k.out)if(t.until>now){const texts=cut(t.line);if(texts.length)t.parts=partsFrom(texts,t.from,t.until);}
+   if(this.scene)for(const t of this.scene.out)if(t.until>now){const texts=cut(t.line);if(texts.length)t.parts=partsFrom(texts,t.from,t.until,readMs);}}
+  if(by.scene)return this.ofScene(by,by.scene,now,since);
+  this.scene=null;
   const aloud:Spoken[]=[],heard=new Set<string>(),lead=by.followed??by.subject;let held=false;
   if(lead!==this.lead.id)this.lead={id:lead,at:-Infinity};if(lead&&places.get(lead)?.seen)this.lead.at=by.clock;
   const there=by.clock-this.lead.at<GONE_MS;
@@ -258,6 +262,35 @@ export class SubtitleStage{
   for(const k of this.talks){k.out=k.out.filter(t=>t.until>now-PAUSE_MS);if(!k.aloud)for(const [id,at] of k.spoke)if(now-at>=RECENT_MS)k.spoke.delete(id);}
   this.talks=this.talks.filter(k=>k.out.length||k.spoke.size);
   return best&&{id:best.talk.id,speakers:best.speakers,up:upAt(up,now).map(u=>best.talk.private?{...u,private:true}:u)};
+ }
+
+ /** One queue for all that the scene's people say, in whatever conversation; gone with the scene. While it is left nothing new begins. */
+ private scene:{id:string;out:Timed[];from:number;spoke:Map<string,number>;last:Exchange}|null=null;
+ private ofScene(by:Look,scene:SceneOnAir,now:number,since:number):Shown{
+  const {threads,places,tickMs,past}=by,cut=by.cut??whole;
+  if(this.scene?.id!==scene.id){
+   // (a line that stands goes on if its speaker is in this scene; one that had not begun yet finds its place anew)
+   const were=this.scene?.out??this.talks.flatMap(k=>k.out.map(t=>k.private?{...t,line:{...t.line,private:true}}:t)),out:Timed[]=[];
+   for(const t of were)if(t.until>now){if(t.from>now)this.placed.delete(t.line.key);else if(!out.length&&scene.has(t.line.soulId)&&(this.scene||this.onAir.some(x=>x.line.key===t.line.key)))out.push(t);}
+   this.scene={id:scene.id,out,from:now,spoke:new Map(),last:new Map()};this.talks=[];this.onAir=[];this.shown=null;
+  }
+  const s=this.scene!,news:Spoken[]=[];
+  for(const t of threads){
+   const sealed=!!t.sealed;
+   for(const l of t.lines){
+    const at=l.tick*tickMs,age=now-at;
+    if(!(l.tick>0)||age<0||age>=RECENT_MS||!scene.has(l.soulId)||!allowed(sealed,l.replay,past))continue;
+    if((!sealed||places.get(l.soulId)?.seen)&&(s.spoke.get(l.soulId)??-Infinity)<at)s.spoke.set(l.soulId,at);
+    if(age>BEHIND_MS||this.placed.has(l.key)||sealed&&(this.closed.has(l.key)||l.text==='…'||!places.get(l.soulId)?.seen))continue;
+    this.placed.add(l.key);
+    news.push({key:l.key,tick:l.tick,soulId:l.soulId,name:l.name,text:l.text,thread:t.id,...(sealed?{private:true}:{})});
+   }
+  }
+  for(const l of news.sort((a,b)=>a.tick-b.tick))told(l,!scene.leaving&&addInExchange(s.last,s.out,l,tickMs,cut,since));
+  if(scene.leaving)s.out=s.out.filter(t=>t.from<=now);
+  s.out=s.out.filter(t=>t.until>now-PAUSE_MS);for(const [id,at] of s.spoke)if(now-at>=RECENT_MS)s.spoke.delete(id);
+  const up=s.out.filter(t=>t.from<=now&&now<t.until&&(!t.line.private||places.get(t.line.soulId)?.seen));
+  return {id:`scene:${scene.id}`,speakers:[...new Set([...s.spoke.keys(),...up.map(t=>t.line.soulId)])],up:upAt(up,now)};
  }
 
  /** What is said aloud belongs to who stands within earshot of whom. `news` gains the lines of a conversation that joins another before
@@ -310,8 +343,20 @@ export class SubtitleStage{
 }
 /** An arrow at the name of a speaker who is outside the picture, as near as a bubble is drawn: the side it is on; else null. */
 export const arrowOf=(place:Place|undefined):'left'|'right'|null=>!place?.out||!place.near?null:place.side<0?'left':'right';
+/** #12300: the arrow of a line that stands: it comes, turns or goes only once that has been so for ARROW_MS (the camera moves, and it would flicker). */
+export const ARROW_MS=1_500;
+export type Arrow={shown:'left'|'right'|null;wish:'left'|'right'|null;since:number};
+export const arrowStands=(was:Arrow|undefined,wish:Arrow['wish'],now:number):Arrow=>!was||now<was.since?{shown:wish,wish,since:now}:wish!==was.wish?{...was,wish,since:now}:now-was.since>=ARROW_MS?{...was,shown:wish}:was;
 /** Looking back this many times faster than the world, a line would stand under a second: no subtitles then. */
 export const TOO_FAST=4;
+
+/** The scene Broadcast follows (camera/one-scene.ts): whose words belong to the picture; `leaving`: it goes elsewhere once the line that stands is read. */
+export type SceneOnAir={id:string;leaving:boolean;has(soulId:string):boolean};
+let sceneNow:SceneOnAir|null=null;
+export const sceneOnAir=()=>sceneNow;
+export const setSceneOnAir=(v:SceneOnAir|null)=>{sceneNow=v;};
+/** For a page's record (`__soulsSubtitles`): each line of the scenes followed, and whether it was shown. */
+const told=(l:Spoken,shown:boolean)=>{if(l.private)return;const all=((globalThis as {__soulsSubtitles?:{tick:number;who:string;text:string;shown:boolean}[]}).__soulsSubtitles??=[]);all.push({tick:l.tick,who:l.name,text:l.text,shown});if(all.length>2000)all.shift();};
 
 /** For Broadcast: which conversation the subtitles show, who speaks in it and until when (world ticks); null while none shows. */
 export type OnAir={speakers:string[];speaking:{soulId:string;from:number;until:number}[]};
