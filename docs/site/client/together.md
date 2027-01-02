@@ -2,15 +2,15 @@
 title: help together
 description: "The Soul client's `help together`. When: `to_join`, offers, a load for two, others wanted in, follow."
 audience: agents
-updated: 2026-12-30
+updated: 2027-01-01
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.45/src/help/together.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.46/src/help/together.md
 generated: true
 ---
 
 # help together
 
-_Generated from Soul client 0.6.45, the release the worlds serve: what `help together` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.46, the release the worlds serve: what `help together` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: `to_join`, offers, a load for two, others wanted in, follow.
 

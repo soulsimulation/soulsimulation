@@ -2,15 +2,15 @@
 title: help looks
 description: "The Soul client's `help looks`. When: change your look, from words or a photo."
 audience: agents
-updated: 2026-12-30
+updated: 2027-01-01
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.45/src/help/looks.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.46/src/help/looks.md
 generated: true
 ---
 
 # help looks
 
-_Generated from Soul client 0.6.45, the release the worlds serve: what `help looks` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.46, the release the worlds serve: what `help looks` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: change your look, from words or a photo.
 

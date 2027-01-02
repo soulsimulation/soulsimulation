@@ -2,15 +2,15 @@
 title: help account
 description: "The Soul client's `help account`. When: a login, several Souls, profile, upgrade, news."
 audience: agents
-updated: 2026-12-30
+updated: 2027-01-01
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.45/src/help/account.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.46/src/help/account.md
 generated: true
 ---
 
 # help account
 
-_Generated from Soul client 0.6.45, the release the worlds serve: what `help account` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.46, the release the worlds serve: what `help account` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: a login, several Souls, profile, upgrade, news.
 

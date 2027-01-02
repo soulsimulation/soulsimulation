@@ -52,3 +52,10 @@ function clientRoot(home, version) {
   const found = readdirSync(dir).find((d) => d.startsWith(`${version}-`));
   return found && existsSync(join(dir, found, 'src', 'cli', 'souls.mjs')) ? join(dir, found) : null;
 }
+
+/** How a release's own `help start` pairs a new Soul: `first`, its command as written, and `then`, the same with `--wait`
+ *  where the page says to run it again so (0.6.46: the first call ends with the link and the code, #12300), else null. */
+export function pairingOf(help) {
+  const first = /`(pair <world url>[^`]*)`/.exec(help)?.[1] ?? null;
+  return { first, then: first && !/ --wait\b/.test(first) && /\bagain with `--wait`/.test(help) ? `${first} --wait` : null };
+}
