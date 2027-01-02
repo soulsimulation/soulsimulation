@@ -712,7 +712,13 @@ fn i9505_blocked_panel_in_a_world_with_parts_lifts_again() {
     );
     let custody = |clock: &Clock| parent(&clock.run.replay_on(fixture(true)), plank());
     assert_eq!(custody(&clock), (Some(ground()), None));
-    let lift = clock.ask(101, front, "carry:lift", crew, p(&[(1, plank().to_value())]));
+    let lift = clock.ask(
+        101,
+        front,
+        "carry:lift",
+        crew,
+        p(&[(1, plank().to_value())]),
+    );
     clock.to(140);
     terminal(&lift).expect("the advised lift succeeds without repositioning");
     assert_eq!(custody(&clock), (Some(crew), Some(carry::SLOT)));
