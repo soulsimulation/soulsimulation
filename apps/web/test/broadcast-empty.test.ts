@@ -310,7 +310,8 @@ test('#7991: a shot left on near twice is not re-picked from the same place: the
   assert.ok(loop.given.every((g, i) => i === 0 || g.until - loop.given[i - 1].until >= 2), 'each a fresh leave');
   // the stage keeps them: chosen again, the Soul is filmed from elsewhere, and is not left again
   const kept = await filmGiven(true);
-  assert.equal(kept.given.length, 1, `left ${kept.given.length} times`);
+  // (in a scene that is followed the good place is given up too, once its picture has stood its time)
+  assert.equal(kept.given.filter((g) => !scenesPiece() || g.eye[0] > 0).length, 1, `left ${kept.given.length} times`);
   assert.deepEqual([...kept.after], [-1], 'filmed again from the other side only');
 });
 

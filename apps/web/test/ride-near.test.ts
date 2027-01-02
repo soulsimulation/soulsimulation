@@ -13,7 +13,7 @@ const checks = (v: WorldRenderedVisibility): Checks => ({ clear: (p, m) => v.cle
 const BIKE = { long: 1.75, half: .28 }, dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 /** Rides `path` (m along it → place) at 4 m/s in `root`; the page knows its next second. */
-function ride(root: THREE.Object3D, path: (m: number) => number[], seconds: number, staying = false) {
+function ride(root: THREE.Object3D, path: (m: number) => number[], seconds: number, staying: boolean | number = false) {
   const v = new WorldRenderedVisibility(); v.prepare([root]);
   let r: NearRide | null = null, last: { eye: number[]; off: number[] } | null = null, through = 0, inside = 0, moved = 0;
   const cuts: number[] = [], hidden: number[] = [], fars: number[] = [];
@@ -78,6 +78,8 @@ test('its first place is looked for one direction a picture, for a third of a se
 });
 test('while the viewer stays, a long ride is shown from another side after its time', () => {
   const got = ride(scene(box(0, 60, 4, 4)), () => [0, 0, 0], NEAR.anew + 4, true); assert.equal(got.cuts.length, 1); assert.ok(got.cuts[0] >= NEAR.anew);
+  // (#12300: so many seconds in the scene Broadcast follows by itself)
+  const own = ride(scene(box(0, 60, 4, 4)), () => [0, 0, 0], 27, 23); assert.equal(own.cuts.length, 1); assert.ok(own.cuts[0] >= 23);
 });
 test('Broadcast: a balloon keeps its shot from far off, a bicycle has the near one', () => {
   for (const [size, near] of [[[8, 12.9, 8], false], [[.5, 1.1, 1.75], true]] as const) {

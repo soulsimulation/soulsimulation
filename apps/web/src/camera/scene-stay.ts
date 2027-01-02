@@ -22,7 +22,7 @@ import type { RoomPlans, Vantage } from './interior.ts';
 
 /** #10946: how often the scenes are worked out (s) while the page shows their line, and while the viewer stays on one; how
  *  long the picture may hold before the scene stayed on is shown plainly, and how long it is shown so. */
-const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, TURN = 10, SETTLED = 4, OPENING = 8, ELSEWHERE = 20, LEVEL = 1.8, FAST = 3.5, SLOWER = 2.5, WAY_WAIT = 2.5, SLOW = 2;
+const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, TURN = 10, SETTLED = 4, OPENING = 8, ELSEWHERE = 20, LEVEL = 1.8, ANGLE = 23, ANGLE_WAIT = 2, FAST = 3.5, SLOWER = 2.5, WAY_WAIT = 2.5, SLOW = 2;
 /** In a room: how often the picture is judged (s; `SLOW` on a page that does not keep time), how long it may be worse before
  *  another place is looked for, and the lens (degrees tall), from the closest to the widest. */
 const JUDGED = 1, WORSE = 3, LENS = [30, 62] as const;
@@ -48,6 +48,8 @@ const bare = (s: Scene) => ({ id: s.id, name: '', detail: '', mine: false, idle:
 export type Handed = { activityScore: typeof activityScore; candidates: typeof candidates; inFrame: typeof inFrame; maxHold: number; fov: number };
 
 type V3 = readonly [number, number, number];
+/** One picture for a whole stair: how high a floor is taken to be and how far from the middle of the way it stands at most and at least (m), how long a climb it looks for and stays on after it (s), how much of the way is to be seen, and how long until the next is looked for (s). */
+const STAIR = { rise: 3, far: 8, near: 2.5, most: 9, after: 1.5, seen: .65, again: 4 };
 const off = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const at3 = (a: V3, b: V3, k: number): [number, number, number] => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 const tall = (s: SampledEntity) => s.activity === 'sit' ? 1.35 : 1.75, headOf = (s: SampledEntity): [number, number, number] => [s.p[0], s.p[1] + tall(s) * .92, s.p[2]];
@@ -85,10 +87,12 @@ export class SceneStay {
   sight: { of: string; eye: V3; head: V3; seen: boolean; /** Where Broadcast's own view would stand, and whether it shows them (null: not looked yet, since `asked`), seen from `from`. */ other: V3; shows: boolean | null; from: V3; asked: number } | null = null; path: { places: readonly V3[]; next: number; since: number; free: boolean | null } | null = null;
   /** The hold's own look on a page that does not keep time: when it last looked, and listed the scene. */
   slowAt = -Infinity; private slowPage = -Infinity; slowListed = -Infinity;
+  /** Whether Broadcast followed one by itself at the last look. */
+  private alone = false;
   scenesAt = -Infinity;
   /** Where the scene on screen is, or the last one was. */
   private place: V3 | null = null;
-  staying: { /** Until when it is of one who spoke beside what goes on (s). */ aside: number; /** Until when its opening picture is a wide one (s): it began somewhere else. */ opens: number; /** Broadcast's own choice (one-scene.ts), not the viewer's: the planner cuts as it does for any scene. */ auto: boolean; id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
+  staying: { /** The picture of somebody on a stair, until when, and from when another may be looked for. */ climb: { pose: CameraPose; id: string; until: number; cut: boolean } | null; climbed: number; /** Since when the camera is on this scene. */ from: number; /** Until when it is of one who spoke beside what goes on (s). */ aside: number; /** Until when its opening picture is a wide one (s): it began somewhere else. */ opens: number; /** Broadcast's own choice (one-scene.ts), not the viewer's: the planner cuts as it does for any scene. */ auto: boolean; id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
     /** Since when it is shown plainly; the planner's own shot came soon after; how long each of its Souls was the one shown, s. */
     plainAt: number; settled: boolean; /** When a plain view was last looked for; another one is wanted; since when it is bad. */ sought: number; again: boolean; badAt: number | null; room: Place | null; search: Search | null; /** No place in their room: asked again then. */ roomless: number; seen: Map<string, number>; /** When the planner was last asked for another framing of them. */ anew: number;
     /** The Soul shown, where it was a frame ago, and how fast it goes, m/s. */ went?: { id: string; p: number[]; v: number; fast: boolean } } | null = null;
@@ -112,6 +116,14 @@ export class SceneStay {
   /** Whether the plain view is due a try before the planner's; whether the planner is asked for another framing of the same
    *  people (their shot has stood its longest); whether the picture has waited long enough, and is a plain view now. */
   plainly(now: number): boolean { return !!this.staying && now - this.staying.plainAt >= PLAIN_TRIES; }
+  /** Broadcast's own scene may last, a picture of it not: after ANGLE s without a cut another place is asked of the planner, and where it has none ANGLE_WAIT s on
+   *  the plain view is from elsewhere. */
+  angleDue(now: number): boolean {
+    const on = this.staying; if (!on?.auto) return false;
+    const old = now - Math.max(this.b.cutClock, on.from); if (old < ANGLE || now - on.anew < ANGLE_WAIT) return false;
+    if (old >= ANGLE + ANGLE_WAIT && !on.climb) { on.plain = now + PLAIN_HOLD; on.plainAt = -Infinity; on.tried = 0; if (on.view) on.again = true; on.sought = -Infinity; }
+    on.anew = now; return true;
+  }
   stoodLong(now: number): boolean { const on = this.staying; if (!on || on.auto || this.hold.age(now) < HOLD.long || now - on.anew < HOLD.quiet) return false; on.anew = now; return true; }
   waited(seconds: number, now: number): boolean { const on = this.staying; if (!on || seconds < STAY_WAIT) return false; on.plain = now + PLAIN_HOLD; on.plainAt = now; return true; }
   /** The picture on its way to the screen: while the viewer stays, its shots last longer and change calmly (a ride's shot is one
@@ -151,6 +163,8 @@ export class SceneStay {
     const on = this.staying; if (!on || on.room || on.search) return;
     const s = this.sight, plain = now < on.plain;
     on.badAt = null;
+    // (they are up, or down: whatever shows them there)
+    if (on.climb) { on.climb = null; on.climbed = now + STAIR.again; on.view = null; this.b.stage?.leave(); return; }
     if (plain) { on.plain = now + PLAIN_HOLD; on.again = true; return; }
     this.hold.lose(); this.b.blank = null;
     // (the camera stands on a view of its own, and the planner's is another that shows them)
@@ -168,7 +182,9 @@ export class SceneStay {
     this.frame = frame;
     const now = input.now, viewer = channels.on, came = viewer !== this.chosen; if (viewer !== null || !alone) this.one.end(now, 'viewer'); const asked = viewer ?? this.one.on;
     this.noticed(input);
-    if (now - this.scenesAt >= (asked ? STAYING_EVERY : SCENES_EVERY) || now < this.scenesAt) {
+    // (as Broadcast begins to follow one it is found at once: no other picture flashes by before it)
+    const begins = alone && !this.alone; this.alone = alone;
+    if (begins || now - this.scenesAt >= (asked ? STAYING_EVERY : SCENES_EVERY) || now < this.scenesAt) {
       this.scenesAt = now;
       const started = performance.now(), at = (id: string) => frame[id]?.p, nodes = buildNodes() as ReadonlyMap<string, NodeRec> | null;
       // (the director's own candidates of a moment ago; what Souls do together from the world's published activities)
@@ -196,7 +212,7 @@ export class SceneStay {
     if (!on) {
       // a press (or the scene its people joined): the picture goes there at once, whatever was cut to a moment ago
       if (came && !auto) { this.b.stage?.leave(); this.b.cutClock = -Infinity; this.b.blank = null; this.b.refused = null; this.b.round = null; this.b.tracker.reset(); }
-      on = this.staying = { auto, id: 'scene:' + id, focus: auto && this.b.subject !== null && here.includes(this.b.subject) ? this.b.subject : here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, sought: -Infinity, again: false, badAt: null, room: null, search: null, roomless: -Infinity, seen: new Map(), anew: -Infinity, aside: -Infinity,
+      on = this.staying = { climb: null, climbed: -Infinity, from: now, auto, id: 'scene:' + id, focus: auto && this.b.subject !== null && here.includes(this.b.subject) ? this.b.subject : here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, sought: -Infinity, again: false, badAt: null, room: null, search: null, roomless: -Infinity, seen: new Map(), anew: -Infinity, aside: -Infinity,
         opens: auto && !(this.place ? off(this.place, scene.place as V3) < ELSEWHERE : this.b.subject !== null && here.includes(this.b.subject)) ? now + OPENING : -Infinity };
     }
     this.place = [...scene.place] as unknown as V3;
@@ -422,6 +438,35 @@ export class SceneStay {
     this.b.framing = { path: 'view', id: `${choice.key}|room|${at.pose.position.map(x => x.toFixed(1))}`, cut, key: choice.key, why: 'stay', tier: 1, souls: here, move: 'still' };
     return { pose: at.pose, shot: `${choice.label}:room` };
   }
+  /** Somebody of Broadcast's own scene goes up or down a stair, `way` m/s: one picture that stands, from the foot, the landing or above, in which
+   *  the most of the way is to be seen from now on. False: there is none, or it is that picture already. */
+  stair(id: string, way: V3, frame: Record<string, SampledEntity>, now: number): boolean {
+    const on = this.staying, e = frame[id]; if (!on?.auto || !e || on.climb || now < on.climbed) return false;
+    on.climbed = now + STAIR.again;
+    const lasts = Math.min(STAIR.most, STAIR.rise / Math.abs(way[1])), low = way[1] > 0 ? e.p[1] : e.p[1] - STAIR.rise, mid: V3 = [e.p[0] + way[0] * lasts / 2, e.p[1] + way[1] * lasts / 2 + .9, e.p[2] + way[2] * lasts / 2];
+    const along = [0, .2, .4, .6, .8, 1].map(k => [e.p[0] + way[0] * lasts * k, e.p[1] + way[1] * lasts * k + 1.4, e.p[2] + way[2] * lasts * k] as V3), from = Math.atan2(way[2], way[0]), r = this.b.rendered;
+    const best = r.evaluate(() => {
+      let top: { pose: CameraPose; worth: number } | null = null;
+      for (const up of [1.7, STAIR.rise * .8, STAIR.rise + 1.6]) for (let i = 0; i < 12; i++) {
+        const a = from + Math.PI + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 6, h = low + up, out: V3 = [mid[0] + Math.cos(a) * STAIR.far, h, mid[2] + Math.sin(a) * STAIR.far], level: V3 = [mid[0], h, mid[2]];
+        // (as far back as the room lets it, seen from the first of the way)
+        const k = Math.min(1, (r.reach(along[0]!, out) - .5) / off(along[0]!, out)), p = at3(along[0]!, out, k); if (k * STAIR.far < STAIR.near || off(p, level) < 1 || !r.clear(p, .35) || !this.b.sameSide(e.p, p)) continue;
+        const pose: CameraPose = { position: p, target: [...mid], fov: this.of.fov }, seen = along.filter(x => this.of.inFrame(pose, 16 / 9, x) && this.open(p, x)).length / along.length;
+        const worth = seen + k * .1; if (seen >= STAIR.seen && (!top || worth > top.worth)) top = { pose, worth };
+      }
+      return top;
+    });
+    if (!best) return false;
+    on.climb = { pose: best.pose, id, until: now + lasts + STAIR.after, cut: true }; on.focus = id; on.since = now; on.view = null; this.hold.lose(); this.b.stage?.leave(); return true;
+  }
+  /** That picture, as long as it lasts. */
+  stairShot(choice: SubjectChoice, now: number): { pose: CameraPose; shot: string; planned?: undefined; round?: undefined; held?: undefined } | null {
+    const on = this.staying, c = on?.climb; if (!on || !c) return null;
+    if (now >= c.until || !choice.members.includes(c.id)) { on.climb = null; on.climbed = now + STAIR.again; this.b.stage?.leave(); return null; }
+    const cut = c.cut; c.cut = false; this.b.opening = null; this.b.blank = null; this.b.staged = c.id;
+    this.b.framing = { path: 'view', id: `${choice.key}|stair|${c.pose.position.map(x => x.toFixed(1))}`, cut, key: choice.key, why: 'stay', tier: 1, souls: [c.id], move: 'still' };
+    return { pose: c.pose, shot: `${choice.label}:stair` };
+  }
   /** #10946: a scene shown plainly: from where most of its people are seen, their faces first and the speaker's most of all;
    *  never through anything. */
   plainShot(choice: SubjectChoice, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[], aspect = 16 / 9, dt = 0): { pose: CameraPose; shot: string; planned?: undefined; round?: undefined; held?: undefined } | null {
@@ -439,10 +484,10 @@ export class SceneStay {
           const out: [number, number, number] = [aim[0] + Math.cos(a) * far, aim[1] + far * .22, aim[2] + Math.sin(a) * far]; const k = Math.min(1, (this.b.rendered.reach(aim, out) - .5) / off(out, aim)), p = at3(aim, out, k);
           return k * far < 1.4 ? [] : [{ p, fov: this.of.fov, room: k >= 1 && !this.b.rendered.clear(p, .4) ? .5 : k }];
         });
-        const seen = (v: { p: V3 }) => ids.some((id, i) => this.open(v.p, heads[i]!) && !this.coveredFrom(v.p, id)), first = (v: { p: V3 }) => on.auto && ids[0] === choice.focus && this.open(v.p, heads[0]!) ? 4 : 0;
+        const seen = (v: { p: V3 }) => ids.some((id, i) => this.open(v.p, heads[i]!) && !this.coveredFrom(v.p, id)), first = (v: { p: V3 }) => on.auto && ids[0] === choice.focus && this.open(v.p, heads[0]!) ? 4 : 0, side = (v: { p: V3 }) => on.auto && at[0] && this.b.sameSide(at[0], v.p) ? 8 : 0;
         const worth = (v: { p: V3; fov: number; room: number }) => v.room * .3 + ids.reduce((sum, id, i) => sum + (i > 5 || !this.open(v.p, heads[i]) || this.coveredFrom(v.p, id) ? 0 : (turned(frame[id], v.p) > 0 ? 2 : 1) * (id === speaker ? 2 : 1)), 0);
         // (Broadcast's own scene: whom it is about first, and no view that shows none of them)
-        return all.filter(v => !on.auto || seen(v)).map((v, i) => ({ ...v, i, worth: worth(v) + first(v) })).sort((x, y) => y.worth - x.worth || x.i - y.i)[0] ?? null;
+        const shown = on.auto && this.b.onScreen ? this.b.onScreen.position as V3 : null; return all.filter(v => !on.auto || seen(v) && (!shown || off(shown, v.p) > 1.5)).map((v, i) => ({ ...v, i, worth: worth(v) + first(v) + side(v) })).sort((x, y) => y.worth - x.worth || x.i - y.i)[0] ?? null;
       });
       if (!best && !on.view) return null;
       if (best) { cut = true; on.view = { position: best.p, target: aim, fov: best.fov }; }

@@ -35,7 +35,7 @@
   "assets/bridge.js": {"files":1,"bytes":48299,"gzip":17590},
   "assets/broadcast-events.js": {"files":1,"bytes":1938,"gzip":958},
   "assets/broadcast-page.js": {"files":1,"bytes":22985,"gzip":9470},
-  "assets/broadcast-sequences.js": {"files":1,"bytes":12570,"gzip":4800},
+  "assets/broadcast-sequences.js": {"files":1,"bytes":17278,"gzip":6444},
   "assets/broadcast-views.js": {"files":1,"bytes":5514,"gzip":2654},
   "assets/BuildBar.js": {"files":1,"bytes":23003,"gzip":8512},
   "assets/building.worker.js": {"files":1,"bytes":236130,"gzip":69867},
