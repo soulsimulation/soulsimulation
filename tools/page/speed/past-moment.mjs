@@ -45,7 +45,7 @@ async function main() {
   const world = new URL(positionals[0]), out = resolve(o.out), [width, height] = o.size.split('x').map(Number), seconds = Number(o.seconds); mkdirSync(out, { recursive: true });
   const from = Date.parse(o.at) * 1000, page0 = new URL(world); page0.search = o.query; page0.hash = `t=${from}`;
   const release = await lease('past-moment'), gl = launchArgs({ gpu: 'metal' });
-  const browser = await chromium().launch({ channel: 'chromium', headless: true, args: [...new Set(['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', ...gl.args])] });
+  const browser = await chromium().launch({ ...(process.env.PAST_SHELL ? {} : { channel: 'chromium' }), headless: true, args: [...new Set(['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', ...gl.args])] });
   try {
     const renderer = await readGl(browser).catch(() => null), context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: Number(o.dpr) });
     await serveBuild(context, { world: world.href, dist: resolve(o.dist) }); await context.route(/goatcounter/, (r) => r.abort());   // a measurement is no visitor
