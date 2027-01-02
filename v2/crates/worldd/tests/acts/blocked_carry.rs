@@ -245,6 +245,18 @@ impl Clock {
         after: i64,
         owners: Option<[Id; 2]>,
     ) -> Self {
+        Self::from_entries(blocked, tick_us, seated, store, after, owners, entries())
+    }
+
+    fn from_entries(
+        blocked: bool,
+        tick_us: u64,
+        seated: bool,
+        store: Mem,
+        after: i64,
+        owners: Option<[Id; 2]>,
+        entries: Json,
+    ) -> Self {
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.gone_after = after;
         cfg.lockstep = true;
@@ -264,7 +276,7 @@ impl Clock {
             });
         }
         cfg.engine = Some((ruleset, vec![activity(CARRY, ["test:front", "test:back"])]));
-        let Json::Obj(mut kinds) = entries() else {
+        let Json::Obj(mut kinds) = entries else {
             unreachable!()
         };
         kinds.iter_mut().find(|(k, _)| k == PLANK).unwrap().1 = panel();
@@ -651,6 +663,66 @@ fn run_case_with(blocked: bool, tick_us: u64, seated: bool) -> Audit {
         "audit continues through native lowering and genuine release"
     );
     out
+}
+
+/// #9505: this crew could take a construction part, but its panel is an ordinary load.
+/// The step named after a blocked walk must lift that very panel with the same crew.
+#[test]
+fn i9505_blocked_panel_in_a_world_with_parts_lifts_again() {
+    let Json::Obj(mut kinds) = entries() else {
+        unreachable!()
+    };
+    let post = include_str!("../../../sim/src/structure/fixtures/test_post.json");
+    let rail = include_str!("../../../sim/src/structure/fixtures/test_rail.json");
+    kinds.push((
+        "mars:test_post".into(),
+        parse(&post.replace("mars:carry_activity", CARRY)).unwrap(),
+    ));
+    kinds.push(("mars:test_rail".into(), parse(rail).unwrap()));
+    let kinds = Json::Obj(kinds);
+    let structure = sim::structure::Structure::from_entries(&kinds);
+    assert!(structure.is_crew(CARRY) && structure.is_part("mars:test_rail"));
+    assert!(!structure.is_part(PLANK));
+    let mut clock = Clock::from_entries(
+        true,
+        50_000,
+        false,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        kinds,
+    );
+    let [(front, f), (back, _)] = positions();
+    let crew = panel_in_hand(&mut clock, [front, back]);
+    let mut destination = point(Vec3::new(f.x, 0, f.z - 2_000_000));
+    destination.insert(4, crew.to_value());
+    let walked = clock.ask(41, front, "eden:walk", ground(), destination);
+    clock.to(100);
+    let frame = walked
+        .try_iter()
+        .find(|f| answers::progress_of(f).is_none())
+        .expect("a terminal answer");
+    assert_eq!(answer_in(&frame).1, Err("souls:carry-blocked".into()));
+    let words = place_on_another::detail_in(&frame);
+    let show = replica::world_model::show;
+    let next = format!("next: carry lift {} {}", show(crew), show(plank()));
+    assert!(
+        words.contains("set down at ") && words.contains(&next) && !words.contains("part take"),
+        "{words}"
+    );
+    let custody = |clock: &Clock| parent(&clock.run.replay_on(fixture(true)), plank());
+    assert_eq!(custody(&clock), (Some(ground()), None));
+    let lift = clock.ask(
+        101,
+        front,
+        "carry:lift",
+        crew,
+        p(&[(1, plank().to_value())]),
+    );
+    clock.to(140);
+    terminal(&lift).expect("the advised lift succeeds without repositioning");
+    assert_eq!(custody(&clock), (Some(crew), Some(carry::SLOT)));
+    clock.run.world.stop();
 }
 
 #[test]
