@@ -147,7 +147,7 @@ export const movedOn = (r: NearRide): NearRide => ({ ...r, tried: null, bad: nul
 export const looksNow = (r: NearRide | null, now: number) => !r?.place || !!r.search || now - r.checked >= NEAR.look || now < r.checked;
 /** This picture's place by a small ride. `now`: the page's clock, `clock`: the world's (s). `turn`: which side is tried first, the other each time a ride is shown.
  *  `whole`: there is no picture to stand while the first place is looked for, so it is found on this one. */
-export function rideNear(was: NearRide | null, size: Size, way: Way, yaw: number, now: number, clock: number, staying: boolean, turn: number, see: Checks, whole = false): NearRide {
+export function rideNear(was: NearRide | null, size: Size, way: Way, yaw: number, now: number, clock: number, staying: boolean | number, turn: number, see: Checks, whole = false): NearRide {
   const travel = heading(way, was?.travel ?? null, yaw), going = goes(way), p = way.at.slice(1, 4);
   const order = (k: number) => [...FACE.map((x) => k * x), ...FACE.map((x) => -k * x), ...REST.flatMap((x) => [k * x, -k * x]), 0].map((x) => travel + Math.PI + x);
   const full = nearBy(size)!, better = (a: Found | null, b: Found | null) => !a || b && worth(b, full) > worth(a, full) + .05 ? b : a, good = (q: Found | null) => !!q && worth(q, full) - q.shows >= FREE;
@@ -162,7 +162,7 @@ export function rideNear(was: NearRide | null, size: Size, way: Way, yaw: number
   }
   const r = was, here = was.place; r.cut = false; r.travel = travel;
   const eye = r.stands ?? nearPose(p, size, here).position, from = Math.atan2(eye[2] - p[2], eye[0] - p[0]), behind = Math.atan2(Math.sin(from - travel - Math.PI), Math.cos(from - travel - Math.PI));
-  const old = staying && now - r.since >= NEAR.anew, hid = () => r.bad !== null && now - r.bad >= NEAR.bad;
+  const old = staying !== false && now - r.since >= (staying === true ? NEAR.anew : staying), hid = () => r.bad !== null && now - r.bad >= NEAR.bad;
   // (a camera that stands: the ride has gone past)
   const past = !!r.stands && now - r.since >= NEAR.shot && Math.hypot(eye[0] - p[0], eye[2] - p[2]) > here.far * NEAR.past;
   const left = () => hid() || past ? 0 : (r.tried?.ends?.at ?? Infinity) - clock;

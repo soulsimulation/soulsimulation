@@ -30,3 +30,20 @@ test('#12300: one Soul alone, idle or at work: no picture stands longer than 28 
     }
   } finally { g.location = was; performance.now = clock; }
 });
+
+test('#12300: one who rides, alone or with somebody idle elsewhere: another side by a cut within 28 s, where it is free', async () => {
+  const clock = performance.now; let now = 0; performance.now = () => now * 1000;
+  const ground = { bounds: [-900, -900, 900, 900] as [number, number, number, number], levels: [], surfaces: [], obstacles: [], links: [] }, rest = { yaw: 0, pitch: 0, roll: 0, state: {} };
+  try {
+    for (const two of [false, true]) { now = 0;
+      const ride = { id: 'boat', p: [0, 20, 0] as [number, number, number], yaw: 0 }, c = new WorldBroadcast(undefined as never, 1), of = c as unknown as { framing: { path: string; cut: boolean } | null };
+      c.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, carriers: [ride], views: [] }) as never;
+      const gaps: number[] = []; let last: number[] | null = null, at = 0, rides = 0;
+      for (; now < 200; now += .1) { ride.p = [now * 1.5, 20, 0];
+        const frame: Record<string, SampledEntity> = { a: { ...rest, p: [ride.p[0] + .12, 20, .3], activity: 'ride' } as SampledEntity }; if (two) frame.b = { ...rest, p: [300, 0, 40], activity: 'idle' } as SampledEntity;
+        const s = c.sample(frame, { a: { kind: 'human' }, b: { kind: 'human' } } as unknown as Record<string, Entity>, ground, 100 + now * 20, .05, 16 / 9, now, .1); if (!s?.pose) continue; if (of.framing?.path === 'ride') rides++;
+        const rel = s.pose.position.map((v, k) => v - ride.p[k]!); if (last && Math.hypot(...rel.map((v, k) => v - last![k]!)) > 2) { assert.ok(of.framing?.cut, `${now.toFixed(1)} s: a jump is a cut`); gaps.push(now - at); at = now; } last = rel; }
+      gaps.push(now - at); assert.ok(rides > 1000, `the ride is filmed: ${rides}`); assert.ok(Math.max(...gaps) <= 28, `${two ? 'two' : 'alone'}: ${gaps.map((g) => g.toFixed(0)).join()}`);
+    }
+  } finally { performance.now = clock; }
+});
