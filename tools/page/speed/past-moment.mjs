@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+// Where the time of a picture goes while a past moment of a world is played (#12300): the same minute of a world's history, played at real
+// speed by any built page, so that two builds can be compared on the same people doing the same things. It only reads: a visitor, no sign-in.
+//
+//   node tools/page/speed/past-moment.mjs <world url> --dist <built page> --at 2027-01-02T01:31:00Z --out <folder>
+//        [--query 'onair=1&chat=1'] [--wait 30] [--seconds 20] [--size 960x540] [--dpr 2] [--mode frames|cpu|trace] [--init <js>] [--press <key>]
+//   node tools/page/speed/past-moment.mjs --report <folder>/<name>.cpuprofile [--dist <built page>]
+//
+// --dist is a build with source maps (vite build --sourcemap). `frames` times the pictures and nothing else; `cpu` takes a profile; `trace` the main
+// thread, the graphics process and the compositor. Each writes <mode>.json with the pictures a second, and a picture of the page at the end.
+import { mkdirSync, readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { loadavg } from 'node:os';
+import { basename, join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { launchArgs } from '../../playtest/lib/platform.mjs';
+import { chromium, lease, readGl } from '../../world-launcher/deploy/ship/browser.mjs';
+import { serveBuild } from '../look-proof/serve.mjs';
+
+const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { dist: { type: 'string' }, at: { type: 'string' }, out: { type: 'string' }, query: { type: 'string', default: 'onair=1&chat=1' },
+  wait: { type: 'string', default: '30' }, seconds: { type: 'string', default: '20' }, size: { type: 'string', default: '960x540' }, dpr: { type: 'string', default: '2' }, mode: { type: 'string', default: 'frames' },
+  init: { type: 'string' }, press: { type: 'string' }, report: { type: 'string' } } });
+const rest = (ms) => new Promise((go) => setTimeout(go, ms));
+const at = (list, f) => { const s = [...list].sort((a, b) => a - b); return s.length ? +s[Math.min(s.length - 1, Math.floor(f * s.length))].toFixed(1) : null; };
+
+/** Self and inclusive time a picture by source file and function, through the build's source maps. */
+export function report(file, dist, pictures) {
+  const profile = JSON.parse(readFileSync(file, 'utf8')), require = createRequire(import.meta.url);
+  const pnpm = resolve(import.meta.dirname, '../../../node_modules/.pnpm'), { SourceMapConsumer } = require(join(pnpm, readdirSync(pnpm).find((d) => d.startsWith('source-map-js@')), 'node_modules/source-map-js'));
+  const maps = new Map(), mapOf = (url) => { if (!maps.has(url)) { const f = dist && /\/assets\/[^?]+\.js/.exec(url)?.[0], m = f && join(dist, f + '.map'); maps.set(url, m && existsSync(m) ? new SourceMapConsumer(JSON.parse(readFileSync(m, 'utf8'))) : null); } return maps.get(url); };
+  const self = new Map(); profile.samples.forEach((id, i) => self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas[i + 1] ?? 0)));
+  const byId = new Map(profile.nodes.map((n) => [n.id, n])), name = new Map(), files = new Map(), fns = new Map(), inc = new Map(), add = (m, k, v) => m.set(k, (m.get(k) ?? 0) + v);
+  for (const n of profile.nodes) { const f = n.callFrame, c = f.url && mapOf(f.url), p = c?.originalPositionFor({ line: f.lineNumber + 1, column: f.columnNumber });
+    const src = p?.source ? p.source.replace(/^.*?((?:src|packages|node_modules)\/)/, '$1').replace(/^node_modules\/\.pnpm\/[^/]+\//, '') : f.url ? basename(f.url.split('?')[0]) : '(browser)';
+    name.set(n.id, [src, `${src} ${(p?.source && p.name) || f.functionName || '(anonymous)'}${p?.source ? ':' + p.line : ''}`]); }
+  for (const [id, us] of self) { const [f, k] = name.get(id); add(files, f === '(browser)' ? k : f, us); add(fns, k, us); }
+  const walk = (id, on) => { const n = byId.get(id), k = name.get(id)[1], fresh = !on.has(k); if (fresh) on.add(k); let t = self.get(id) ?? 0; for (const c of n.children ?? []) t += walk(c, on); if (fresh) { on.delete(k); add(inc, k, t); } return t; };
+  walk(profile.nodes[0].id, new Set());
+  const say = (m, n) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${(v / 1000 / pictures).toFixed(2).padStart(7)}  ${k}`).join('\n');
+  return `ms a picture, ${pictures} pictures\n-- self, by file\n${say(files, 45)}\n-- self, by function\n${say(fns, 60)}\n-- with what it calls\n${say(inc, 130)}\n`;
+}
+
+async function main() {
+  if (o.report) { const beside = JSON.parse(readFileSync(o.report.replace(/\.cpuprofile$/, '.json'), 'utf8')); console.log(report(o.report, o.dist, beside.pictures)); return; }
+  const world = new URL(positionals[0]), out = resolve(o.out), [width, height] = o.size.split('x').map(Number), seconds = Number(o.seconds); mkdirSync(out, { recursive: true });
+  const from = Date.parse(o.at) * 1000, page0 = new URL(world); page0.search = o.query; page0.hash = `t=${from}`;
+  const release = await lease('past-moment'), gl = launchArgs({ gpu: 'metal' });
+  const browser = await chromium().launch({ channel: 'chromium', headless: true, args: [...new Set(['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', ...gl.args])] });
+  try {
+    const renderer = await readGl(browser).catch(() => null), context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: Number(o.dpr) });
+    await serveBuild(context, { world: world.href, dist: resolve(o.dist) }); await context.route(/goatcounter/, (r) => r.abort());   // a measurement is no visitor
+    if (o.init) await context.addInitScript(o.init);
+    const page = await context.newPage(), cdp = await context.newCDPSession(page), errors = []; page.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
+    await page.goto(page0.href, { waitUntil: 'domcontentloaded', timeout: 120_000 });
+    const t0 = Date.now(); let shown = null;   // the moment stands on the screen and has begun to play
+    while (Date.now() - t0 < 180_000) { shown = await page.evaluate(() => { const s = window.__soulsLive, card = document.querySelector('.viewer-arrival,.world-initial-loading'); return { tick: typeof s?.tick === 'number' ? s.tick : s?.drawn ?? null, card: !!card && card.getAttribute('data-done') !== 'true', keys: s ? Object.keys(s).slice(0, 30) : null }; }).catch(() => null); if (shown?.keys && !shown.card) break; await rest(250); }
+    if (o.press) for (const k of o.press.split(',')) { await page.keyboard.press(k); await rest(300); }
+    await rest(Number(o.wait) * 1000);
+    await page.screenshot({ path: join(out, `${o.mode}-before.jpg`), type: 'jpeg', quality: 70 }); await rest(1500);
+    await page.evaluate(() => { const f = window.__pictures = []; const next = (t) => { f.push(t); requestAnimationFrame(next); }; requestAnimationFrame(next); });
+    let trace = null;
+    if (o.mode === 'cpu') { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start'); }
+    if (o.mode === 'trace') trace = await browser.startTracing(page, { categories: ['devtools.timeline', 'toplevel', 'gpu', 'viz', 'disabled-by-default-devtools.timeline', 'blink.user_timing'] });
+    void trace; await page.evaluate(() => { window.__pictures.length = 0; }); await rest(seconds * 1000);
+    const times = await page.evaluate(() => [...window.__pictures]);
+    if (o.mode === 'cpu') writeFileSync(join(out, 'cpu.cpuprofile'), JSON.stringify((await cdp.send('Profiler.stop')).profile));
+    if (o.mode === 'trace') writeFileSync(join(out, 'trace.trace.json'), await browser.stopTracing());
+    await page.screenshot({ path: join(out, `${o.mode}-after.jpg`), type: 'jpeg', quality: 70 });
+    const gaps = times.slice(1).map((t, i) => t - times[i]), state = await page.evaluate(() => ({ quality: window.__soulsQuality, canvas: (() => { const c = document.querySelector('canvas'); return c && [c.width, c.height, c.dataset.cameraShot]; })(), pill: [...document.querySelectorAll('.ok b, .ok')].map((e) => e.textContent).slice(0, 2), live: JSON.parse(JSON.stringify(window.__soulsLive ?? null)) }));
+    const result = { mode: o.mode, dist: basename(resolve(o.dist)), at: o.at, query: o.query, press: o.press ?? null, seconds, pictures: gaps.length, aSecond: +(gaps.length / ((times.at(-1) - times[0]) / 1000)).toFixed(1), gapMs: { p50: at(gaps, 0.5), p90: at(gaps, 0.9), p99: at(gaps, 0.99), max: at(gaps, 1) }, renderer, load: loadavg()[0].toFixed(1), errors, arrivedMs: Date.now() - t0, state };
+    writeFileSync(join(out, `${o.mode}.json`), JSON.stringify(result, null, 1)); console.log(JSON.stringify(result).slice(0, 1500));
+    if (o.mode === 'cpu') writeFileSync(join(out, 'cpu.txt'), report(join(out, 'cpu.cpuprofile'), resolve(o.dist), gaps.length));
+  } finally { await browser.close(); release?.(); }
+}
+await main();
