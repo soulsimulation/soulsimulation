@@ -1415,6 +1415,10 @@ impl Staged {
                 handover: Arc::clone(&handover),
                 checkpoints: self.dir.join("checkpoints"),
                 waits: std::time::Duration::ZERO,
+                room: Room {
+                    to_begin: staged_room,
+                    to_go_on: staged_room,
+                },
                 end: self.parts.len() as u64,
                 header: self.header.clone(),
                 closed: Default::default(),
@@ -1894,6 +1898,72 @@ fn i12168_the_latest_minutes_are_there_soon_after_a_start() {
     let (again, ended) = work.ends();
     ended.unwrap();
     // (Of the private archive, the stop closed an object early: its records lie in other objects, as after any stop.)
+    for (key, bytes) in world.history(all) {
+        let got = again.store.get(&key).unwrap().map(|o| o.bytes);
+        assert!(key.starts_with("archive/") || got == Some(bytes), "{key}");
+    }
+    let _ = std::fs::remove_dir_all(&world.dir);
+}
+
+/// The memory a [`Staged`] world's limits leave, bytes.
+static STAGED_ROOM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+fn staged_room() -> Option<u64> {
+    Some(STAGED_ROOM.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+/// #12168: a copied world of Eden's size was ended by its memory limit half a minute after its start, by what makes the
+/// latest minutes. Where the limit leaves no room for that it isn't begun, and it ends where the room gets short; the
+/// history is the same in the end.
+#[test]
+#[allow(clippy::disallowed_methods)] // It waits for other threads.
+fn i12168_the_latest_minutes_take_only_the_memory_that_is_left() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+    let world = Staged::new("archiver-latest-room", false);
+    let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+    let at = world.dir.join("w/history/bundles/00000000/index");
+    let named = || {
+        let ix = replica::history::DayIndex::read(&std::fs::read(&at).unwrap()).unwrap();
+        ix.bundles.len()
+    };
+    let (all, saved) = (world.parts.len(), world.parts.len() * 2 / 3);
+    let mut first = world.at_work(&s, "w");
+    for (n, p) in world.parts.iter().enumerate().take(saved) {
+        first.off.take(n as u64, p, false);
+    }
+    first.ends().1.unwrap();
+    let was = named();
+    world.checkpoint(saved / 2);
+    world.checkpoint(saved);
+
+    // No room: after as many parts as the row above gives it, nothing new is there.
+    STAGED_ROOM.store(0, SeqCst);
+    let mut work = world.at_work(&s, "w");
+    let few = all / 9;
+    for (n, p) in world.parts.iter().enumerate().take(few) {
+        work.off.take(n as u64, p, false);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(named(), was, "an edge began without room");
+    // Room: it begins by itself.
+    STAGED_ROOM.store(u64::MAX, SeqCst);
+    let mut taken = few;
+    while taken < saved && named() <= was + 2 {
+        work.off.take(taken as u64, &world.parts[taken], false);
+        taken += 1;
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(named() > was + 2, "after {taken} of {all} parts");
+    // Short again: it ends, and the archiver goes on to the end that a world that never stopped comes to.
+    STAGED_ROOM.store(FLOOR - 1, SeqCst);
+    for (n, p) in world.parts.iter().enumerate().skip(taken) {
+        work.off.take(n as u64, p, false);
+    }
+    work.off.handover.handed_to(540_000_000);
+    let (again, ended) = work.ends();
+    ended.unwrap();
+    STAGED_ROOM.store(u64::MAX, SeqCst);
     for (key, bytes) in world.history(all) {
         let got = again.store.get(&key).unwrap().map(|o| o.bytes);
         assert!(key.starts_with("archive/") || got == Some(bytes), "{key}");
