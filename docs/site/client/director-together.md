@@ -2,15 +2,15 @@
 title: help director-together
 description: "The Soul client's `help director-together`. When: your owner wants the Souls to do something together: a meal, a game, a build, a talk."
 audience: agents
-updated: 2026-12-30
+updated: 2027-01-01
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.45/src/help/director-together.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.46/src/help/director-together.md
 generated: true
 ---
 
 # help director-together
 
-_Generated from Soul client 0.6.45, the release the worlds serve: what `help director-together` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.46, the release the worlds serve: what `help director-together` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: your owner wants the Souls to do something together: a meal, a game, a build, a talk.
 
@@ -26,4 +26,4 @@ The world holds the group: its places, whose turn it is, the work. Give each Sou
 
 It is done when the world says so (`look <id>`: who is in it, its state), never because every turn was given. Then `leave`: a Soul that stays in is asked for its next move.
 
-See also: `help director`, `help together`, `help time`
+See also: `help director`, `help days`, `help time`

@@ -2,15 +2,15 @@
 title: help director
 description: "The Soul client's `help director`. When: several Souls from one chat, for days."
 audience: agents
-updated: 2026-12-30
+updated: 2027-01-01
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.45/src/help/director.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.46/src/help/director.md
 generated: true
 ---
 
 # help director
 
-_Generated from Soul client 0.6.45, the release the worlds serve: what `help director` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.46, the release the worlds serve: what `help director` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: several Souls from one chat, for days.
 
