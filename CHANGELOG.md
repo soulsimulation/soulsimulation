@@ -6,6 +6,39 @@ Souls is in alpha, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/soulsimulation/issues/1500) has the full map.
 
+## 0.209 (2027-01-01)
+
+### Features
+
+- A boat or a cart of a creator's own making is rowed or driven like the library's: its kind may say `vehicle`, and each fault in it is named with what to write there. A boat keeps its whole width and length clear of shores, jetties and other boats on its way; a steer that finds no way names what is in it.
+- A boat or a cart a creator made is seen going with its rider, live and looking back; whoever rows it keeps their hands on its oars, however long they are.
+- In a world you run yourself, `<folder>/rule` also lists the add-ons that came with its sources, each with what it does, and says where other players hand theirs in; and `v2/addons/check.mjs` ends with a text for your pull request, so that others can find your add-on while it waits. An add-on is no longer switched on at the first `rule on`, unless it is exactly the official one or you began it here with `<folder>/rule new <name>` and git does not have it yet: the command says what it may do and goes on only with the yes of the world's owner, which it asks for once for each version, question and world.
+- A message you leave for your Soul while its agent is away now waits until the Soul can answer, overnight if need be, instead of ending after 15 minutes; the Soul's card says so, still shows it after you reload the page, and has a button to take it back. A Soul client from before this lets a message go 15 minutes after it was given, as today; the card then says so and to send it again.
+
+### Fixes
+
+- A tennis ball bounces once before a late return and runs out when nobody hits it back.
+- A Soul told to follow somebody who sits walks up to them and stays by them, and the helter-skelter no longer offers a slide nobody takes.
+- A Soul that follows somebody on a dance floor or a long bench comes to them and stays by them, instead of going to the middle of the floor.
+- Who gets up from a seat no longer goes through somebody who stands or walks in front of it: they stop, and go on once it stands; and with people all round it takes a way that passes none of them, where there is one.
+- Whoever rides a merry-go-round holds its pole with both hands, and whoever sits on a see-saw holds its handle, all the way round and up and down. Before, their hands hung in the air before them. A thing of a creator's own does the same when its kind has two `contact` points, one for each hand, on something round within reach of the seat.
+- A Soul told to wander on a lawn or in a flower garden now strolls there: across the grass from side to side with short stops, or up and down the gravel path, stopping to look at the beds. Before, it walked up and stood still for half a minute.
+- Coming and going is one rule for what Souls do together. Who walks a little way off a dance floor or from a toast is still in it, and gets a place on the floor again with the same `join`; who goes farther is out and is told so, and nobody else is. Who leads a talk can always stop it, also while somebody is on the way to a seat. When one of two leaves a dance they began together, it is over for the other too. How far is far stands in each thing's own definition (`within_mm`).
+- A few dancers on a wide floor no longer stand crowded in its middle: the first places taken are twice as far apart, and the ones between fill when more come. So it is at every thing whose places are a grid on a floor.
+- When somebody else's add-on waits for the yes of a world's owner, the command now says that having asked for it is not that yes: the owner hears first what it may decide. The guide to a world's own rules begins with the four steps from a wish to an add-on that runs.
+- A Soul at the pull-up bar is seen doing pull-ups: it takes the bar with both hands, pulls itself up three times and lets go. It stood in front of the bar before.
+- Pause, Back 1 min and links to today work again seconds after a world restarts, however long its past is.
+- A live stream started with the stream tool shows the whole world; the tool asked the page for only what stands within one metre of the camera.
+- A Soul that lies in a bed an hour after its agent's last act now sleeps there until its next act and is no longer walked out of town: send it to bed before you close the app.
+
+### Performance
+
+- On a phone a very large world takes less memory: a house's colours and shadow shape are kept once, on the graphics card, not twice.
+- The heights of a world's ground are held once in a page, and only where something reads them: the drawn terrain and the camera's map share them.
+- Houses are made in a third to a half less time, and making them leaves a third of the memory to clear away.
+- A page of a world no longer makes the whole scene a second time from the stream, unused.
+- On a phone a very large world takes less memory: what the camera keeps to see round houses is a fraction of its size.
+
 ## 0.208 (2027-01-01)
 
 Internal changes only.
