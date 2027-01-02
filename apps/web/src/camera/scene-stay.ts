@@ -22,7 +22,7 @@ import type { RoomPlans, Vantage } from './interior.ts';
 
 /** #10946: how often the scenes are worked out (s) while the page shows their line, and while the viewer stays on one; how
  *  long the picture may hold before the scene stayed on is shown plainly, and how long it is shown so. */
-const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, TURN = 10, SETTLED = 4, OPENING = 8, ELSEWHERE = 20, LEVEL = 1.8, FAST = 3.5, SLOWER = 2.5, WAY_WAIT = 2.5, SLOW = 2;
+const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, TURN = 10, SETTLED = 4, OPENING = 8, ELSEWHERE = 20, LEVEL = 1.8, ANGLE = 23, ANGLE_WAIT = 2, FAST = 3.5, SLOWER = 2.5, WAY_WAIT = 2.5, SLOW = 2;
 /** In a room: how often the picture is judged (s; `SLOW` on a page that does not keep time), how long it may be worse before
  *  another place is looked for, and the lens (degrees tall), from the closest to the widest. */
 const JUDGED = 1, WORSE = 3, LENS = [30, 62] as const;
@@ -90,7 +90,7 @@ export class SceneStay {
   scenesAt = -Infinity;
   /** Where the scene on screen is, or the last one was. */
   private place: V3 | null = null;
-  staying: { /** The picture of somebody on a stair, until when, and from when another may be looked for. */ climb: { pose: CameraPose; id: string; until: number; cut: boolean } | null; climbed: number; /** Until when it is of one who spoke beside what goes on (s). */ aside: number; /** Until when its opening picture is a wide one (s): it began somewhere else. */ opens: number; /** Broadcast's own choice (one-scene.ts), not the viewer's: the planner cuts as it does for any scene. */ auto: boolean; id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
+  staying: { /** The picture of somebody on a stair, until when, and from when another may be looked for. */ climb: { pose: CameraPose; id: string; until: number; cut: boolean } | null; climbed: number; /** Since when the camera is on this scene. */ from: number; /** Until when it is of one who spoke beside what goes on (s). */ aside: number; /** Until when its opening picture is a wide one (s): it began somewhere else. */ opens: number; /** Broadcast's own choice (one-scene.ts), not the viewer's: the planner cuts as it does for any scene. */ auto: boolean; id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
     /** Since when it is shown plainly; the planner's own shot came soon after; how long each of its Souls was the one shown, s. */
     plainAt: number; settled: boolean; /** When a plain view was last looked for; another one is wanted; since when it is bad. */ sought: number; again: boolean; badAt: number | null; room: Place | null; search: Search | null; /** No place in their room: asked again then. */ roomless: number; seen: Map<string, number>; /** When the planner was last asked for another framing of them. */ anew: number;
     /** The Soul shown, where it was a frame ago, and how fast it goes, m/s. */ went?: { id: string; p: number[]; v: number; fast: boolean } } | null = null;
@@ -114,6 +114,14 @@ export class SceneStay {
   /** Whether the plain view is due a try before the planner's; whether the planner is asked for another framing of the same
    *  people (their shot has stood its longest); whether the picture has waited long enough, and is a plain view now. */
   plainly(now: number): boolean { return !!this.staying && now - this.staying.plainAt >= PLAIN_TRIES; }
+  /** Broadcast's own scene may last, a picture of it not: after ANGLE s without a cut another place is asked of the planner, and where it has none ANGLE_WAIT s on
+   *  the plain view is from elsewhere. */
+  angleDue(now: number): boolean {
+    const on = this.staying; if (!on?.auto) return false;
+    const old = now - Math.max(this.b.cutClock, on.from); if (old < ANGLE || now - on.anew < ANGLE_WAIT) return false;
+    if (old >= ANGLE + ANGLE_WAIT && !on.climb) { on.plain = now + PLAIN_HOLD; on.plainAt = -Infinity; on.tried = 0; if (on.view) on.again = true; on.sought = -Infinity; }
+    on.anew = now; return true;
+  }
   stoodLong(now: number): boolean { const on = this.staying; if (!on || on.auto || this.hold.age(now) < HOLD.long || now - on.anew < HOLD.quiet) return false; on.anew = now; return true; }
   waited(seconds: number, now: number): boolean { const on = this.staying; if (!on || seconds < STAY_WAIT) return false; on.plain = now + PLAIN_HOLD; on.plainAt = now; return true; }
   /** The picture on its way to the screen: while the viewer stays, its shots last longer and change calmly (a ride's shot is one
@@ -200,7 +208,7 @@ export class SceneStay {
     if (!on) {
       // a press (or the scene its people joined): the picture goes there at once, whatever was cut to a moment ago
       if (came && !auto) { this.b.stage?.leave(); this.b.cutClock = -Infinity; this.b.blank = null; this.b.refused = null; this.b.round = null; this.b.tracker.reset(); }
-      on = this.staying = { climb: null, climbed: -Infinity, auto, id: 'scene:' + id, focus: auto && this.b.subject !== null && here.includes(this.b.subject) ? this.b.subject : here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, sought: -Infinity, again: false, badAt: null, room: null, search: null, roomless: -Infinity, seen: new Map(), anew: -Infinity, aside: -Infinity,
+      on = this.staying = { climb: null, climbed: -Infinity, from: now, auto, id: 'scene:' + id, focus: auto && this.b.subject !== null && here.includes(this.b.subject) ? this.b.subject : here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, sought: -Infinity, again: false, badAt: null, room: null, search: null, roomless: -Infinity, seen: new Map(), anew: -Infinity, aside: -Infinity,
         opens: auto && !(this.place ? off(this.place, scene.place as V3) < ELSEWHERE : this.b.subject !== null && here.includes(this.b.subject)) ? now + OPENING : -Infinity };
     }
     this.place = [...scene.place] as unknown as V3;
@@ -475,7 +483,7 @@ export class SceneStay {
         const seen = (v: { p: V3 }) => ids.some((id, i) => this.open(v.p, heads[i]!) && !this.coveredFrom(v.p, id)), first = (v: { p: V3 }) => on.auto && ids[0] === choice.focus && this.open(v.p, heads[0]!) ? 4 : 0;
         const worth = (v: { p: V3; fov: number; room: number }) => v.room * .3 + ids.reduce((sum, id, i) => sum + (i > 5 || !this.open(v.p, heads[i]) || this.coveredFrom(v.p, id) ? 0 : (turned(frame[id], v.p) > 0 ? 2 : 1) * (id === speaker ? 2 : 1)), 0);
         // (Broadcast's own scene: whom it is about first, and no view that shows none of them)
-        return all.filter(v => !on.auto || seen(v)).map((v, i) => ({ ...v, i, worth: worth(v) + first(v) })).sort((x, y) => y.worth - x.worth || x.i - y.i)[0] ?? null;
+        const shown = on.auto && this.b.onScreen ? this.b.onScreen.position as V3 : null; return all.filter(v => !on.auto || seen(v) && (!shown || off(shown, v.p) > 1.5)).map((v, i) => ({ ...v, i, worth: worth(v) + first(v) })).sort((x, y) => y.worth - x.worth || x.i - y.i)[0] ?? null;
       });
       if (!best && !on.view) return null;
       if (best) { cut = true; on.view = { position: best.p, target: aim, fov: best.fov }; }

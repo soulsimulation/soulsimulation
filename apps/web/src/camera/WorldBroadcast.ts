@@ -690,7 +690,8 @@ export class WorldBroadcast {
     const own = this.stay?.staying?.auto ? this.stay.staying : null;
     if (own && this.choice?.kind === 'subjects' && emptyMode() !== 'keep') { const of = this.choice.members;
       if (this.bad.update(now, own.id, !!why || !framing.souls.some(x => of.includes(x)))) { broadcastLog('given-up', `${own.id} ${why ?? 'none'}`); this.stay!.giveUp(now); this.empty.reset(); return; } }
-    if (!this.empty.update(now, framing.key, why, !!own) && !soon || emptyMode() === 'keep' || own && now - this.cutClock < EMPTY.stands) return;
+    if (!this.empty.update(now, framing.key, why, !!own) && !soon || emptyMode() === 'keep' || own && now - this.cutClock < (why === 'gone' && this.quick.filter(t => t <= now && now - t < EMPTY.within).length < EMPTY.often ? EMPTY.blank : EMPTY.stands)) return;
+    if (own && now - this.cutClock < EMPTY.stands) this.quick = [...this.quick.slice(-3), now];
     const key = this.choice?.key;
     if (!key) return;
     // (#12140: nothing to see in the picture that goes on while a ride is waited for: the wait is over, the ride is not refused for it)
@@ -707,6 +708,8 @@ export class WorldBroadcast {
     this.picker.reject(key, now, true); if (why === 'none') this.picker.restViews(now); this.lastPick = -Infinity; this.refused = key; this.stage?.leave(); this.empty.reset();
   }
   /** Riders no picture showed, and until when they are not looked for again: SHUT_ONCE, SHUT when it was so a short while ago too. */
+  /** When a picture of the scene followed was left before its `stands` s. */
+  private quick: number[] = [];
   private climbs: { id: string; x: number; y: number; z: number; at: number; fast: boolean } | null = null;
   private shut = new Map<string, number>(); private unseenAt = new Map<string, number>();
   private lost(id: string, now: number): void { this.shut.set(id, now + (now - (this.unseenAt.get(id) ?? -Infinity) < 2 * SHUT ? SHUT : SHUT_ONCE)); this.unseenAt.set(id, now); }
@@ -893,6 +896,8 @@ export class WorldBroadcast {
       // (#10939: a shot that goes on from another framing is begun again on the stage as a return, which opens on one)
       // (#10946: and one stayed on that has stood its longest, with nothing new from the planner)
       if (scenes?.stoodLong(wallSeconds)) this.begunAnew = false;
+      // (#12300: nor does one picture of the scene Broadcast follows stand for ever)
+      if (scenes?.angleDue(wallSeconds)) { this.begunAnew = false; const was = this.rundownHeld(), p = view?.position; if (p && was?.path === 'planner') for (const id of new Set([choice.focus, ...was.souls])) this.stage.screen(id, [p[0], p[1], p[2]], wallSeconds + EMPTY.rest / 2); }
       // (#10945: another side is another place, for everybody in the picture)
       if (this.picker.turns !== this.turnsSeen) { this.turnsSeen = this.picker.turns; this.begunAnew = false; const p = view?.position; if (p && this.framing?.path === 'planner') for (const id of new Set([choice.focus, ...this.framing.souls ?? []])) this.stage.screen(id, [p[0], p[1], p[2]], wallSeconds + EMPTY.rest / 2); }
       const anew = on() ? on()!.anew > -Infinity : this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice;
@@ -923,6 +928,8 @@ export class WorldBroadcast {
         if (why === 'hidden' && n) { broadcastLog('shut', choice.key); this.lost(focus, wallSeconds); out = 'reject'; break; }
         broadcastLog('blocked', choice.key); was = [q.eye[0], q.eye[1], q.eye[2]]; this.stage.screen(choice.focus, was, wallSeconds + EMPTY.rest); this.stage.leave(); out = film();
       }
+      // (#12300: refused right after a cut: the picture that has just come stands first)
+      if (out === 'reject' && on()?.auto && this.onScreen && this.rundownHeld()?.key === choice.key && wallSeconds - this.cutClock < EMPTY.stands) { this.lastTick = tick; this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:refused`, held: true as const }; }
       if (out === 'reject' && on()) { broadcastLog('reject', choice.key); scenes!.elsewhere(wallSeconds); }
       // (#10945: still busy: from another side, as `picker.turns` says in the next frame)
       // (and from this place none of those in the picture for a while, whoever of them comes next)
