@@ -30,7 +30,7 @@ export function report(file, dist, pictures) {
   const maps = new Map(), mapOf = (url) => { if (!maps.has(url)) { const f = dist && /\/assets\/[^?]+\.js/.exec(url)?.[0], m = f && join(dist, f + '.map'); maps.set(url, m && existsSync(m) ? new SourceMapConsumer(JSON.parse(readFileSync(m, 'utf8'))) : null); } return maps.get(url); };
   const self = new Map(); profile.samples.forEach((id, i) => self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas[i + 1] ?? 0)));
   const byId = new Map(profile.nodes.map((n) => [n.id, n])), name = new Map(), files = new Map(), fns = new Map(), inc = new Map(), add = (m, k, v) => m.set(k, (m.get(k) ?? 0) + v);
-  for (const n of profile.nodes) { const f = n.callFrame, c = f.url && mapOf(f.url), p = c?.originalPositionFor({ line: f.lineNumber + 1, column: f.columnNumber });
+  for (const n of profile.nodes) { const f = n.callFrame, c = f.url ? mapOf(f.url) : null, p = c?.originalPositionFor({ line: f.lineNumber + 1, column: f.columnNumber });
     const src = p?.source ? p.source.replace(/^.*?((?:src|packages|node_modules)\/)/, '$1').replace(/^node_modules\/\.pnpm\/[^/]+\//, '') : f.url ? basename(f.url.split('?')[0]) : '(browser)';
     name.set(n.id, [src, `${src} ${(p?.source && p.name) || f.functionName || '(anonymous)'}${p?.source ? ':' + p.line : ''}`]); }
   for (const [id, us] of self) { const [f, k] = name.get(id); add(files, f === '(browser)' ? k : f, us); add(fns, k, us); }
@@ -57,17 +57,17 @@ async function main() {
     if (o.press) for (const k of o.press.split(',')) { await page.keyboard.press(k); await rest(300); }
     await rest(Number(o.wait) * 1000);
     await page.screenshot({ path: join(out, `${o.mode}-before.jpg`), type: 'jpeg', quality: 70 }); await rest(1500);
-    await page.evaluate(() => { const f = window.__pictures = []; const next = (t) => { f.push(t); requestAnimationFrame(next); }; requestAnimationFrame(next); });
+    await page.evaluate(() => { const f = window.__pictures = []; window.__long = []; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__long.push([Math.round(e.startTime), Math.round(e.duration)]); }).observe({ type: 'longtask' }); const next = (t) => { f.push(t); requestAnimationFrame(next); }; requestAnimationFrame(next); });
     let trace = null;
     if (o.mode === 'cpu') { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start'); }
     if (o.mode === 'trace') trace = await browser.startTracing(page, { categories: ['devtools.timeline', 'toplevel', 'gpu', 'viz', 'disabled-by-default-devtools.timeline', 'blink.user_timing'] });
-    void trace; await page.evaluate(() => { window.__pictures.length = 0; }); await rest(seconds * 1000);
-    const times = await page.evaluate(() => [...window.__pictures]);
+    void trace; await page.evaluate(() => { window.__pictures.length = window.__long.length = 0; }); await rest(seconds * 1000);
+    const [times, long] = await page.evaluate(() => [[...window.__pictures], window.__long.map((x) => x[1])]);
     if (o.mode === 'cpu') writeFileSync(join(out, 'cpu.cpuprofile'), JSON.stringify((await cdp.send('Profiler.stop')).profile));
     if (o.mode === 'trace') writeFileSync(join(out, 'trace.trace.json'), await browser.stopTracing());
     await page.screenshot({ path: join(out, `${o.mode}-after.jpg`), type: 'jpeg', quality: 70 });
     const gaps = times.slice(1).map((t, i) => t - times[i]), state = await page.evaluate(() => ({ quality: window.__soulsQuality, canvas: (() => { const c = document.querySelector('canvas'); return c && [c.width, c.height, c.dataset.cameraShot]; })(), pill: [...document.querySelectorAll('.ok b, .ok')].map((e) => e.textContent).slice(0, 2), live: JSON.parse(JSON.stringify(window.__soulsLive ?? null)) }));
-    const result = { mode: o.mode, dist: basename(resolve(o.dist)), at: o.at, query: o.query, press: o.press ?? null, seconds, pictures: gaps.length, aSecond: +(gaps.length / ((times.at(-1) - times[0]) / 1000)).toFixed(1), gapMs: { p50: at(gaps, 0.5), p90: at(gaps, 0.9), p99: at(gaps, 0.99), max: at(gaps, 1) }, renderer, load: loadavg()[0].toFixed(1), errors, arrivedMs: Date.now() - t0, state };
+    const result = { mode: o.mode, dist: basename(resolve(o.dist)), at: o.at, query: o.query, press: o.press ?? null, seconds, pictures: gaps.length, aSecond: +(gaps.length / ((times.at(-1) - times[0]) / 1000)).toFixed(1), gapMs: { p50: at(gaps, 0.5), p90: at(gaps, 0.9), p99: at(gaps, 0.99), max: at(gaps, 1) }, longTasks: { over50ms: long.length, longest: long.sort((a, b) => b - a).slice(0, 5) }, renderer, load: loadavg()[0].toFixed(1), errors, arrivedMs: Date.now() - t0, state };
     writeFileSync(join(out, `${o.mode}.json`), JSON.stringify(result, null, 1)); console.log(JSON.stringify(result).slice(0, 1500));
     if (o.mode === 'cpu') writeFileSync(join(out, 'cpu.txt'), report(join(out, 'cpu.cpuprofile'), resolve(o.dist), gaps.length));
   } finally { await browser.close(); release?.(); }
