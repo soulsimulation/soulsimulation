@@ -1937,6 +1937,32 @@ fn i12168_the_latest_minutes_take_only_the_memory_that_is_left() {
     world.checkpoint(saved / 2);
     world.checkpoint(saved);
 
+    // One that has begun lets go as soon as the room is short, and doesn't follow on.
+    let short = Latest {
+        log: world.dir.join("log"),
+        handover: Handover::new(Staged::WINDOW),
+        checkpoints: world.dir.join("checkpoints"),
+        waits: std::time::Duration::ZERO,
+        room: Room {
+            to_begin: || None,
+            to_go_on: || Some(FLOOR - 1),
+        },
+        end: all as u64,
+        header: world.header.clone(),
+        closed: Default::default(),
+        kept: None,
+        text: None,
+    };
+    let found = archive::live::Found {
+        newest: i64::MAX,
+        base: None,
+    };
+    let said = short.starts(found).expect("a checkpoint");
+    let from = std::time::Instant::now();
+    while said.recv().is_ok() {
+        assert!(from.elapsed().as_secs() < 5, "it goes on without room");
+    }
+
     // No room: after as many parts as the row above gives it, nothing new is there.
     STAGED_ROOM.store(0, SeqCst);
     let mut work = world.at_work(&s, "w");
