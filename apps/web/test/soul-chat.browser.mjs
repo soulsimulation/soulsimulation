@@ -40,9 +40,12 @@ try{
  await page.evaluate(()=>window.__say('s_kit','The bread is out of the oven.','s_oona'));
  await page.getByText('The bread is out of the oven.').first().waitFor();await page.locator('.subtitles p').waitFor();
  assert.equal(await colour(page,'.chat-group h3 bdi'),await colour(page,'.subtitles b'),'one colour for a speaker, beside the picture and on it');
+ const names=()=>page.locator('.chat-here bdi').evaluateAll(all=>Object.fromEntries(all.map(e=>[e.textContent,getComputedStyle(e).color]))),first=await names();
  // who is there as the page opens is no news; who comes later, and stays, is
  await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+16_000;window.__comes('s_ada');});await page.locator('.chat-came').waitFor({timeout:30_000});
  assert.match(await page.locator('.chat-came').innerText(),/Ada came to the world/);assert.equal(await page.locator('.chat-came').count(),1);
+ await page.evaluate(()=>{window.__say('s_ada','Is there butter as well?','s_kit');window.__say('s_oona','There is, and honey.','s_ada');});await page.locator('.chat-group',{hasText:'and honey'}).waitFor();
+ const later=await names();for(const n in first)assert.equal(later[n],first[n],n+' keeps the colour they had');assert.equal(new Set(Object.values(later)).size,3,'and nobody shares one');
  await page.screenshot({path:run+'/1-chat.png'});
  await page.locator('.chat-group h3 button').first().click();assert.equal(await last(page),'follow s_kit');
  await back(page).waitFor();await page.waitForTimeout(1500);assert.equal(await last(page),'follow s_kit','it stays there');

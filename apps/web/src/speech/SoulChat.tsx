@@ -1,6 +1,5 @@
 import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type CSSProperties,type ReactNode} from 'react';
 import {requestBroadcast} from '../souls/follow-soul-request.ts';
-import {COLOURS,soulColours} from '../souls/soul-colours.ts';
 import {loadAlone} from '../start/quietly.ts';
 import {buildNodes} from '../v2-engine/creator-build.ts';
 import type {NodeRec} from '../v2-engine/source/source.ts';
@@ -32,12 +31,6 @@ export function ChatButtons(){
   <button type="button" className="navbar-menu-trigger chat-open" aria-label="Soul chat" title={v.open?'Close Soul chat':'Soul chat: what everyone says aloud'} aria-pressed={v.open} onClick={()=>openChat(!v.open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7.5L7 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/><path d="M7.5 9.2h9M7.5 12.7h5.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg></button>
   <button type="button" className="navbar-menu-trigger chat-watch" aria-label="Watch" title="Watch: only the world and its chat" onClick={()=>watchCalmly(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.6"/><path d="M10 9v6l5-3z" fill="currentColor"/></svg></button>
  </span>;
-}
-
-/** The last eight to talk each have a colour of their own, so neighbours in the chat never share one, however many Souls there are. The
- *  subtitles beside it take the same. `ids`: newest first. */
-export function chatColours(ids:readonly string[]):ReadonlyMap<string,string>{
- const out=new Map(ids.map(id=>[id,soulColours.liked(id)]));for(const [id,c] of soulColours.of(ids.slice(0,COLOURS.length),'soul chat'))out.set(id,c);return out;
 }
 
 /** Everything said aloud in the world, beside the picture; on a phone over its lower part. */
@@ -81,8 +74,8 @@ export function SoulChat({log,version,tick,colours,worldName,handle,poseOf,entit
   <aside className={`soul-chat${air?' air':''}`} aria-label="Soul chat" onMouseDown={e=>{if((e.target as HTMLElement).closest('.chat-way,button'))e.preventDefault();}}>
    <header className="chat-head"><b>Soul chat</b><span>{worldName}</span>{!air&&<button type="button" className="chat-talk" aria-pressed={talk} title={talk?'Show what Souls do, too':'Only what is said'} onClick={()=>talkOnly(!talk)}>Talk only</button>}{!air&&<button type="button" className="chat-close" aria-label="Close Soul chat" title="Close" onClick={()=>{if(calm)watchCalmly(false);openChat(false);}}>×</button>}</header>
    <div className="chat-list" ref={list} onScroll={onScroll} tabIndex={air?undefined:0} role="log" aria-live="off" aria-label="Lines, newest last">
-    <Roster here={here} press={press}/>
-    <div className="chat-rows">{groups.length?groups.map((g,i)=><Group key={g.key} g={g} near={!!g.place&&g.place===before[i]} colour={(g.lines[0]!.who?[...g.lines[0]!.who,...(g.lines[0]!.to?[g.lines[0]!.to]:[])].map(w=>w.id):[g.soulId]).map(id=>colours.get(id)??soulColours.liked(id)).join('|')} lit={g.lines.find(r=>lit.has(r.key))?.key??null} full={full} fresh={now-g.lines.at(-1)!.at<4_000} press={press}/>):<p className="chat-empty">Nobody is talking just now.</p>}</div>
+    <Roster here={here} colours={colours} press={press}/>
+    <div className="chat-rows">{groups.length?groups.map((g,i)=><Group key={g.key} g={g} near={!!g.place&&g.place===before[i]} colour={(g.lines[0]!.who?[...g.lines[0]!.who,...(g.lines[0]!.to?[g.lines[0]!.to]:[])].map(w=>w.id):[g.soulId]).map(id=>colours.get(id)??'').join('|')} lit={g.lines.find(r=>lit.has(r.key))?.key??null} full={full} fresh={now-g.lines.at(-1)!.at<4_000} press={press}/>):<p className="chat-empty">Nobody is talking just now.</p>}</div>
    </div>
    {(held||note)&&<p className="chat-foot" role="status">{note&&<span>{note}</span>}{held&&<button type="button" onClick={()=>toAutomatic(handle)}>Back to automatic</button>}</p>}
    {unread>0&&!air&&<button type="button" className="chat-new" onClick={jump}>{unread} new line{unread===1?'':'s'} ↓</button>}
@@ -92,10 +85,10 @@ export function SoulChat({log,version,tick,colours,worldName,handle,poseOf,entit
 
 /** Who is here now, at the chat's head: it fills a quiet chat, and the talk carries it up and out of sight. */
 const ROSTER=12;
-function Roster({here,press}:{here:readonly Here[];press:Press}){
+function Roster({here,colours,press}:{here:readonly Here[];/** Who sleeps and has not stood in the chat has none yet. */colours:ReadonlyMap<string,string>;press:Press}){
  if(!here.length)return null;
  const all=[...here].sort((a,b)=>Number(b.awake)-Number(a.awake)||a.name.localeCompare(b.name)),shown=all.slice(0,all.length>ROSTER+1?ROSTER:undefined);
- return <section className="chat-here" aria-label="Here now"><h3>Here now</h3><ul>{shown.map(s=><li key={s.id} data-rests={s.awake?undefined:''} style={{'--soul':soulColours.liked(s.id)} as CSSProperties}><button type="button" aria-label={`Follow ${s.name}`} onClick={()=>press.follow(s.id)}><bdi>{s.name}</bdi></button><span>{s.doing}</span></li>)}</ul>{all.length>shown.length&&<p>and {all.length-shown.length} more</p>}</section>;
+ return <section className="chat-here" aria-label="Here now"><h3>Here now</h3><ul>{shown.map(s=><li key={s.id} data-rests={s.awake?undefined:''} style={{'--soul':colours.get(s.id)} as CSSProperties}><button type="button" aria-label={`Follow ${s.name}`} onClick={()=>press.follow(s.id)}><bdi>{s.name}</bdi></button><span>{s.doing}</span></li>)}</ul>{all.length>shown.length&&<p>and {all.length-shown.length} more</p>}</section>;
 }
 
 type Press={follow:(id:string)=>void;look:(r:ChatRow)=>void;place:(p:Point|null|undefined)=>void;unfold:(key:string)=>void;whole:(key:string)=>void};

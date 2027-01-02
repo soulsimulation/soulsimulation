@@ -3,7 +3,7 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { createDialogueStore, ingestDialogue, type DialogueEdgeMessage } from './dialogue-threads.ts';
 import { CHAT_ROWS, CHAT_RUN, chatGroups, shortLine, SoulChatLog, type ChatRow } from './soul-chat.ts';
-import { COLOURS, SoulColours } from '../souls/soul-colours.ts';
+import { COLOURS, KeptColours } from '../souls/soul-colours.ts';
 import { firstChatView } from './chat-open.ts';
 import { talkOf, speechOf } from '../v2-engine/take-speech.ts';
 import { privateTurnOf } from '../v2-engine/take-talk.ts';
@@ -89,11 +89,15 @@ test('closed by default, remembered per browser, and open on air only when the a
   assert.deepEqual(firstChatView('?onair=1&chat=talk', null), { open: true, calm: true, air: true, talk: true });
 });
 
-test('with many more Souls than colours the last eight to talk still have eight, so neighbours never share one', () => {
-  const colours = new SoulColours(), talk: string[] = []; let seed = 7;
+test('a name keeps its colour for the life of the page, however many come later; who comes new steps aside', () => {
+  const colours = new KeptColours(), talk: string[] = [], first = new Map<string, string>(); let seed = 7;
   for (let i = 0; i < 400; i++) {
-    seed = (seed * 48271) % 2147483647; talk.push(`s_${seed % 20}`);
-    const ids = [...new Set([...talk].reverse())].slice(0, COLOURS.length), of = colours.of(ids, 'soul chat');
-    assert.equal(new Set(ids.map((id) => of.get(id))).size, ids.length);
+    seed = (seed * 48271) % 2147483647; talk.push(`s_${seed % Math.min(20, 3 + Math.floor(i / 10))}`);
+    const ids = [...new Set([...talk].reverse())], of = colours.of(ids);
+    for (const id of ids) { assert.ok(COLOURS.includes(of.get(id)!)); if (!first.has(id)) first.set(id, of.get(id)!); assert.equal(of.get(id), first.get(id), `${id} at line ${i}`); }
   }
+  assert.equal(first.size, 20);
+  const few = new KeptColours(); let seen: string[] = [];
+  for (let i = 0; i < COLOURS.length; i++) { seen = [`s_${i}`, ...seen]; assert.equal(new Set(few.of(seen).values()).size, seen.length, 'while there is a colour left nobody shares one'); }
+  assert.equal(few.of(['s_new', ...seen]).get('s_new'), few.of(seen).get('s_0'), 'with all given: that of the name farthest away in the chat');
 });

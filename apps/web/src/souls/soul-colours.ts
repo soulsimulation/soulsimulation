@@ -33,3 +33,19 @@ export class SoulColours{
  }
 }
 export const soulColours=new SoulColours();
+
+/** Soul chat and the subtitles of its page: the colour a name first stands there in is its colour as long as the page lives. Who comes new
+ *  takes a colour nobody has, its own where it can; when all are given, the one whose holders stand farthest from it in the chat. */
+export class KeptColours{
+ private given=new Map<string,string>();
+ get used(){return this.given.size>0;}
+ /** `ids`: as they stand in the chat, newest first. */
+ of(ids:readonly string[]):ReadonlyMap<string,string>{
+  ids.forEach((id,i)=>{if(this.given.has(id))return;
+   const at=new Map(ids.map((o,k)=>[o,k])),away=new Map<string,number>();for(const [o,c] of this.given)away.set(c,Math.min(away.get(c)??Infinity,Math.abs((at.get(o)??ids.length+COLOURS.length)-i)));
+   const far=(c:string)=>away.get(c)??Infinity,most=Math.max(...COLOURS.map(far)),from=COLOURS.indexOf(soulColours.liked(id)),free=[...COLOURS.slice(from),...COLOURS.slice(0,from)].filter(c=>far(c)===most);
+   this.given.set(id,free.find(c=>![...away.keys()].some(u=>u!==c&&alike(u,c)))??free[0]);});
+  return new Map(ids.map(id=>[id,this.given.get(id)!]));
+ }
+}
+export const chatNames=new KeptColours();
