@@ -885,6 +885,13 @@
    "forms": "base"
   },
   {
+   "def": "mars-sleep-mat@1",
+   "placed": 4,
+   "template": "worlds/templates/mars-camp.json (its bunkhouse), not mars-two",
+   "kind": "mars:bunkhouse_mat",
+   "forms": "own"
+  },
+  {
    "def": "mars-frame-stand@1",
    "placed": 1,
    "template": "worlds/templates/mars-camp.json (its rack yard), not mars-two",

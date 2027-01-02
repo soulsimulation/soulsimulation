@@ -1,0 +1,69 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "A Soul sleeps, gets up and leaves the mat free for a second Soul to lie down.",
+  "cases": [
+    {
+      "name": "bunkhouse_mat_sleep_get_up_lie",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": { "loose": ["b1", "b2", "t1"] },
+          "t1": { "kind": "mars:bunkhouse_mat" },
+          "b1": { "hands": { "left": null, "right": null } },
+          "b2": { "hands": { "left": null, "right": null } }
+        }
+      },
+      "do": [
+        {
+          "act": { "this": "t1", "form": "sleep", "args": { "place": "mat" } },
+          "receipt": "r1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              { "change": "reparent", "node": "b1", "to": { "node": "t1", "slot": "mat" } },
+              { "change": "link", "node": "t1", "link": "sleeper", "n": 1, "end": "b1" }
+            ],
+            "events": [
+              { "event": "mars:fell_asleep", "node": "t1", "changes": [0] },
+              { "event": "mars:lying_in", "node": "t1", "changes": [1] }
+            ]
+          }
+        },
+        {
+          "act": { "this": "t1", "form": "get_up" },
+          "receipt": "r2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              { "change": "unlink", "node": "t1", "link": "sleeper", "n": 1, "end": "b1" },
+              { "change": "reparent", "node": "b1", "to": { "node": "room" } }
+            ],
+            "events": [
+              { "event": "mars:got_up", "node": "t1", "changes": [0] },
+              { "event": "mars:stood_by", "node": "t1", "changes": [1] }
+            ]
+          }
+        },
+        {
+          "actor": "b2",
+          "act": { "this": "t1", "form": "lie", "args": { "place": "mat" } },
+          "receipt": "r3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              { "change": "reparent", "node": "b2", "to": { "node": "t1", "slot": "mat" } },
+              { "change": "link", "node": "t1", "link": "sleeper", "n": 1, "end": "b2" }
+            ],
+            "events": [
+              { "event": "mars:lay_down", "node": "t1", "changes": [0] },
+              { "event": "mars:lying_in", "node": "t1", "changes": [1] }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": { "kind": "mars:bunkhouse_mat", "slots": { "mat": ["b2"] }, "links": { "sleeper": ["b2"] } }
+      }
+    }
+  ]
+}

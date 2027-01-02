@@ -1,0 +1,69 @@
+{
+  "format": "souls-form-cases/1",
+  "about": "A bunkhouse mat has one place for either sleep or rest. Only its occupant can get up from it.",
+  "cases": [
+    {
+      "name": "bunkhouse_mat_lie_free",
+      "act": { "this": "t1", "form": "lie", "args": { "place": "mat" } },
+      "state": { "actor": "b1", "nodes": {
+        "t1": { "kind": "mars:bunkhouse_mat" },
+        "b1": { "hands": { "left": null, "right": null } }
+      } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
+    },
+    {
+      "name": "bunkhouse_mat_lie_occupied",
+      "act": { "this": "t1", "form": "lie", "args": { "place": "mat" } },
+      "state": { "actor": "b2", "nodes": {
+        "t1": { "kind": "mars:bunkhouse_mat", "slots": { "mat": ["b1"] }, "links": { "sleeper": ["b1"] } },
+        "b1": { "hands": { "left": null, "right": null } },
+        "b2": { "hands": { "left": null, "right": null } }
+      } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "no", "reason": "slot_taken", "need": 0 }
+    },
+    {
+      "name": "bunkhouse_mat_sleep_free",
+      "act": { "this": "t1", "form": "sleep", "args": { "place": "mat" } },
+      "state": { "actor": "b1", "nodes": {
+        "t1": { "kind": "mars:bunkhouse_mat" },
+        "b1": { "hands": { "left": null, "right": null } }
+      } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
+    },
+    {
+      "name": "bunkhouse_mat_sleep_occupied",
+      "act": { "this": "t1", "form": "sleep", "args": { "place": "mat" } },
+      "state": { "actor": "b2", "nodes": {
+        "t1": { "kind": "mars:bunkhouse_mat", "slots": { "mat": ["b1"] }, "links": { "sleeper": ["b1"] } },
+        "b1": { "hands": { "left": null, "right": null } },
+        "b2": { "hands": { "left": null, "right": null } }
+      } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "no", "reason": "slot_taken", "need": 0 }
+    },
+    {
+      "name": "bunkhouse_mat_get_up_occupant",
+      "act": { "this": "t1", "form": "get_up" },
+      "state": { "actor": "b1", "nodes": {
+        "t1": { "kind": "mars:bunkhouse_mat", "slots": { "mat": ["b1"] }, "links": { "sleeper": ["b1"] } },
+        "b1": { "hands": { "left": null, "right": null } }
+      } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
+    },
+    {
+      "name": "bunkhouse_mat_get_up_bystander",
+      "act": { "this": "t1", "form": "get_up" },
+      "state": { "actor": "b2", "nodes": {
+        "t1": { "kind": "mars:bunkhouse_mat", "slots": { "mat": ["b1"] }, "links": { "sleeper": ["b1"] } },
+        "b1": { "hands": { "left": null, "right": null } },
+        "b2": { "hands": { "left": null, "right": null } }
+      } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "no", "reason": "not_linked", "need": 0 }
+    }
+  ]
+}

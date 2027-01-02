@@ -1,0 +1,67 @@
+{
+  "format": "souls-entry/1",
+  "kind": "mars:bunkhouse_mat",
+  "owner": "thing",
+  "links": { "sleeper": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } } },
+  "points": { "side": { "role": "stand", "at_mm": [710, 0, 0], "yaw_mdeg": 270000 } },
+  "slots": {
+    "mat": { "admits": "body", "posture": "lie", "most": 1, "at_mm": [0, 60, 0], "stand": "side" }
+  },
+  "geometry": { "bounds_mm": [800, 110, 1950] },
+  "forms": {
+    "lie": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": { "place": { "type": "slot", "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "place" } }, { "step": "sit", "slot": { "arg": "place" } }],
+      "effects": [
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "lay_down" },
+        { "change": "link", "link": "sleeper", "from": "actor", "event": "lying_in" }
+      ]
+    },
+    "sleep": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": { "place": { "type": "slot", "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "place" } }, { "step": "sit", "slot": { "arg": "place" } }],
+      "effects": [
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "fell_asleep" },
+        { "change": "link", "link": "sleeper", "from": "actor", "event": "lying_in" }
+      ]
+    },
+    "get_up": {
+      "who": { "link": "sleeper" },
+      "starts": "act",
+      "needs": [{ "need": "linked", "link": "sleeper", "end": "actor" }],
+      "steps": [{ "step": "rise" }],
+      "effects": [
+        { "change": "unlink", "link": "sleeper", "from": "actor", "event": "got_up" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_by" }
+      ]
+    }
+  },
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "looks": {
+    "model": "look:bunkhouse_mat",
+    "shape": {
+      "shapes": [
+        { "kind": "box", "at": [0, 25, 0], "size": [800, 50, 1950], "tint": "mat", "round": 20 },
+        { "kind": "box", "at": [0, 70, -780], "size": [550, 80, 300], "tint": "pillow", "round": 30 }
+      ],
+      "round": 15,
+      "palette": { "mat": "#4f7a8a", "pillow": "#efe4cf" },
+      "tags": ["bed", "mat", "sleep", "mars"]
+    }
+  },
+  "text": {
+    "card": "A fixed mat with a pillow. One Soul can lie down or sleep here.",
+    "bed": "bed",
+    "mat": "mat",
+    "sleeping_mat": "sleeping mat",
+    "place_to_sleep": "place to sleep"
+  },
+  "card": { "text": "card", "category": "bed", "name": "sleeping_mat", "synonyms": ["mat", "place_to_sleep"] }
+}
