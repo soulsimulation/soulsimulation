@@ -75,7 +75,7 @@ html.soul-chat-open:has(.soul-chat.air){--soul-chat:25vw}
 .soul-chat.air .chat-meta,.soul-chat.air .chat-came time,.soul-chat.air .chat-more,.soul-chat.air .chat-here h3{font-size:.88em}
 
 /* the calm view: the picture, its subtitles and the chat, on air its two standing lines; on air no names over the heads either (the subtitles say who speaks). What covers the world until it is drawn stays */
-html.calm-view .human-world>*:not(.world-scene,.subtitles,.on-air-lines,.soul-chat,.calm-leave,:has(.viewer-arrival)),
+html.calm-view .human-world>*:not(.world-scene,.subtitles,.on-air-lines,.soul-chat,.calm-leave,.viewer-arrival,:has(.viewer-arrival)),
 html.calm-view .world-viewer>*:not(.world-viewport),
 html.calm-view .world-viewport>:is(.world-link-note,.world-scenery-note,.world-place-card,.world-selection-info),
 html.calm-view.on-air :is(.world-labels,.world-hover-tooltip),
