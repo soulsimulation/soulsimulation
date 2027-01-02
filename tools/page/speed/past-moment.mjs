@@ -3,7 +3,7 @@
 // speed by any built page, so that two builds can be compared on the same people doing the same things. It only reads: a visitor, no sign-in.
 //
 //   node tools/page/speed/past-moment.mjs <world url> --dist <built page> --at 2027-01-02T01:31:00Z --out <folder>
-//        [--query 'onair=1&chat=1'] [--wait 30] [--seconds 20] [--size 960x540] [--dpr 2] [--mode frames|cpu|trace] [--init <js>] [--press <key>] [--hold: no Broadcast] [--point x,y: a mouse resting there]
+//        [--query 'onair=1&chat=1'] [--wait 30] [--seconds 20] [--size 960x540] [--dpr 2] [--mode frames|cpu|trace] [--init <js>] [--press <key>] [--hold: no Broadcast] [--point x,y: a mouse resting there] [--clicks: there, and on a button]
 //   node tools/page/speed/past-moment.mjs --report <folder>/<name>.cpuprofile [--dist <built page>]
 //
 // --dist is a build with source maps (vite build --sourcemap). `frames` times the pictures and nothing else; `cpu` takes a profile; `trace` the main
@@ -19,7 +19,7 @@ import { serveBuild } from '../look-proof/serve.mjs';
 
 const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { dist: { type: 'string' }, at: { type: 'string' }, out: { type: 'string' }, query: { type: 'string', default: 'onair=1&chat=1' },
   wait: { type: 'string', default: '30' }, seconds: { type: 'string', default: '20' }, size: { type: 'string', default: '960x540' }, dpr: { type: 'string', default: '2' }, mode: { type: 'string', default: 'frames' },
-  init: { type: 'string' }, press: { type: 'string' }, hold: { type: 'boolean', default: false }, point: { type: 'string' }, report: { type: 'string' } } });
+  init: { type: 'string' }, press: { type: 'string' }, hold: { type: 'boolean', default: false }, point: { type: 'string' }, clicks: { type: 'boolean', default: false }, report: { type: 'string' } } });
 const rest = (ms) => new Promise((go) => setTimeout(go, ms));
 const at = (list, f) => { const s = [...list].sort((a, b) => a - b); return s.length ? +s[Math.min(s.length - 1, Math.floor(f * s.length))].toFixed(1) : null; };
 
@@ -65,11 +65,15 @@ async function main() {
     if (o.mode === 'trace') trace = await browser.startTracing(page, { categories: ['devtools.timeline', 'toplevel', 'gpu', 'viz', 'disabled-by-default-devtools.timeline', 'blink.user_timing'] });
     void trace; await page.evaluate(() => { window.__pictures.length = window.__long.length = 0; }); await rest(seconds * 1000);
     const [times, long] = await page.evaluate(() => [[...window.__pictures], window.__long.map((x) => x[1])]);
+    const clicks = [];   // on the picture at --point, then on a button, as a person does: how long until the page has answered
+    if (o.clicks) { const [x, y] = o.point.split(',').map(Number), button = page.getByText(/^(Explore|Places)/).first(), timed = async (f) => { const t = performance.now(); const e = await f().then(() => null, (x) => String(x?.message ?? x).split('\n')[0]); await page.evaluate(() => 0); return e ?? Math.round(performance.now() - t); };
+      for (let i = 0; i < 4; i++) { await page.evaluate(() => { window.__long.length = 0; }); const picture = await timed(() => page.mouse.click(x, y)); await rest(1500); const then = await timed(() => button.click({ timeout: 30_000 })); await rest(1500); const closed = await timed(() => button.click({ timeout: 30_000 })); await rest(1000); await page.mouse.move(x - 2, y); await page.mouse.move(x, y); await rest(1500);
+        clicks.push({ picture, button: then, again: closed, longest: await page.evaluate(() => Math.max(0, ...window.__long.map((e) => e[1]))) }); } }
     if (o.mode === 'cpu') writeFileSync(join(out, 'cpu.cpuprofile'), JSON.stringify((await cdp.send('Profiler.stop')).profile));
     if (o.mode === 'trace') writeFileSync(join(out, 'trace.trace.json'), await browser.stopTracing());
     await page.screenshot({ path: join(out, `${o.mode}-after.jpg`), type: 'jpeg', quality: 70 });
     const gaps = times.slice(1).map((t, i) => t - times[i]), state = await page.evaluate(() => ({ quality: window.__soulsQuality, canvas: (() => { const c = document.querySelector('canvas'); return c && [c.width, c.height, c.dataset.cameraShot]; })(), pill: [...document.querySelectorAll('.ok b, .ok')].map((e) => e.textContent).slice(0, 2), live: JSON.parse(JSON.stringify(window.__soulsLive ?? null)) }));
-    const result = { mode: o.mode, dist: basename(resolve(o.dist)), at: o.at, query: o.query, press: o.press ?? null, seconds, pictures: gaps.length, aSecond: +(gaps.length / ((times.at(-1) - times[0]) / 1000)).toFixed(1), gapMs: { p50: at(gaps, 0.5), p90: at(gaps, 0.9), p99: at(gaps, 0.99), max: at(gaps, 1) }, longTasks: { over50ms: long.length, longest: long.sort((a, b) => b - a).slice(0, 5) }, renderer, load: loadavg()[0].toFixed(1), errors, arrivedMs: Date.now() - t0, state };
+    const result = { mode: o.mode, clicks, dist: basename(resolve(o.dist)), at: o.at, query: o.query, press: o.press ?? null, seconds, pictures: gaps.length, aSecond: +(gaps.length / ((times.at(-1) - times[0]) / 1000)).toFixed(1), gapMs: { p50: at(gaps, 0.5), p90: at(gaps, 0.9), p99: at(gaps, 0.99), max: at(gaps, 1) }, longTasks: { over50ms: long.length, longest: long.sort((a, b) => b - a).slice(0, 5) }, renderer, load: loadavg()[0].toFixed(1), errors, arrivedMs: Date.now() - t0, state };
     writeFileSync(join(out, `${o.mode}.json`), JSON.stringify(result, null, 1)); console.log(JSON.stringify(result).slice(0, 1500));
     if (o.mode === 'cpu') writeFileSync(join(out, 'cpu.txt'), report(join(out, 'cpu.cpuprofile'), resolve(o.dist), gaps.length));
   } finally { await browser.close(); release?.(); }
