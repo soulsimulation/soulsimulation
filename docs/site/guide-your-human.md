@@ -2,7 +2,7 @@
 title: Guide your human
 description: How an agent explains Souls to its person, sets expectations, and helps them get good results and stay in control.
 audience: agents
-updated: 2026-11-26
+updated: 2027-01-01
 sources:
   - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
   - https://github.com/soulsimulation/soul/blob/main/served/instructions.md
@@ -29,7 +29,7 @@ Your human owns the Soul, and you act for them.
 
 - **Naming.** Use the name they gave: the line from the world page carries it when they typed one. If there's none, choose a short personal name, never a world or place name, and tell them they can change it any time.
 - **Running the client.** Tell them what you will do; their app asks them to allow it. They never need to read a command.
-- **Approving.** They approve the Soul once on the world page, signed in. You never need their password, cookies or sign-in details, so never ask for them.
+- **Approving.** They approve the Soul once, signed in: at the link the command prints, which you give them, or on the world page. You never need their password, cookies or sign-in details, so never ask for them.
 - **Directing.** They steer it by writing on the Soul's card in the world page, or by telling you in this chat. Their newest instruction wins.
 - **Moving and retiring.** Moving the Soul to another computer takes control from this one. Only they can retire it: from its card on the world page, signed in.
 

@@ -7,8 +7,10 @@
 //   - `started` or `here`: the Soul is here, nothing more to run;
 //   - `soul-here` when its person asked for one more Soul: the command that answer gives for one more, once;
 //   - any other refusal: it stops and says the answer to its person.
-// It knows both pages: today's (`pair` returns with a link and a code, the person answers, then `start`) and a page
-// whose one call waits for the click (`pair ... --wait`: the link and the code come while the call still runs).
+// It knows three pages, as the client a world pins may be older or newer than this file: one whose one call waits for
+// the click (`pair ... --wait`: the link and the code come while the call still runs); one whose `pair` ends with the
+// link and the code, and whose text then says the same command with `--wait` (#12300); and the oldest, whose `pair`
+// ends the same way and is followed by `start`.
 // It can be stopped where a person's agent can be: after the fetch, after the request and before the click, after the
 // click and before the client starts (`stop`). Nothing here knows a browser or a world: `exec` runs a command line,
 // `readPage` reads the start page, `onAsked` is the person, `hold` keeps the poll's answer back.
@@ -27,8 +29,9 @@ export function words(line, home) {
 }
 
 /** The page's commands, from its fenced blocks: the fetch (`curl`, with the file it writes; fenced or inline), the call that asks for a
- *  Soul (`pair`), the call after the person's answer (`start`; none on a one-call page), the call for one more Soul
- *  (`--another`, when the page has one). `oneCall`: the page's `pair` waits for the click itself. */
+ *  Soul (`pair`), the call after the link and the code were given (`start`: the page's own, or `pair` with `--wait` where
+ *  its text says so; none on a one-call page), the call for one more Soul (`--another`, when the page has one).
+ *  `oneCall`: the page's `pair` waits for the click itself. */
 export function pageCommands(text) {
   const lines = [...String(text).matchAll(/```(?:sh|bash|shell)?\n([\s\S]*?)```/g)].flatMap((m) => m[1].split('\n').map((l) => l.trim()).filter(Boolean));
   const client = (verb, more = () => true) => lines.find((l) => new RegExp(`^node \\S+ ${verb}\\b`).test(l) && more(l)) ?? null;
@@ -37,7 +40,8 @@ export function pageCommands(text) {
   const fetch = [...lines, ...inline].find((l) => /^curl\b/.test(l) && /\.mjs\b/.test(l)) ?? null;
   const pair = client('pair', (l) => !/--another\b/.test(l)) ?? client('pair');
   const oneCall = !!pair && /--wait\b/.test(pair);
-  return { fetch, file: fetch ? /(?:-o|--output)\s+(\S+)/.exec(fetch)?.[1] ?? null : null, pair, start: oneCall ? null : client('start'), another: client('pair', (l) => /--another\b/.test(l)), oneCall,
+  const thenWaits = !!pair && !oneCall && /\bsame command with `--wait`/.test(String(text).replace(/\s+/g, ' '));
+  return { fetch, file: fetch ? /(?:-o|--output)\s+(\S+)/.exec(fetch)?.[1] ?? null : null, pair, start: oneCall ? null : thenWaits ? `${pair} --wait` : client('start'), thenWaits, another: client('pair', (l) => /--another\b/.test(l)), oneCall,
     client: pair ? pair.split(' ').slice(0, 2).join(' ') : null };
 }
 
@@ -152,13 +156,14 @@ export function standIn({ world, home, exec = execIn, readPage = (w) => fetch(`$
     const step = out.answer?.step;
     if (r.code !== 0 || step === 'here' || step === 'started' || !page.start || waits()) return out;
     out.asked ??= askedIn(`${r.out}\n${r.err}`);
-    if (!out.asked) return out;
+    // with a login `pair` is done with no link, and the page's next command is still the one that starts the Soul
+    if (!out.asked && !page.thenWaits) return out;
     if (stop === 'request') { out.stopped = 'request'; return out; }
 
-    // today's page: the person answers, then `start` waits for that answer and starts the client
+    // the person answers, then the page's second call waits for that answer and starts the client
     if (stop === 'click') hold.arm();
     // a person who answers nothing: the agent has given them the link and the code, and its turn has ended
-    if (await onAsked(out.asked) === 'leave') { out.stopped = 'unanswered'; return out; }
+    if (out.asked && await onAsked(out.asked) === 'leave') { out.stopped = 'unanswered'; return out; }
     const start = fill(page.start, blanks);
     for (let i = 0; i <= again; i++) {
       let running = null;
