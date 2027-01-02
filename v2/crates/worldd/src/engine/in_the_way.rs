@@ -557,69 +557,97 @@ pub(super) fn points(p: &[[i64; 2]]) -> String {
         .join(" or ")
 }
 
-/// The words of a carry stopped by fixed geometry (#5533): what it met, where it was set down, the crew's next (take
-/// it again, then carry it to a point whose way is clear, [`blocked_by`]) and last where the load stopped and the
-/// heights compared.
-///
-/// #9505: the take is named only where the world would take it (`joins`: its kinds join parts, so it has an assembly).
-/// Where it would refuse every `part take`, the words say what was met, where the load is and the points aside that
-/// are clear, and name no step.
+/// Which request this crew can make for this load once it rests and everyone is at a grip.
+/// The request itself still checks authority, possession, hands, reach and clearance.
+#[derive(Clone, Copy)]
+pub(super) enum Recovery {
+    Take,
+    Lift,
+}
+
+impl Engine {
+    /// #9505: in a world with assembly, the crew and load must both be kinds the take accepts.
+    /// A non-part needs a liftable entry. As before, name no step in worlds without assembly.
+    pub(super) fn carry_recovery(&self, tree: &Tree, carry: &Carry) -> Option<Recovery> {
+        let asm = self.asm.as_ref()?;
+        let crew = tree.node(tree.handle(carry.activity)?)?;
+        let load = tree.node(tree.handle(carry.board)?)?;
+        let kind = load.kind().as_str();
+        let n = self.activities.members(carry.activity)?.len();
+        if n < 2
+            || self.landing_refused(carry.activity)
+            || !self.activities.started(carry.activity)
+            || !is_carry(&self.rules, crew.kind().as_str())
+            || self.held_boxes.contains(plain(kind))
+            || crate::assembly::stored_held_box(tree, carry.board)
+        {
+            return None;
+        }
+        self.readable(plain(kind)).ok()?;
+        let stated = self.loads.for_kind(kind);
+        if stated.is_some_and(|l| (n as u64) < l.crew || n > l.most()) {
+            return None;
+        }
+        if asm.is_part(kind) {
+            return asm
+                .structure()
+                .is_crew(crew.kind().as_str())
+                .then_some(Recovery::Take);
+        }
+        stated.map(|_| Recovery::Lift)
+    }
+}
+
+/// A separated crew needs its grips again. While the landing is being judged (#7408), it may still be refused.
+pub(super) fn after_set_down(carry: &Carry, clear: &str, step: Option<Recovery>) -> String {
+    let rest = carry.track.last().map_or(Vec3::ZERO, |s| s.1);
+    let down = format!("set down at {},{} m{clear}", metres(rest.x), metres(rest.z));
+    let (crew, load) = (show(carry.activity), show(carry.board));
+    match step {
+        Some(Recovery::Take) => format!("{down}; next: part take {crew} {load}"),
+        Some(Recovery::Lift) => {
+            format!("{down}; return to the grips once it rests; next: carry lift {crew} {load}")
+        }
+        None => down,
+    }
+}
+
+/// The words of a carry stopped by fixed geometry (#5533): what it met, where it came down and how to take it up.
+/// For an ordinary load keep the points aside separate from the lift, without promising a route to the goal.
 pub(super) fn blocked_words(
     carry: &Carry,
     thing: Option<Id>,
     said: &str,
-    rest: Vec3,
+    clear: &str,
     aside: &[[i64; 2]],
-    joins: bool,
+    step: Option<Recovery>,
 ) -> String {
     let what = thing.map_or_else(
         || "the load met fixed geometry".to_owned(),
         |t| format!("the load met {}", show(t)),
     );
-    let again = take_again(carry.activity, carry.board, joins);
-    let then = match aside {
-        [] => " (no point a metre or two aside is clear of it: take it, then carry it another way)"
-            .to_owned(),
-        _ => format!(
+    let down = after_set_down(carry, clear, step);
+    let then = match (step, aside) {
+        (Some(Recovery::Take), []) => {
+            " (no point a metre or two aside is clear of it: take it, then carry it another way)"
+                .to_owned()
+        }
+        (Some(Recovery::Take), _) => format!(
             ", then carry to {} {}, then on",
             show(carry.activity),
             points(aside)
         ),
+        (_, []) => String::new(),
+        _ => format!("; clear aside: {}", points(aside)),
     };
     // #8885: what was compared (the load's heights and the box's, now said too) comes last. An answer's detail holds
     // 240 bytes, and the set-down and the next, which a carrier acts on, are never the part cut. #8961: what was
     // compared is said whole or not at all, never cut inside a number (a height cut short reads as another height).
-    let next = match (again, aside) {
-        (Some(again), _) => format!("; next: {again}{then}"),
-        (None, []) => String::new(),
-        (None, _) => format!("; clear aside: {}", points(aside)),
-    };
-    let head = format!(
-        "{what}; set down at {},{} m{next}",
-        metres(rest.x),
-        metres(rest.z)
-    );
+    let head = format!("{what}; {down}{then}");
     if said.is_empty() || head.len() + 2 + said.len() > replica::intents::DETAIL_MOST {
         return head;
     }
     format!("{head}; {said}")
-}
-
-/// Where a carry broken off with a carrier off its place came down, and the crew's next: take it again. #9505: the
-/// take is named only where the world would take it (`joins`, as [`blocked_words`]).
-pub(super) fn apart_next(rest: Vec3, clear: &str, crew: Id, part: Id, joins: bool) -> String {
-    let down = format!("set down at {},{} m{clear}", metres(rest.x), metres(rest.z));
-    match take_again(crew, part, joins) {
-        Some(again) => format!("{down}; next: {again}"),
-        None => down,
-    }
-}
-
-/// The step that takes a part set down again, for its crew, or none where the world would refuse it (#9505): a world
-/// whose kinds join no parts (`joins` false: it has no assembly) refuses every `part take` (`seating-off`). The one
-/// place that decides it: the words are made from this value.
-fn take_again(crew: Id, part: Id, joins: bool) -> Option<String> {
-    joins.then(|| format!("part take {} {}", show(crew), show(part)))
 }
 
 /// µm as metres, to the mm: `-6.951`.

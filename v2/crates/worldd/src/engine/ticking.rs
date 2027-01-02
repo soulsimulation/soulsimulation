@@ -356,9 +356,8 @@ impl Engine {
                             && let (Some((o, t)), Some(k)) = (offs.remove(&a), self.carries.get(&a))
                         {
                             self.broke.insert(a, why);
-                            let rest = k.track.last().map_or(Vec3::ZERO, |s| s.1);
-                            let next =
-                                apart_next(rest, " if clear", a, k.board, self.asm.is_some());
+                            let step = self.carry_recovery(tr, k);
+                            let next = after_set_down(k, " if clear", step);
                             self.broke_said
                                 .insert(a, format!("{}; {next}", off_words(&o, t)));
                             self.kept_more.insert(a, off_fields(&o, t));
@@ -376,8 +375,8 @@ impl Engine {
                         // A crew's part set down is no longer its own (0.135 A2).
                         Ok(()) => {
                             if let Some((o, t)) = off {
-                                let rest = carry.track.last().map_or(Vec3::ZERO, |s| s.1);
-                                let next = apart_next(rest, "", a, carry.board, self.asm.is_some());
+                                let step = self.carry_recovery(tr, &carry);
+                                let next = after_set_down(&carry, "", step);
                                 self.broke_said
                                     .insert(a, format!("{}; {next}", off_words(&o, t)));
                             }
@@ -618,11 +617,8 @@ impl Engine {
                         && let Some(k) = self.carries.get(&a)
                     {
                         self.broke.insert(a, why);
-                        let rest = k.track.last().map_or(Vec3::ZERO, |s| s.1);
-                        // The refusal's detail is at its length already: its words are the break-off's own; a refused
-                        // landing is said on the crew (`souls:set-down-waiting`, `edit.would-cut-off`).
-                        let words =
-                            blocked_words(k, thing, &said, rest, &aside, self.asm.is_some());
+                        let step = self.carry_recovery(tr, k);
+                        let words = blocked_words(k, thing, &said, " if clear", &aside, step);
                         self.broke_said.insert(a, words);
                         let more = thing
                             .map_or_else(BTreeMap::new, |t| BTreeMap::from([(6, t.to_value())]));
@@ -644,11 +640,9 @@ impl Engine {
                 ) {
                     // A crew's part set down is no longer its own (0.135 A2).
                     Ok(()) => {
-                        let rest = carry.track.last().map_or(Vec3::ZERO, |s| s.1);
-                        self.broke_said.insert(
-                            a,
-                            blocked_words(&carry, thing, &said, rest, &aside, self.asm.is_some()),
-                        );
+                        let step = self.carry_recovery(tr, &carry);
+                        let words = blocked_words(&carry, thing, &said, "", &aside, step);
+                        self.broke_said.insert(a, words);
                         if carry.lowering() {
                             self.carries.insert(a, carry);
                         }

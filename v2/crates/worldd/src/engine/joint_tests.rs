@@ -52,13 +52,15 @@ fn i8961_carry_blocked_words_drop_what_was_compared_whole() {
         lends: Default::default(),
     };
     let everyone = replica::world_model::Audience::Everyone;
-    let carry = Carry::new(id(), id(), id(), everyone, header, rules);
+    let mut carry = Carry::new(id(), id(), id(), everyone, header, rules);
     let thing = Some(id());
     let rest = Vec3::new(-12_345_678, 0, 23_456_789);
+    carry.track.push((0, rest, replica::pose::Quat::IDENTITY));
+    let take = Some(Recovery::Take);
     let aside = [[-11_222_333, 24_555_666], [-13_444_555, 22_666_777]];
     let said = "the load between (-12950, 23300) and (-11750, 23620) mm, from 150 to 1835 mm above the floor, \
                 meets the box at (-12000, 23000) mm, from 1700 to 1900 mm above the floor";
-    let words = blocked_words(&carry, thing, said, rest, &aside, true);
+    let words = blocked_words(&carry, thing, said, "", &aside, take);
     let sent = replica::intents::answer_detail(&words).unwrap();
     assert_eq!(sent, words, "nothing of it is cut");
     let next = format!(
@@ -70,12 +72,12 @@ fn i8961_carry_blocked_words_drop_what_was_compared_whole() {
     assert!(words.len() + 2 + said.len() > replica::intents::DETAIL_MOST);
     assert!(!sent.contains("from 150"), "{sent}");
     // Short words still fit whole after the next.
-    let short = blocked_words(&carry, thing, "it met a box", rest, &aside, true);
+    let short = blocked_words(&carry, thing, "it met a box", "", &aside, take);
     assert!(short.ends_with("; it met a box"), "{short}");
     assert!(short.len() <= replica::intents::DETAIL_MOST);
     // #9505: a world whose kinds join no parts refuses every `part take`, so none is named: what was met, where
     // the load is and the points aside stay.
-    let plain = blocked_words(&carry, thing, "", rest, &aside, false);
+    let plain = blocked_words(&carry, thing, "", "", &aside, None);
     assert!(
         !plain.contains("part take") && !plain.contains("next:"),
         "{plain}"
@@ -86,8 +88,33 @@ fn i8961_carry_blocked_words_drop_what_was_compared_whole() {
         ),
         "{plain}"
     );
-    let none = blocked_words(&carry, thing, "", rest, &[], false);
+    let none = blocked_words(&carry, thing, "", "", &[], None);
     assert!(none.ends_with("; set down at -12.345,23.456 m"), "{none}");
+}
+
+/// #9505: a separation and a blocked step name the same crew and load. A pending landing is conditional.
+#[test]
+fn i9505_a_separated_crew_and_a_blocked_crew_get_the_same_lift() {
+    let mut mint = Minter::new(Scope([7; 16]));
+    let mut id = || mint.mint().unwrap();
+    let e = engine();
+    let everyone = replica::world_model::Audience::Everyone;
+    let mut carry = Carry::new(id(), id(), id(), everyone, e.header, e.rules);
+    let rest = Vec3::new(-12_345_678, 0, 23_456_789);
+    carry.track.push((0, rest, replica::pose::Quat::IDENTITY));
+    let aside = [[-11_222_333, 24_555_666], [-13_444_555, 22_666_777]];
+    let lift = Some(Recovery::Lift);
+    let ids = format!("{} {}", show(carry.activity), show(carry.board));
+    let apart = after_set_down(&carry, " if clear", lift);
+    assert!(apart.contains("m if clear") && apart.contains("grips"));
+    assert!(apart.ends_with(&format!("; next: carry lift {ids}")));
+    let blocked = blocked_words(&carry, Some(id()), "", " if clear", &aside, lift);
+    assert!(blocked.contains(&apart) && blocked.contains("clear aside:"));
+    assert!(!blocked.contains("part take") && !blocked.contains("then carry to"));
+    assert_eq!(replica::intents::answer_detail(&blocked).unwrap(), blocked);
+    let part = after_set_down(&carry, "", Some(Recovery::Take));
+    assert!(part.ends_with(&format!("; next: part take {ids}")));
+    assert!(!after_set_down(&carry, "", None).contains("next:"));
 }
 
 /// #8725: a crew's lift of a thing a body uses a place of is refused by the same rule as one body's take, naming the
