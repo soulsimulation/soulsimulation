@@ -42,11 +42,11 @@ async function worker(t: TestContext, name: string, replica: string) {
   m.default().then((held) => { got.held = held; }, (error: unknown) => { got.error = error; });
   for (const f of listeners) f({ data: { replica }, stopImmediatePropagation: () => {} });
   await settle();
-  return { m, got, pass: async (ms: number) => { for (let i = 0; i < ms; i += 250) { t.mock.timers.tick(250); await settle(); } } };
+  return { m, got, post: async (data: unknown) => { for (const f of listeners) f({ data, stopImmediatePropagation: () => assert.fail('the reader has this message too') }); await settle(); }, pass: async (ms: number) => { for (let i = 0; i < ms; i += 250) { t.mock.timers.tick(250); await settle(); } } };
 }
 const at = (file: string) => pathToFileURL(join(dir, file)).href;
 
-test('the WASM is cut once: it is fetched again, the engine starts once, and the visitor is told nothing', async (t) => {
+test('the WASM is cut once: it is asked for again, the engine starts once, and the visitor is told nothing', async (t) => {
   writeFileSync(join(dir, 'replica.js'), REPLICA('origin')); engine().cut = 1;
   const { m, got, pass } = await worker(t, NEEDED, at('replica.js'));
   assert.deepEqual(got, {}, 'neither started nor given up');
@@ -105,6 +105,50 @@ test('a CDN copy that is cut with the origin\'s: both are tried again, and only 
   assert.deepEqual(got, { held: { from: 'cdn' } });
   assert.equal(m.readPointer(), 'cdn');
   assert.deepEqual(engine(), { asked: 3, started: 1, cut: 2 });
+});
+
+test('a release between the module and its WASM: both are asked for anew, so the next engine starts whole', async (t) => {
+  // a module starts only with the WASM of its own release, which is what the same address gives by then
+  const release = (v: string) => { put('served', v); writeFileSync(join(dir, 'replica.js'), `export default async function init() { const e = globalThis.engine; e.asked++; if (e.asked <= e.cut) throw new TypeError('network error'); if (globalThis.served !== '${v}') throw new WebAssembly.LinkError('import'); e.started++; return '${v}'; }
+export const readPointer = () => '${v}';\n`); };
+  release('old'); engine().cut = 1;
+  const { m, got, pass } = await worker(t, NEEDED, at('replica.js'));
+  assert.equal(engine().asked, 1);
+  release('new');
+  await pass(1_000);
+  assert.deepEqual(got, { held: 'new' });
+  assert.equal(m.readPointer(), 'new');
+  assert.deepEqual(engine(), { asked: 2, started: 1, cut: 1 });
+});
+
+test('a broken WASM: the next load goes past the browser\'s copy, once', async (t) => {
+  const asked: unknown[] = [];
+  put('fetch', async (url: URL, init: RequestInit) => { asked.push([url.pathname.split('/').at(-1), init.cache]); return 'bytes'; });
+  writeFileSync(join(dir, 'replica.js'), `export default async function init(from) { const e = globalThis.engine; e.asked++; await from?.module_or_path; if (e.asked <= e.cut) throw new WebAssembly.CompileError('half'); e.started++; return 'held'; }\n`);
+  engine().cut = 4;
+  const { got, pass } = await worker(t, NEEDED, at('replica.js'));
+  assert.deepEqual(asked, [], 'the first load may take the kept copy');
+  await pass(30_000);
+  assert.deepEqual(got, { held: 'held' });
+  assert.equal(engine().asked, 5);
+  assert.deepEqual(asked, [['replica_bg.wasm', 'reload']]);
+});
+
+test('after some minutes, or in a hidden tab, it is asked for about once a minute; a tab shown again asks at once', async (t) => {
+  writeFileSync(join(dir, 'replica.js'), REPLICA('origin')); engine().cut = Infinity;
+  const { got, pass, post } = await worker(t, NEEDED, at('replica.js'));
+  const in5 = async () => { const before = engine().asked; await pass(5 * 60_000); return engine().asked - before; };
+  await post({ hidden: true }); await pass(10_000);   // the wait it was in
+  const away = await in5();
+  assert.ok(away >= 3 && away <= 7, `hidden: ${away} in 5 minutes`);
+  const before = engine().asked;
+  await post({ hidden: false });
+  assert.equal(engine().asked, before + 1, 'shown: at once');
+  const long = await in5();
+  assert.ok(long >= 3 && long <= 7, `in front, after minutes: ${long} in 5 minutes`);
+  engine().cut = 0;
+  await pass(75_000);
+  assert.deepEqual(got, { held: { from: 'origin' } });
 });
 
 test('another worker, the history\'s, is told of the failure at once, as before', async (t) => {
