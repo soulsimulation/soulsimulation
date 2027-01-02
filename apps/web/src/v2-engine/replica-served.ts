@@ -3,6 +3,9 @@
 // world routed to v2 (`<world>/replica.js` and `replica_bg.wasm`, the deployed v2 client's own files; the launcher's
 // cutover.mjs), so its bytes are always the running world's. The page's reader (reader.ts) posts that address to the
 // worker before the stream; it is taken here, ahead of the worker's own handler.
+import { NEEDED } from '../start/app-cdn.ts';
+import { backoffMs } from './source/backoff.ts';
+
 type Replica = { default: () => Promise<unknown>; StreamPlayer: unknown; readPointer: unknown; historyAt: unknown; historyTimeline: unknown; courseAt: unknown; groundSheet?: unknown; groundSquare?: unknown; roamAt?: unknown };
 
 let address: (url: string) => void = () => {};
@@ -43,23 +46,63 @@ export let roamAt: any;
  *  head script asked the CDN for it before the page's code had even run. */
 export const REPLICA_CDN_HANG_MS = 8_000;
 
+/** #12300: how long after the first failed load the page says that the world's stream is not there. Until then it shows its
+ *  ordinary loading picture; it goes on trying either way. */
+export const REPLICA_NOTICE_MS = 20_000;
+/** The shortest wait before the next load, as between the stream's other reads (source/worker.ts POLL_MS). */
+const AGAIN_MS = 250;
+
 /** Loads the served replica.js, which fetches replica_bg.wasm beside itself (wasm-bindgen's `--target web` init).
  *  #4986: an address on the asset CDN carries the origin's copy after a `#` (`<cdn address>#<origin path>`,
  *  replica-cdn.ts): that one is loaded when the CDN's does not load (its module, in REPLICA_CDN_HANG_MS, or its WASM),
- *  so a viewer whose network cannot reach the CDN still gets the stream. */
+ *  so a viewer whose network cannot reach the CDN still gets the stream.
+ *  #12300: in the worker the page cannot live without (NEEDED, the stream's reader) a load that failed or was cut, say by a
+ *  phone that leaves its Wi-Fi, is tried again until it holds, with the growing wait of the stream's other reads. Any other
+ *  worker is told of the failure at once, as before: the history's loads it again at the next look back. */
 /** What it gives back is what the module's own start gave (its exports: source/room.ts). */
 export default async function init(): Promise<unknown> {
   const url = await served, at = url.indexOf('#'), origin = at < 0 ? '' : url.slice(at + 1);
+  // A module that came, or is still on its way, is kept: only its WASM is fetched again, and the engine starts once. One that
+  // did not come is asked for by another address, since a browser may keep a module's failure for as long as the worker lives.
+  const modules = new Map<string, Promise<Replica>>(), lost = new Map<string, number>();
+  const moduleOf = (from: string): Promise<Replica> => {
+    const kept = modules.get(from), n = lost.get(from) ?? 0;
+    if (kept) return kept;
+    const address = n ? `${from}?again=${n}` : from, module = import(/* @vite-ignore */ address) as Promise<Replica>;
+    modules.set(from, module);
+    module.catch(() => { modules.delete(from); lost.set(from, n + 1); });
+    return module;
+  };
   const load = async (from: string, hang = 0) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const module = import(/* @vite-ignore */ from) as Promise<Replica>;
+    const module = moduleOf(from);
     const m = await (hang ? Promise.race([module, new Promise<never>((_, no) => { timer = setTimeout(() => no(Error(`replica: ${from} did not load in ${hang} ms`)), hang); })]).finally(() => clearTimeout(timer)) : module);
     return { m, started: await m.default() };
   };
-  const { m, started } = await (at < 0 ? load(url) : load(url.slice(0, at), REPLICA_CDN_HANG_MS).catch((error: unknown) => {
+  const either = () => at < 0 ? load(url) : load(url.slice(0, at), REPLICA_CDN_HANG_MS).catch((error: unknown) => {
     if (!/^\/(?!\/)[A-Za-z0-9._/-]+\/replica\.js$/.test(origin) || origin.includes('..')) throw error;
     return load(new URL(origin, location.origin).href);
-  }));
+  });
+  const { m, started } = await ((globalThis as { name?: unknown }).name === NEEDED ? untilItHolds(either) : either());
   ({ StreamPlayer, readPointer, historyAt, historyTimeline, courseAt, groundSheet, groundSquare, roamAt } = m);
   return started;
+}
+
+/** `load()` until it holds. Once it has failed for REPLICA_NOTICE_MS the page is told, in the reader's own words for a stream
+ *  that cannot be read (stream-health.ts shows its notice); an empty error takes that back when the load holds. */
+async function untilItHolds<T>(load: () => Promise<T>): Promise<T> {
+  const say = (message: string) => (globalThis as unknown as { postMessage(m: unknown): void }).postMessage({ t: 'error', message });
+  let last: unknown, told = false, late: ReturnType<typeof setTimeout> | undefined;
+  for (let fails = 1; ; fails++) {
+    try {
+      const held = await load();
+      clearTimeout(late);
+      if (told) say('');
+      return held;
+    } catch (error) {
+      last = error;
+      late ??= setTimeout(() => { told = true; say(`the engine's file does not come: ${String(last)}`); }, REPLICA_NOTICE_MS);
+      await new Promise((go) => setTimeout(go, Math.max(AGAIN_MS, backoffMs(fails))));
+    }
+  }
 }
