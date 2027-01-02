@@ -48,7 +48,7 @@ export async function toLine(r:ChatRow,s:Stage):Promise<void>{
 export const GONE_MS=5_000;
 /** Of the Soul held: whether the camera came to it, whether it still followed when the Soul was last in the world, and since then how long the world has gone on without it. */
 let watched:{id:string;came:boolean;followed:boolean;missing:{tick:number;ms:number;at:number}|null}|null=null;
-/** Looked at every second while the camera is held on a Soul. Whoever chose another Soul by any other way holds it no longer. Once the Soul has left the
+/** Looked at every second while the camera is held on a Soul. `there`: in the world, with a body the camera can follow. Whoever chose another Soul by any other way holds it no longer. Once the Soul has left the
  *  world the camera goes back to automatic, if it still followed them; where somebody moved it by hand, it is theirs and only the hold ends. Whoever is back
  *  in time is followed again. `tick`: of the picture; null while the page has no world (the line is lost, the picture is made anew): that time does not
  *  count, nor does one in which the picture stands. `camera`: the viewer's state. */

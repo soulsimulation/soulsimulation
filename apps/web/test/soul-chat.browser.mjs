@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 const root=process.cwd(),run=process.env.SOUL_CHAT_OUT??root+'/.e2e/runs/soul-chat-'+new Date().toISOString().replaceAll(':','-');mkdirSync(run,{recursive:true});
 const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
 const entry=`import './start/styles.css';import './hud/world-chrome.css';import {useEffect,useRef,useState} from 'react';import {createRoot} from 'react-dom/client';
-import {DialogueDock} from './speech/DialogueDock.tsx';import {ChatButtons} from './speech/SoulChat.tsx';import {headPlaces} from './speech/dialogue-speaking.ts';import {onFollowSoulRequest} from './souls/follow-soul-request.ts';
-const ALL={s_kit:'Kit',s_oona:'Oona',s_ada:'Ada'};let tick=20000,n=0;window.__sent=[];
+import {DialogueDock} from './speech/DialogueDock.tsx';import {ChatButtons} from './speech/SoulChat.tsx';import {headPlaces} from './speech/dialogue-speaking.ts';import {soulAvatars} from './souls/SoulAvatars.ts';import {onFollowSoulRequest} from './souls/follow-soul-request.ts';
+const ALL={s_kit:'Kit',s_oona:'Oona',s_ada:'Ada'};let tick=20000,n=0;window.__sent=[];window.__faces=()=>[...soulAvatars.wanted].sort();window.__draw=(id,url)=>{soulAvatars.images.set(id,url);soulAvatars.events.dispatchEvent(new Event('change'));};
 const near=(id,x)=>headPlaces.set(id,{p:[x*4,1.6,0],x,y:0,ahead:9,distance:9});near('s_kit',-.2);near('s_oona',.2);
 function App(){const root=useRef(null),[edge,setEdge]=useState([]),[at,setAt]=useState(tick),[here,setHere]=useState(['s_kit','s_oona']),[camera,setCamera]=useState({cameraMode:'broadcast',soulId:null});
  useEffect(()=>{const t=setInterval(()=>{tick+=5;setAt(tick);},250);return()=>clearInterval(t);},[]);
@@ -52,12 +52,17 @@ try{
  await page.locator('.chat-group h3 button').first().click();assert.equal(await last(page),'follow s_kit');
  await back(page).waitFor();await page.waitForTimeout(1500);assert.equal(await last(page),'follow s_kit','it stays there');
  await back(page).click();assert.equal(await last(page),'broadcast');assert.equal(await back(page).count(),0);
+ // a face for each speaker, not for what is done; without a world to draw it, the first letter
+ assert.deepEqual(await page.locator('.chat-face').allInnerTexts(),['K','A','O']);assert.equal(await page.locator('.chat-came .chat-face').count(),0);
+ await page.evaluate(()=>{window.__say('s_kit','Then sit down, all of you.','s_oona');});await page.locator('.chat-face').nth(3).waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.__faces()),[['s_ada',1],['s_kit',1],['s_oona',1]],'the world is asked for one face a Soul, not one a line');
+ await page.evaluate(()=>window.__draw('s_kit','data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA='));await page.locator('.chat-face img').nth(1).waitFor();assert.equal(await page.locator('.chat-face img').count(),2,'in each of their lines');
  // who chose another Soul by its card stays there; who leaves the world holds the camera no longer
  const ada=async()=>{await page.getByRole('button',{name:'Follow Ada'}).first().click();await back(page).waitFor();await page.waitForTimeout(2200);};
  await ada();await page.evaluate(()=>window.__card('s_kit'));await back(page).waitFor({state:'detached'});assert.equal(await last(page),'follow s_ada','and nothing moved the camera');
  await ada();await page.evaluate(()=>window.__leaves('s_ada'));await back(page).waitFor({state:'detached',timeout:15_000});assert.equal(await last(page),'broadcast');
  await page.getByRole('button',{name:'Close Soul chat'}).first().click();assert.equal(await page.locator(chat).count(),0);
- await page.context().close();
+ assert.deepEqual(await page.evaluate(()=>window.__faces()),[],'and for none with the chat closed');await page.context().close();
  // on air: the picture, its subtitles and the two standing lines
  const air=await open('?onair=1');const lines=air.locator('.on-air-lines');await lines.waitFor();
  assert.match(await lines.innerText(),/^Live\s+\d+:\d\d [AP]M [\s\S]*To join this world with your agent, prompt this:\s+Go to soul\.game and create a Soul in the world Test garden$/);
