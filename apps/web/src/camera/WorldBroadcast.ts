@@ -103,6 +103,8 @@ export function riderPose(c: CarrierPose, azimuth: number, near = 1): CameraPose
 }
 /** The side of the basket: perpendicular to the carrier's heading, then the other side, then the diagonals and ends. */
 export const riderAzimuths = (yaw: number) => [.5, -.5, .25, -.25, .75, -.75, 0, 1].map(k => yaw + k * Math.PI);
+/** #12300: in the scene Broadcast follows a ride is shown from another side after so long (s): looked at once a second, and again 3 s later where none was free. */
+const RIDE_TURN = 23;
 /** #6977: the side a ride shot opens on. Each time the ride is shown again it starts from the next side of
  *  `riderAzimuths` after the one it last opened on (`from`), so coming back to a ride is not the same shot again; the
  *  first clear side from there. `next` is where the following entry starts. */
@@ -304,7 +306,7 @@ export class WorldBroadcast {
       broadcastLog('first-move', `${r.on} ${this.opener?.why ?? ''}`); this.overview = null; this.settled(); this.picker.arrived(now); this.cutClock = now;
       if (r.on === 'scene') { // (where something goes on, or Souls are together, the picture it came to stands for a good while)
         const c = this.choice; if (c?.kind === 'subjects' && (c.members.length > 1 || activityScore(frame[c.focus]?.activity).score >= 2.5)) this.stays = now + STAYS;
-        if (this.stage) this.stage.stays = this.stays; return shot;
+        if (this.stage) this.stage.stays = this.stays + .5; /* (#12300: until the next choice has come, four a second) */ return shot;
       }
       this.broke = true; this.stage?.leave(); if (!r.kept) { this.picker.reset(); this.openingShown(); this.owed = now + FIGURE_WAIT; this.choice = null; this.lastPick = -Infinity; this.refused = null; }
     }
@@ -406,7 +408,7 @@ export class WorldBroadcast {
   /** #11099: the page's list of Souls by their bodies and whether each sleeps (`sleep`), read four times a second. One stays on it
    *  LISTED s longer: the picture runs behind the list when a Soul leaves, or puts on another body. */
   private souls: Souls = null; private soulsAt = -Infinity; private listed = new Map<string, number>();
-  ride: { azimuth: number; checked: number; /** When this side was taken; whether it will be blocked before the next look. */ from?: number; edge?: boolean; /** Where its rider sits, from the ride's own place. */ sits?: readonly number[];
+  ride: { azimuth: number; checked: number; /** When this side was taken; whether it will be blocked before the next look. */ from?: number; /** When another side was last looked for in vain, less RIDE_TURN. */ turned?: number; edge?: boolean; /** Where its rider sits, from the ride's own place. */ sits?: readonly number[];
     /** #10946: while the viewer stays on it: how near, since when this side, which side it is, and a slow move to the next. */
     near?: number; since?: number; badAt?: number; n?: number; cut?: boolean; move?: { from: RideSide; to: RideSide; began: number; lasts: number } | null;
     /** A ride that is small as drawn: its own shot (camera/ride-near.ts). */
@@ -662,8 +664,11 @@ export class WorldBroadcast {
     const { looked, all, cover, id, gone } = this.lookAt(pose, framing.souls, frame, aspect, rays);
     // (#12300: nobody of the picture to be seen, or not in a moment: one who goes down a stair. Who a viewer stays with is looked for otherwise, and a ride has its own rule)
     const e = id ? frame[id] : undefined, had0 = this.climbs, up = e && had0?.id === id && now > had0.at && now - had0.at < 1 ? (e.p[1] - had0.y) / (now - had0.at) : 0;
-    this.climbs = e ? { id: id!, y: e.p[1], at: now, fast: Math.abs(up) >= EMPTY.climb } : null;
+    const way: [number, number, number] | null = e && had0?.id === id && now > had0.at && Math.abs(up) >= EMPTY.climb ? [(e.p[0] - had0.x) / (now - had0.at), up, (e.p[2] - had0.z) / (now - had0.at)] : null;
+    this.climbs = e ? { id: id!, x: e.p[0], y: e.p[1], z: e.p[2], at: now, fast: !!way } : null;
     const ours = rays && !!framing.souls.length && framing.path !== 'ride' && !framing.key.startsWith('ride:') && !this.stayed;
+    // (who goes up or down a stair in the scene that is followed has one picture for the whole of it, where there is one)
+    if (ours && way && now - this.cutClock >= EMPTY.stands && this.stay?.stair(id!, way, frame, now)) { broadcastLog('stair', framing.key); this.empty.reset(); return; }
     const soon = ours && !gone && Math.abs(up) >= EMPTY.climb && now - this.cutClock >= 2 && this.lookAt(pose, framing.souls, { ...frame, [id!]: { ...e!, p: [e!.p[0], e!.p[1] + up * EMPTY.gone, e!.p[2]] } }, aspect, true).gone;
     // (#11868: with nobody awake a view without anybody is what there is to show)
     let why: EmptyWhy | null = ours && (gone || soon) ? 'gone' : looked === 'none' && !this.up ? null : looked;
@@ -687,7 +692,8 @@ export class WorldBroadcast {
     const own = this.stay?.staying?.auto ? this.stay.staying : null;
     if (own && this.choice?.kind === 'subjects' && emptyMode() !== 'keep') { const of = this.choice.members;
       if (this.bad.update(now, own.id, !!why || !framing.souls.some(x => of.includes(x)))) { broadcastLog('given-up', `${own.id} ${why ?? 'none'}`); this.stay!.giveUp(now); this.empty.reset(); return; } }
-    if (!this.empty.update(now, framing.key, why, !!own) && !soon || emptyMode() === 'keep' || own && now - this.cutClock < EMPTY.stands) return;
+    if (!this.empty.update(now, framing.key, why, !!own) && !soon || emptyMode() === 'keep' || own && now - this.cutClock < (why === 'gone' && this.quick.filter(t => t <= now && now - t < EMPTY.within).length < EMPTY.often ? EMPTY.blank : EMPTY.stands)) return;
+    if (own && now - this.cutClock < EMPTY.stands) this.quick = [...this.quick.slice(-3), now];
     const key = this.choice?.key;
     if (!key) return;
     // (#12140: nothing to see in the picture that goes on while a ride is waited for: the wait is over, the ride is not refused for it)
@@ -704,7 +710,9 @@ export class WorldBroadcast {
     this.picker.reject(key, now, true); if (why === 'none') this.picker.restViews(now); this.lastPick = -Infinity; this.refused = key; this.stage?.leave(); this.empty.reset();
   }
   /** Riders no picture showed, and until when they are not looked for again: SHUT_ONCE, SHUT when it was so a short while ago too. */
-  private climbs: { id: string; y: number; at: number; fast: boolean } | null = null;
+  /** When a picture of the scene followed was left before its `stands` s. */
+  private quick: number[] = [];
+  private climbs: { id: string; x: number; y: number; z: number; at: number; fast: boolean } | null = null;
   private shut = new Map<string, number>(); private unseenAt = new Map<string, number>();
   private lost(id: string, now: number): void { this.shut.set(id, now + (now - (this.unseenAt.get(id) ?? -Infinity) < 2 * SHUT ? SHUT : SHUT_ONCE)); this.unseenAt.set(id, now); }
   /** Whether something stands right before the lens in a picture not shown yet, or (`rides`) its rider is not to be seen in it. */
@@ -879,6 +887,7 @@ export class WorldBroadcast {
     this.ride = null;
     // (#10946: a plain view gives way to the planner's own shot in its first moments; after that it is a whole shot)
     const plainly = () => { if (!scenes || wallSeconds >= (on()?.plain ?? -Infinity)) return null; const plain = scenes.plainShot(choice, frame, wallSeconds, renderRoots, aspect, dt); if (plain) this.lastTick = tick; return plain; };
+    { const stair = scenes?.stairShot(choice, wallSeconds); if (stair) { this.lastTick = tick; return stair; } }
     { const room = scenes?.roomShot(choice, frame, wallSeconds, renderRoots, aspect, dt); if (room) { this.lastTick = tick; return room; } }
     if (scenes?.plainly(wallSeconds)) { const plain = plainly(); if (plain) return plain; }
     if (this.stage) {
@@ -889,6 +898,8 @@ export class WorldBroadcast {
       // (#10939: a shot that goes on from another framing is begun again on the stage as a return, which opens on one)
       // (#10946: and one stayed on that has stood its longest, with nothing new from the planner)
       if (scenes?.stoodLong(wallSeconds)) this.begunAnew = false;
+      // (#12300: nor does one picture of the scene Broadcast follows stand for ever)
+      if (scenes?.angleDue(wallSeconds)) { this.begunAnew = false; const was = this.rundownHeld(), p = view?.position; if (p && was?.path === 'planner') for (const id of new Set([choice.focus, ...was.souls])) this.stage.screen(id, [p[0], p[1], p[2]], wallSeconds + EMPTY.rest / 2); }
       // (#10945: another side is another place, for everybody in the picture)
       if (this.picker.turns !== this.turnsSeen) { this.turnsSeen = this.picker.turns; this.begunAnew = false; const p = view?.position; if (p && this.framing?.path === 'planner') for (const id of new Set([choice.focus, ...this.framing.souls ?? []])) this.stage.screen(id, [p[0], p[1], p[2]], wallSeconds + EMPTY.rest / 2); }
       const anew = on() ? on()!.anew > -Infinity : this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice;
@@ -919,6 +930,8 @@ export class WorldBroadcast {
         if (why === 'hidden' && n) { broadcastLog('shut', choice.key); this.lost(focus, wallSeconds); out = 'reject'; break; }
         broadcastLog('blocked', choice.key); was = [q.eye[0], q.eye[1], q.eye[2]]; this.stage.screen(choice.focus, was, wallSeconds + EMPTY.rest); this.stage.leave(); out = film();
       }
+      // (#12300: refused right after a cut: the picture that has just come stands first)
+      if (out === 'reject' && on()?.auto && this.onScreen && this.rundownHeld()?.key === choice.key && wallSeconds - this.cutClock < EMPTY.stands) { this.lastTick = tick; this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:refused`, held: true as const }; }
       if (out === 'reject' && on()) { broadcastLog('reject', choice.key); scenes!.elsewhere(wallSeconds); }
       // (#10945: still busy: from another side, as `picker.turns` says in the next frame)
       // (and from this place none of those in the picture for a while, whoever of them comes next)
@@ -1044,17 +1057,22 @@ export class WorldBroadcast {
     else {
       const staying = this.stayed; anew = true; if (staying) this.stay!.rideAnew(this.ride, wallSeconds, s => clear(s.azimuth, s.near), (a, b) => { const p = riderPose(c, a.azimuth, a.near).position, q = riderPose(c, b.azimuth, b.near).position; return this.rendered.drawn(() => this.rendered.reach(p, q)) >= Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) - .05; });
       // (#10946: left in the middle of such a move, or nearer: automatic has its ordinary ride again, from a side that is clear)
-      else { const left = !!this.ride.move || (this.ride.near ?? 1) !== 1; this.ride.cut = left; if (left) { this.ride.move = null; this.ride.near = undefined; this.ride.checked = -Infinity; } }
+      else { const left = !!this.ride.move || (this.ride.near ?? 1) !== 1; this.ride.cut = left; if (left) { this.ride.move = null; this.ride.near = undefined; this.ride.checked = -Infinity; this.ride.from = wallSeconds; } }
       anew = false;
       if (!this.ride.move) this.ride.azimuth += RIDER_DRIFT * Math.max(0, Math.min(.1, step));
       // (looked at once a second; where it will not be free for so long, five times, and it is left just before that)
-      if (wallSeconds - this.ride.checked >= (this.ride.edge ? .2 : 1)) { this.ride.checked = wallSeconds;
+      if (wallSeconds - this.ride.checked >= (this.ride.edge ? .2 : 1)) { const stood = wallSeconds - this.ride.checked; this.ride.checked = wallSeconds;
+        // (while the page stood still nobody saw this side)
+        if (stood > 3 && stood < Infinity) this.ride.turned = Math.max(this.ride.from ?? -Infinity, this.ride.turned ?? -Infinity) + stood;
         const free = clear(this.ride.azimuth); this.ride.edge = free && !staying && !soon(this.ride.azimuth);
         const on = free && (!this.ride.edge || soon(this.ride.azimuth, .3));
         // (#10946: stayed on, a post before the rider for a moment is no reason; for 3 s it is, and it goes to another side its own way)
         if (staying) this.stay!.rideBlocked(this.ride, wallSeconds, !free);
         // (#11457: the picture jumps to the other side: a cut)
-        else if (!on) { const sides = riderAzimuths(this.ride.azimuth - Math.PI / 2), good = sides.filter(a => clear(a) && soon(a)), to = good.find(a => soon(a, 2.2)) ?? good[0] ?? (free ? undefined : sides.find(a => clear(a))); if (to !== undefined) { this.ride.azimuth = to; this.ride.cut = true; this.ride.from = wallSeconds; this.ride.edge = false; } } }
+        else if (!on) { const sides = riderAzimuths(this.ride.azimuth - Math.PI / 2), good = sides.filter(a => clear(a) && soon(a)), to = good.find(a => soon(a, 2.2)) ?? good[0] ?? (free ? undefined : sides.find(a => clear(a))); if (to !== undefined) { this.ride.azimuth = to; this.ride.cut = true; this.ride.from = wallSeconds; this.ride.edge = false; } }
+        // (#12300: nor does one picture of a ride in the scene that is followed stand for ever: the other side, a cut, where it is free and stays so; else asked again in 3 s)
+        else if (this.stay?.staying?.auto && wallSeconds - Math.max(this.ride.from ?? -Infinity, this.ride.turned ?? -Infinity) >= RIDE_TURN) { const at = this.ride.azimuth, to = riderAzimuths(at - Math.PI / 2).find(a => Math.cos(a - at) < .5 && clear(a) && soon(a) && soon(a, 2.2));
+          if (to === undefined) this.ride.turned = wallSeconds - RIDE_TURN + 3; else { this.ride.azimuth = to; this.ride.cut = true; this.ride.from = wallSeconds; this.ride.edge = false; } } }
     }
     this.ride.sits = c.p.map((v, i) => rider[i] - v);
     return riderPose(c, this.ride.azimuth, this.ride.near);
@@ -1085,6 +1103,8 @@ export class WorldBroadcast {
   /** How many pictures were asked for, and which was the last with a ride in it. */
   private pictures = 0; private rode = -1;
   private halt: { of?: string; who: string; p: readonly number[]; since: number; small: boolean } | null = null;
+  /** Whether a place at `eye` is under a roof as whoever is filmed is, or in the open as they are: through a window nobody is well seen. */
+  sameSide(who: readonly number[], eye: readonly number[]): boolean { const m = this.space?.map; return !m?.roomAt || !!m.roomAt(who[0], who[1] + 1, who[2]) === !!m.roomAt(eye[0], eye[1], eye[2]); }
   /** How far from `a` towards `b` (m) a room begins that whoever is filmed is not in, by the map of open space; Infinity: none. */
   private indoors(who: readonly number[], a: readonly number[], b: readonly number[]) {
     const m = this.space?.map; if (!m?.roomAt) return Infinity; const own = m.roomAt(who[0], who[1] + 1, who[2]);
@@ -1103,7 +1123,7 @@ export class WorldBroadcast {
     // (known only now: the shot from far off has a shot's time first)
     if (same && !known && now - this.rideFrom < NEAR.cut) { this.unsized = now; return stays(); }
     const was = known ? jumped ? movedOn(known) : known : same || c.id && r?.of ? unplaced(size, now, (r!.n ?? 0) + 1) : null, dr = this.rendered, whole = !this.onScreen, point = (b: readonly number[]) => ({ x: { p: b, points: [b] } });
-    const next = () => rideNear(was, size, wayOf(c.p, rider, future()), c.yaw, now, clock, this.stayed, this.rideSide,
+    const next = () => rideNear(was, size, wayOf(c.p, rider, future()), c.yaw, now, clock, this.stayed || (this.stay?.staying?.auto ? RIDE_TURN : false), this.rideSide,
       { clear: (p, m) => dr.clear(p, m), reach: (a, b) => dr.reach(a, b), sees: (a, b) => dr.seen({ position: a } as unknown as CameraPose, ['x'], point(b) as never) === 1, indoors: (a, b) => this.indoors(rider, a, b) }, whole);
     // (what is drawn is listed anew once a second, on a picture of its own; the ride waits for that one before its first place is looked for)
     const looks = looksNow(was, now), lists = looks && (!r || jumped || now - this.rideListed >= 1 || now < this.rideListed);
