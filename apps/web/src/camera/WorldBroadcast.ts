@@ -662,8 +662,11 @@ export class WorldBroadcast {
     const { looked, all, cover, id, gone } = this.lookAt(pose, framing.souls, frame, aspect, rays);
     // (#12300: nobody of the picture to be seen, or not in a moment: one who goes down a stair. Who a viewer stays with is looked for otherwise, and a ride has its own rule)
     const e = id ? frame[id] : undefined, had0 = this.climbs, up = e && had0?.id === id && now > had0.at && now - had0.at < 1 ? (e.p[1] - had0.y) / (now - had0.at) : 0;
-    this.climbs = e ? { id: id!, y: e.p[1], at: now, fast: Math.abs(up) >= EMPTY.climb } : null;
+    const way: [number, number, number] | null = e && had0?.id === id && now > had0.at && Math.abs(up) >= EMPTY.climb ? [(e.p[0] - had0.x) / (now - had0.at), up, (e.p[2] - had0.z) / (now - had0.at)] : null;
+    this.climbs = e ? { id: id!, x: e.p[0], y: e.p[1], z: e.p[2], at: now, fast: !!way } : null;
     const ours = rays && !!framing.souls.length && framing.path !== 'ride' && !framing.key.startsWith('ride:') && !this.stayed;
+    // (who goes up or down a stair in the scene that is followed has one picture for the whole of it, where there is one)
+    if (ours && way && now - this.cutClock >= EMPTY.stands && this.stay?.stair(id!, way, frame, now)) { broadcastLog('stair', framing.key); this.empty.reset(); return; }
     const soon = ours && !gone && Math.abs(up) >= EMPTY.climb && now - this.cutClock >= 2 && this.lookAt(pose, framing.souls, { ...frame, [id!]: { ...e!, p: [e!.p[0], e!.p[1] + up * EMPTY.gone, e!.p[2]] } }, aspect, true).gone;
     // (#11868: with nobody awake a view without anybody is what there is to show)
     let why: EmptyWhy | null = ours && (gone || soon) ? 'gone' : looked === 'none' && !this.up ? null : looked;
@@ -704,7 +707,7 @@ export class WorldBroadcast {
     this.picker.reject(key, now, true); if (why === 'none') this.picker.restViews(now); this.lastPick = -Infinity; this.refused = key; this.stage?.leave(); this.empty.reset();
   }
   /** Riders no picture showed, and until when they are not looked for again: SHUT_ONCE, SHUT when it was so a short while ago too. */
-  private climbs: { id: string; y: number; at: number; fast: boolean } | null = null;
+  private climbs: { id: string; x: number; y: number; z: number; at: number; fast: boolean } | null = null;
   private shut = new Map<string, number>(); private unseenAt = new Map<string, number>();
   private lost(id: string, now: number): void { this.shut.set(id, now + (now - (this.unseenAt.get(id) ?? -Infinity) < 2 * SHUT ? SHUT : SHUT_ONCE)); this.unseenAt.set(id, now); }
   /** Whether something stands right before the lens in a picture not shown yet, or (`rides`) its rider is not to be seen in it. */
@@ -879,6 +882,7 @@ export class WorldBroadcast {
     this.ride = null;
     // (#10946: a plain view gives way to the planner's own shot in its first moments; after that it is a whole shot)
     const plainly = () => { if (!scenes || wallSeconds >= (on()?.plain ?? -Infinity)) return null; const plain = scenes.plainShot(choice, frame, wallSeconds, renderRoots, aspect, dt); if (plain) this.lastTick = tick; return plain; };
+    { const stair = scenes?.stairShot(choice, wallSeconds); if (stair) { this.lastTick = tick; return stair; } }
     { const room = scenes?.roomShot(choice, frame, wallSeconds, renderRoots, aspect, dt); if (room) { this.lastTick = tick; return room; } }
     if (scenes?.plainly(wallSeconds)) { const plain = plainly(); if (plain) return plain; }
     if (this.stage) {

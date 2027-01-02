@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from 'three';
-import { WorldBroadcast } from '../src/camera/WorldBroadcast.ts';
+import { inFrame, WorldBroadcast } from '../src/camera/WorldBroadcast.ts';
 import { channels } from '../src/camera/scene-channels.ts';
 import { HOLD } from '../src/camera/scene-hold.ts';
 import { SceneStay } from '../src/camera/scene-stay.ts';
@@ -330,4 +330,18 @@ test('#12300: with its people hidden from everywhere the scene is given up, and 
     const cuts = rows.slice(0, left).filter((r) => r.cut).map((r) => r.t); for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i]! - cuts[i - 1]! >= 2.9, `cuts ${(cuts[i]! - cuts[i - 1]!).toFixed(2)} s apart`);
     assert.ok(cuts.length, 'another angle was tried');
   } finally { drawn[0]!.remove(box); w.close(); }
+});
+test('#12300: one of a followed scene goes up a stair: one picture that stands shows them the whole way; where no place shows most of the way there is none', async () => {
+  for (const shut of [false, true]) {
+    const w = await open(); w.play(30); const s = stayOf(w) as SceneStay, id = s.staying!.focus, from = [...w.frame[id]!.p] as [number, number, number], began = w.now();
+    const over = new Mesh(new BoxGeometry(60, .2, 60), new MeshBasicMaterial({ side: 2 })); over.position.set(from[0], 1.95, 0); over.updateMatrixWorld(true); if (shut) drawn[0]!.add(over);
+    try {
+      const rows = w.play(5, () => { const t = w.now() - began; w.frame[id]!.p = [from[0] + t * .7, Math.min(3, t * .6), from[2]]; });
+      const on = rows.filter((r) => r.shot.endsWith(':stair'));
+      if (shut) { assert.equal(on.length, 0, 'the way goes through a ceiling'); continue; }
+      assert.ok(on.length > 3 * 20, `it stood ${on.length / 20} s`); assert.equal(on.filter((r) => r.cut).length, 1, 'one cut');
+      assert.ok(inFrame(w.shot()!.pose as never, 16 / 9, [w.frame[id]!.p[0], w.frame[id]!.p[1] + 1, w.frame[id]!.p[2]]), 'in the picture to the top');
+      assert.ok(!w.play(8).at(-1)!.shot.endsWith(':stair'), 'and it ends');
+    } finally { drawn[0]!.remove(over); w.close(); }
+  }
 });

@@ -62,7 +62,7 @@ go on, the same as the channels' (`scene-channels.ts`: every Soul is in exactly 
 
 A scene that begins somewhere else (20 m and more) opens on one wide picture (`opens`, 8 s). Then the sequences below cut between the group, who speaks and who listens, a little slower (`SEQUENCES.followed`), and a face comes back after
 14 s. Who has the floor of what they do is filmed as [such](#an-activity-that-one-has-the-floor-of). Who of the scene speaks beside them has the picture for a turn (`beside`). A scene that cannot be filmed as asked is tried with
-another of its people, then shown plainly (`plainShot`); with no good picture from anywhere for 6 s it is given up. Whoever is on another floor than the one it is about is in no picture with them (`LEVEL`), and a picture that has just come stands 3 s (`EMPTY.stands`). A page keeps what was followed, for how long, why it was left and
+another of its people, then shown plainly (`plainShot`); with no good picture from anywhere for 6 s it is given up. Who goes up or down a stair has one picture that stands for the whole way, from the foot, the landing or above, where one shows two thirds of it (`STAIR`). Whoever is on another floor than the one it is about is in no picture with them (`LEVEL`), and a picture that has just come stands 3 s (`EMPTY.stands`). A page keeps what was followed, for how long, why it was left and
 how many others there were in `window.__soulsScenes`.
 
 With everybody asleep or nobody there, while the piece is still loading, and with `?director=stories`, the director's own rules hold:
