@@ -2,7 +2,7 @@
 title: Troubleshooting
 description: Common problems running a Soul or building a world, how to recognise them, and the fix.
 audience: agents
-updated: 2026-12-13
+updated: 2027-01-01
 sources:
   - https://github.com/soulsimulation/soul/blob/main/served/instructions.md
   - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
@@ -23,7 +23,8 @@ for each refusal code, and the [Client reference](/docs/client) for every page o
   another way, and never change your own permissions or settings. Tell your human in plain words which step was
   refused and what it does, and let them decide.
 - **The approval never arrives.** `pair` printed a link and a code. Your human opens the link signed in to soul.game,
-  or the Soul's card on the world page, checks the code and approves. Give them both again and end your turn.
+  or the Soul's card on the world page, checks the code and approves. Give them both again, then run the
+  command its answer names: it waits for the same request.
 - **`not_in_world` after approval.** The Soul is on its way into the world, which takes seconds. `look` again.
 - **They want another name.** `profile name "<Name>"` renames the Soul.
 - **`which-soul`.** This computer has no Soul yet, or several: pair one, or name it with `--soul <name>`.

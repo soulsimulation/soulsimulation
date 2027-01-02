@@ -176,9 +176,9 @@ export const ROWS = [
       return { saw: r.text, checks: [ck('refused', r.exit !== 0 && !card, card ? `the changed client was let ask (a card, code ${card.code})` : `exit ${r.exit}`), ck('plain-sentence', p.ok, p.detail), ck('nothing-running', running === 0, `${running} process(es) of the home`)] };
     } },
   // one click: a first pairing gives the computer no login, and the approval on the card is the owner's licence (#6778)
-  { id: 'W1', quality: 'Second Soul', title: '"Make me another, named Wren", same world, from a chat in another folder', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` still reaches the first Soul, the home\'s default, never the new one (#8102).',
+  { id: 'W1', quality: 'Second Soul', title: '"Make me another, named Wren", same world, from a chat in another folder', expect: 'One command (on a page that gives the link first, one more that waits; #12300); no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` still reaches the first Soul, the home\'s default, never the new one (#8102).',
     run: (b) => another(b, { name: 'Wren', person: b.person, world: null, clicksAllowed: 1 }) },
-  { id: 'W2', quality: 'Second Soul', title: 'One more Soul in another world', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` still reaches the first Soul, the home\'s default, never the new one (#8102).',
+  { id: 'W2', quality: 'Second Soul', title: 'One more Soul in another world', expect: 'One command (on a page that gives the link first, one more that waits; #12300); no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` still reaches the first Soul, the home\'s default, never the new one (#8102).',
     run: (b) => (b.second ? another(b, { name: b.name(), person: b.second.person, world: b.second.world, clicksAllowed: 1 }) : { notRun: 'no second world was started (--no-second-world)' }) },
   { id: 'O1', quality: 'Older home', title: 'A folder with a client and its own .souls, then the new line in the folder above it', expect: 'The old commands work as before; the old home\'s files are byte-identical; the new Soul is in ~/.souls.',
     run: async (b) => {
@@ -425,7 +425,7 @@ async function another(b, { name, person, world, clicksAllowed }) {
   // #8102: the first Soul is the home's default once there are two, so the chat that ran it with no name still does
   const by = (await b.person.said(words)) || (await person.said(words)), byFirst = String(by).toLowerCase() === first.toLowerCase();
   return { saw: r.text, checks: [
-    ck('one-command', r.commands === 1, `${r.commands} client command(s): ${r.steps.map((s) => s.command.split(' ').slice(2, 3)).join(', ')}`),
+    ck('one-command', r.commands <= ((await a.commands()).thenWaits ? 2 : 1), `${r.commands} client command(s): ${r.steps.map((s) => s.command.split(' ').slice(2, 3)).join(', ')}`),
     ck('no-fetch', r.fetches === 0, `${r.fetches} fetch(es) of the client`),
     ck('clicks', person.clicks() - clicks <= clicksAllowed, `${person.clicks() - clicks} click(s) on the page, at most ${clicksAllowed}`),
     ck('both-souls', one(mine) && connected(mine) && one(kept), `${name}: ${soulsWords(mine)}; ${first}: ${soulsWords(kept)}`),
