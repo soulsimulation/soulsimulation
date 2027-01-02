@@ -16,7 +16,7 @@ const hold=(h:Held|null)=>{held=h;tell();};
 function say(text:string){note=text;tell();clearTimeout(noteTimer);noteTimer=setTimeout(()=>{note=null;tell();},4_000);}
 if(typeof window!=='undefined')onBroadcastChosen(()=>{if(held)hold(null);});
 
-export type Stage={handle:WorldViewerHandle|null;/** Where a Soul's body is, metres; null: not in the world. */poseOf:(soulId:string)=>Point|null;/** The page's id of a Soul's body. */entityOf:(soulId:string)=>string|null;nameOf:(soulId:string)=>string};
+export type Stage={handle:WorldViewerHandle|null;/** Where a Soul's body is, metres; null: not in the world. */poseOf:(soulId:string)=>Point|null;/** The page's id of a Soul's body. */entityOf:(soulId:string)=>string|null};
 
 /** They are still with it: within this of where it was, m. */
 const WITH_M=15;
@@ -25,8 +25,8 @@ const PLACE_M=20;
 /** Those of a line who are still where it was. `at`: that place; null: not known, then whoever is in the world. */
 export const stillThere=(ids:readonly string[],at:Point|null,poseOf:(id:string)=>Point|null):string[]=>ids.filter(id=>{const p=poseOf(id);return !!p&&(!at||Math.hypot(p[0]-at[0],p[2]-at[2])<=WITH_M);});
 
-export function toSoul(id:string,s:Stage):void{
- if(!s.poseOf(id)){say(`${s.nameOf(id)==='someone'?'That Soul':s.nameOf(id)} is not here now`);return;}
+export function toSoul(id:string,name:string,s:Stage):void{
+ if(!s.poseOf(id)){say(`${name} is not here now`);return;}
  sent++;void loadScenes().then(m=>m?.channels.automatic());
  if(requestFollowSoul(id))hold({kind:'soul',id});
 }
@@ -43,6 +43,21 @@ export async function toLine(r:ChatRow,s:Stage):Promise<void>{
  // (Broadcast works its scenes out a moment after it has the camera)
  for(let i=0;i<8;i++){if(scenes?.channels.goTo(bodies))return;await new Promise(f=>setTimeout(f,250));if(mine!==sent)return;}
  if(requestFollowSoul(here[0]!))hold({kind:'soul',id:here[0]!});
+}
+/** How long a Soul the camera is held on may be out of the world that goes on, ms, before the camera goes back to automatic. */
+export const GONE_MS=5_000;
+let missing:{id:string;tick:number;ms:number;at:number}|null=null;
+/** Looked at every second or so while the camera is held. `tick`: of the picture; null while the page has no world (the line is lost, the picture is
+ *  made anew): that time does not count, nor does one in which the picture stands. Whoever comes back in time is followed again. */
+export function mindHeld(w:{there:(soulId:string)=>boolean;tick:number|null;now:number;handle:WorldViewerHandle|null}):void{
+ if(held?.kind!=='soul'||missing&&missing.id!==held.id)missing=null;
+ if(held?.kind!=='soul'||w.tick===null){if(missing)missing.at=w.now;return;}
+ const id=held.id;
+ if(w.there(id)){if(missing){missing=null;requestFollowSoul(id);}return;}
+ missing??={id,tick:w.tick,ms:0,at:w.now};
+ if(w.tick!==missing.tick)missing.ms+=w.now-missing.at;
+ missing.tick=w.tick;missing.at=w.now;
+ if(missing.ms>=GONE_MS){missing=null;toAutomatic(w.handle);}
 }
 export function toAutomatic(handle:WorldViewerHandle|null):void{
  sent++;void loadScenes().then(m=>m?.channels.automatic());requestBroadcast();handle?.setCameraMode('broadcast');hold(null);

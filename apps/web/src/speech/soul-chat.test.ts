@@ -101,3 +101,19 @@ test('a name keeps its colour for the life of the page, however many come later;
   for (let i = 0; i < COLOURS.length; i++) { seen = [`s_${i}`, ...seen]; assert.equal(new Set(few.of(seen).values()).size, seen.length, 'while there is a colour left nobody shares one'); }
   assert.equal(few.of(['s_new', ...seen]).get('s_new'), few.of(seen).get('s_0'), 'with all given: that of the name farthest away in the chat');
 });
+
+test('a Soul the camera is held on and who leaves the world gives it back after a few seconds; one only missing for a moment does not', async () => {
+  const sent: string[] = [], listeners = new Map<string, ((e: Event) => void)[]>(), saved = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = { addEventListener: (k: string, f: (e: Event) => void) => listeners.set(k, [...listeners.get(k) ?? [], f]), removeEventListener() {},
+    dispatchEvent: (e: CustomEvent<{ soulId?: string }>) => { if (e.detail?.soulId) sent.push(`follow ${e.detail.soulId}`); for (const f of listeners.get(e.type) ?? []) f(e); return true; } };
+  try {
+    const { GONE_MS, heldCamera, mindHeld, toSoul } = await import('./chat-camera.ts');
+    const handle = { setCameraMode: (m: string) => sent.push(m) } as never, there = new Set(['s_ada']); let now = 0, tick = 0;
+    const pass = (s: number, line: 'goes on' | 'stands' | 'lost' = 'goes on') => { for (let i = 0; i < s; i++) { now += 1000; if (line === 'goes on') tick += 20; mindHeld({ there: (id) => there.has(id), tick: line === 'lost' ? null : tick, now, handle }); } };
+    const look = () => toSoul('s_ada', 'Ada', { handle, poseOf: () => [0, 0, 0], entityOf: () => null });
+    look(); pass(600); assert.deepEqual(heldCamera(), { kind: 'soul', id: 's_ada' }, 'however long');
+    there.clear(); pass(3); there.add('s_ada'); pass(60); assert.equal(heldCamera()?.id, 's_ada', 'gone for a moment'); assert.deepEqual(sent, ['follow s_ada', 'follow s_ada'], 'and followed again');
+    there.clear(); pass(1); pass(120, 'lost'); pass(120, 'stands'); assert.equal(heldCamera()?.id, 's_ada', 'the page has no world: nobody left it'); there.add('s_ada'); pass(1);
+    sent.length = 0; there.clear(); pass(GONE_MS / 1000 + 1); assert.equal(heldCamera(), null); assert.deepEqual(sent, ['broadcast'], 'back to automatic'); pass(60); assert.equal(sent.length, 1);
+  } finally { (globalThis as { window?: unknown }).window = saved; }
+});

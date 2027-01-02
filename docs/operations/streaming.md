@@ -174,7 +174,7 @@ adds to the page itself and logs that warning once.
   not load (`apps/web/src/start/on-air.ts`). Rehearse with `--record` and look at the picture before going live. An
   earlier copy of the tool added `?stream=1`, which the page reads as "draw only what is within one metre of the
   camera": fetch the tool again.
-- `?onair=1` shows the picture, its subtitles and two standing lines at the top: "Live" with the time of the streaming computer, and
+- `?onair=1` shows the picture, its subtitles and two small labels: "Live" with the time of the streaming computer at the top left, and at the top right
   what somebody tells their agent to join this world (the words are in `apps/web/src/start/join-prompt.ts`). Nothing else: no bar, no
   panels, no buttons, no names over heads, no pointer at rest. Key **C**
   opens and closes Soul chat beside it without a reload, remembered in that browser; `&chat=1` opens it from the start,
@@ -182,6 +182,7 @@ adds to the page itself and logs that warning once.
   between it, quieter, what Souls do.
 - The camera on air: a drag, the wheel or a key takes it, and after 20 s without one Broadcast goes on. A click in the chat on a
   Soul, on a place or on what was done sends it there, and it stays there until key **B** or "Back to automatic" at the chat's foot.
+  When the Soul it follows leaves the world, it goes back to automatic by itself after 5 seconds.
 - The subtitles are larger there, a share of the picture, in two rows at most, so that they can be read on a phone.
 - On air the words are subtitles with the free camera too, unless that browser was set to Bubbles or Off (the camera menu's
   "Conversation", on the page without `onair`).

@@ -13,7 +13,9 @@ export function OnAirLines({world,live}:{world:string;/** False while the pictur
  useEffect(()=>{const t=setTimeout(()=>setNow(Date.now()),minuteLeft(Date.now())+20);return()=>clearTimeout(t);},[now]);
  return <div className="on-air-lines">
   {live&&<p className="on-air-live"><b>Live</b> {localTime(now)}</p>}
-  <p className="on-air-join">{JOIN_WITH_AGENT}</p>
-  <p className="on-air-prompt">{joinPrompt(world)}</p>
+  <div className="on-air-join">
+   <p>{JOIN_WITH_AGENT}</p>
+   <p className="on-air-prompt">{joinPrompt(world)}</p>
+  </div>
  </div>;
 }

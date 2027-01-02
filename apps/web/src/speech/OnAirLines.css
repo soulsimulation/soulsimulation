@@ -1,12 +1,12 @@
-/* A live stream's two standing lines, at the top in the middle: the players that show a stream lay their own controls over its foot and its corners.
-   Their size is a share of the whole picture, so that they can be read on a phone that shows it small. */
-.on-air-lines{--u:min(1vw,1.78vh);position:absolute;z-index:5;top:calc(2*var(--u));left:50%;transform:translateX(-50%);display:grid;grid-template-columns:auto auto;justify-content:space-between;align-items:center;gap:calc(.35*var(--u)) calc(2*var(--u));
- width:max-content;max-width:calc(100% - 3*var(--u));box-sizing:border-box;padding:calc(.45*var(--u)) calc(.65*var(--u)) calc(.65*var(--u));border-radius:calc(1.3*var(--u));background:rgba(12,14,12,.7);
- pointer-events:none;font:500 calc(1.8*var(--u))/1.25 system-ui,sans-serif;color:#f4f4ee}
+/* What stands over a live stream's picture, small and quiet: that it is live, top left, and how one joins, top right, out of the middle where faces are.
+   Sizes are a share of the whole picture, just large enough to be read on a phone that shows it 390 px wide. */
+.on-air-lines{--u:min(1vw,1.78vh);position:absolute;z-index:5;top:calc(1.7*var(--u));left:calc(1.7*var(--u));right:calc(1.7*var(--u));display:flex;justify-content:space-between;align-items:flex-start;gap:calc(2*var(--u));
+ pointer-events:none;font:500 calc(1.25*var(--u))/1.3 system-ui,sans-serif;color:#f4f4ee}
 .on-air-lines p{margin:0}
-.on-air-live{padding-left:calc(.9*var(--u));font-variant-numeric:tabular-nums}
-.on-air-live b{font-weight:800;margin-right:.2em}
-.on-air-live b::before{content:"";display:inline-block;width:.55em;height:.55em;margin-right:.45em;border-radius:50%;background:#ff4b3e;vertical-align:.06em}
-.on-air-join{grid-column:2;padding-right:calc(.9*var(--u))}
+.on-air-live,.on-air-join{box-sizing:border-box;border-radius:calc(.8*var(--u));background:rgba(12,14,12,.46)}
+.on-air-live{flex:none;padding:calc(.3*var(--u)) calc(.8*var(--u));font-variant-numeric:tabular-nums}
+.on-air-live b{font-weight:700;margin-right:.15em}
+.on-air-live b::before{content:"";display:inline-block;width:.5em;height:.5em;margin-right:.45em;border-radius:50%;background:#ff4b3e;vertical-align:.08em}
+.on-air-join{margin-left:auto;padding:calc(.35*var(--u)) calc(.4*var(--u)) calc(.4*var(--u));text-align:center}
 /* as one types it into a chat */
-.on-air-prompt{grid-column:1/-1;box-sizing:border-box;padding:calc(.33*var(--u)) calc(.9*var(--u));border:1px solid #ffffff59;border-radius:calc(.9*var(--u));background:#ffffff1f;color:#fff;font-weight:650;font-size:calc(2.1*var(--u));text-align:center;text-wrap:balance}
+.on-air-prompt{margin-top:calc(.25*var(--u))!important;padding:calc(.15*var(--u)) calc(.6*var(--u));border:1px solid #ffffff4d;border-radius:calc(.5*var(--u));text-wrap:balance}

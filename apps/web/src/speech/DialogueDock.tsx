@@ -7,6 +7,7 @@ import {dialogueRequests,speakingNow,speakNow,wantAnchors} from './dialogue-spea
 import {chatNames,soulColours} from '../souls/soul-colours.ts';
 import {noRoomIn,Subtitles,underSubtitles,useBuildBar,useScreen,useSpeechLook,useWordsApart} from './Subtitles.tsx';
 import {keepWorldLog,type LogBody} from './world-log-page.ts';
+import {mindHeld} from './chat-camera.ts';
 import {Calm,SoulChat,useChatView,type Here} from './SoulChat.tsx';
 import {OnAirLines} from './OnAirLines.tsx';
 import './DialogueDock.css';
@@ -52,6 +53,9 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf,wo
  const logs=active&&(chat.open||chat.air),[,drawLog]=useState(0),logRead=useRef<Parameters<typeof keepWorldLog>[1]>(()=>null);
  logRead.current=()=>{const b=held&&state?.presentation==='live'?bodies():null;return b&&{tick:shownTick!,bodies:b,stateOf};};
  useEffect(()=>logs?keepWorldLog(store.chat,()=>logRead.current(),()=>drawLog(n=>n+1)):undefined,[logs,store]);
+ // a Soul the camera was sent to from the chat, and who has left the world, holds it no longer, whether the chat is open or not
+ const heldRead=useRef<()=>void>(()=>{});heldRead.current=()=>mindHeld({there:id=>souls.has(id),tick:held?shownTick:null,now:performance.now(),handle:handle??null});
+ useEffect(()=>{const t=setInterval(()=>heldRead.current(),1000);return()=>clearInterval(t);},[]);
  const selected=state?.selection.soulId??null;
  useEffect(()=>{if(soulContext&&selected!==soulContext)setSoulContext(null);},[selected,soulContext]);
  useEffect(()=>setCardOpen(undefined),[selected,focus]);
@@ -101,9 +105,9 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf,wo
  const cardThread=inCard?cardOpen===undefined?cardThreads[0]?.t.id:cardOpen:null,readInCard=cardThread&&lastLineInView(slot!,cardThread)?cardThread:null;
  return <>
   {active&&<Subtitles root={root} screen={screen} state={state} threads={threads} held={held} look={speech.look} build={build} readInCard={readInCard} chatColour={chatColour}/>}
-  {active&&chat.air&&<OnAirLines world={worldName} live={state?.presentation!=='history'}/>}
+  {active&&chat.air&&<OnAirLines world={worldName} live={state?.presentation!=='history'&&!state?.unavailableReason}/>}
   {active&&chat.calm&&<Calm cameraMode={state?.cameraMode} handle={handle}/>}
-  {active&&chat.open&&<SoulChat log={store.chat} version={store.chat.version} tick={held?shownTick:null} colours={chatColour??NO_COLOURS} worldName={worldName} handle={handle} poseOf={poseOf} entityOf={entityOf} nameOf={nameOf} here={present}/>}
+  {active&&chat.open&&<SoulChat log={store.chat} version={store.chat.version} tick={held?shownTick:null} colours={chatColour??NO_COLOURS} worldName={worldName} handle={handle} poseOf={poseOf} entityOf={entityOf} here={present}/>}
   {active&&<Markers list={markers} hidden={t=>speech.look==='subtitles'&&underSubtitles(screen,t.id,shownTick??0)} nameOf={nameOf} open={frameGroup}/>}
   {inCard&&cardThreads.length>0&&createPortal(<CardThreads list={cardThreads} now={now} nameOf={nameOf} open={cardOpen} setOpen={setCardOpen} follow={frameGroup}/>,slot!)}
   {active&&(focus||soulContext)&&!inCard&&<section className="dialogue-dock open contextual" style={{top,maxHeight:`calc(100% - ${top+16}px)`,['--lines-max' as string]:'35dvh'}} aria-label={soulContext?`${nameOf(soulContext)} conversations`:'Live conversation'}>

@@ -34,7 +34,7 @@ export function ChatButtons(){
 }
 
 /** Everything said aloud in the world, beside the picture; on a phone over its lower part. */
-export function SoulChat({log,version,tick,colours,worldName,handle,poseOf,entityOf,nameOf,here}:{log:SoulChatLog;version:number;/** The tick of the picture; null: none yet. */tick:number|null;colours:ReadonlyMap<string,string>;worldName:string;handle:WorldViewerHandle|null;entityOf:(soulId:string)=>string|null;nameOf:(soulId:string)=>string;poseOf:(soulId:string)=>Point|null;/** Who is in the world now, and what each does in the page's own words. */here:readonly Here[]}){
+export function SoulChat({log,version,tick,colours,worldName,handle,poseOf,entityOf,here}:{log:SoulChatLog;version:number;/** The tick of the picture; null: none yet. */tick:number|null;colours:ReadonlyMap<string,string>;worldName:string;handle:WorldViewerHandle|null;entityOf:(soulId:string)=>string|null;poseOf:(soulId:string)=>Point|null;/** Who is in the world now, and what each does in the page's own words. */here:readonly Here[]}){
  const {calm,air,talk}=useChatView(),held=useSyncExternalStore(onChatCamera,heldCamera,heldCamera),note=useSyncExternalStore(onChatCamera,cameraNote,cameraNote);
  const [open,setOpen]=useState<ReadonlySet<string>>(new Set()),[full,setFull]=useState<ReadonlySet<string>>(new Set());
  const [places,setPlaces]=useState<{of:Places}|null>(null);
@@ -64,8 +64,8 @@ export function SoulChat({log,version,tick,colours,worldName,handle,poseOf,entit
  const onScroll=()=>{const el=list.current!;stick.current=el.scrollTop+el.clientHeight>=el.scrollHeight-24;if(stick.current)setUnread(0);clearTimeout(back.current);if(air&&!stick.current)back.current=setTimeout(jump,CAMERA_IDLE_MS);};
  const jump=()=>{const el=list.current;if(!el)return;stick.current=true;el.scrollTop=el.scrollHeight;setUnread(0);};
  const add=(set:ReadonlySet<string>,k:string)=>new Set([...set,k].slice(-50));
- const stage=useRef<Stage>({handle,poseOf,entityOf,nameOf});stage.current={handle,poseOf,entityOf,nameOf};
- const press=useMemo(()=>({follow:(id:string)=>toSoul(id,stage.current),look:(r:ChatRow)=>{void toLine(r,stage.current);},place:(p:Point|null|undefined)=>toPlace(p,stage.current),unfold:(k:string)=>setOpen(s=>add(s,k)),whole:(k:string)=>setFull(s=>add(s,k))}),[]);// eslint-disable-line react-hooks/exhaustive-deps -- `stage` has the latest
+ const stage=useRef<Stage>({handle,poseOf,entityOf});stage.current={handle,poseOf,entityOf};
+ const press=useMemo(()=>({follow:(id:string,name:string)=>toSoul(id,name,stage.current),look:(r:ChatRow)=>{void toLine(r,stage.current);},place:(p:Point|null|undefined)=>toPlace(p,stage.current),unfold:(k:string)=>setOpen(s=>add(s,k)),whole:(k:string)=>setFull(s=>add(s,k))}),[]);// eslint-disable-line react-hooks/exhaustive-deps -- `stage` has the latest
  // (a place is said where it changes from the line above)
  const before:(string|null)[]=[];for(let i=0,p:string|null=null;i<groups.length;i++){before.push(p);p=groups[i]!.place??p;}
  const now=Date.now();
@@ -88,19 +88,19 @@ const ROSTER=12;
 function Roster({here,colours,press}:{here:readonly Here[];/** Who sleeps and has not stood in the chat has none yet. */colours:ReadonlyMap<string,string>;press:Press}){
  if(!here.length)return null;
  const all=[...here].sort((a,b)=>Number(b.awake)-Number(a.awake)||a.name.localeCompare(b.name)),shown=all.slice(0,all.length>ROSTER+1?ROSTER:undefined);
- return <section className="chat-here" aria-label="Here now"><h3>Here now</h3><ul>{shown.map(s=><li key={s.id} data-rests={s.awake?undefined:''} style={{'--soul':colours.get(s.id)} as CSSProperties}><button type="button" aria-label={`Follow ${s.name}`} onClick={()=>press.follow(s.id)}><bdi>{s.name}</bdi></button><span>{s.doing}</span></li>)}</ul>{all.length>shown.length&&<p>and {all.length-shown.length} more</p>}</section>;
+ return <section className="chat-here" aria-label="Here now"><h3>Here now</h3><ul>{shown.map(s=><li key={s.id} data-rests={s.awake?undefined:''} style={{'--soul':colours.get(s.id)} as CSSProperties}><button type="button" aria-label={`Follow ${s.name}`} onClick={()=>press.follow(s.id,s.name)}><bdi>{s.name}</bdi></button><span>{s.doing}</span></li>)}</ul>{all.length>shown.length&&<p>and {all.length-shown.length} more</p>}</section>;
 }
 
-type Press={follow:(id:string)=>void;look:(r:ChatRow)=>void;place:(p:Point|null|undefined)=>void;unfold:(key:string)=>void;whole:(key:string)=>void};
+type Press={follow:(id:string,name:string)=>void;look:(r:ChatRow)=>void;place:(p:Point|null|undefined)=>void;unfold:(key:string)=>void;whole:(key:string)=>void};
 const sameGroup=(a:{g:ChatGroup;colour:string;lit:string|null;full:ReadonlySet<string>;fresh:boolean;near:boolean;press:Press},b:typeof a)=>a.colour===b.colour&&a.near===b.near&&a.lit===b.lit&&a.full===b.full&&a.fresh===b.fresh&&a.g.more===b.g.more&&a.g.place===b.g.place&&a.g.name===b.g.name&&a.g.lines.length===b.g.lines.length&&a.g.lines.at(-1)===b.g.lines.at(-1)&&a.g.size===b.g.size;
 const Group=memo(function Group({g,colour,near,lit,full,press}:{g:ChatGroup;/** Of something done: one for each name in it. */colour:string;/** From where the line above is: the place is not said again. */near:boolean;lit:string|null;full:ReadonlySet<string>;fresh:boolean;press:Press}){
  const style={'--soul':colour} as CSSProperties;
- if(g.kind==='came')return <p className="chat-came" style={style}><span><button type="button" onClick={()=>press.follow(g.soulId)}><bdi>{g.name}</bdi></button> came to the world</span><time>{clock(g.at)}</time></p>;
+ if(g.kind==='came')return <p className="chat-came" style={style}><span><button type="button" onClick={()=>press.follow(g.soulId,g.name)}><bdi>{g.name}</bdi></button> came to the world</span><time>{clock(g.at)}</time></p>;
  if(g.kind==='did')return <Did r={g.lines[0]!} place={near?null:g.place} colours={colour.split('|')} press={press}/>;
  const line=(r:ChatRow)=>{const cut=full.has(r.key)?null:shortLine(r.text);
   return <p key={r.key} className={`chat-line${lit===r.key?' lit':''}`} dir="auto" onClick={()=>{if(!String(getSelection()??''))press.look(r);}} data-look="">{cut??r.text}{cut&&<button type="button" className="chat-more" onClick={e=>{e.stopPropagation();press.whole(r.key);}}>all of it</button>}</p>;};
  return <article className="chat-group" style={style}>
-  <h3><button type="button" aria-label={`Follow ${g.name}`} onClick={()=>press.follow(g.soulId)}><bdi>{g.name}</bdi></button><span className="chat-meta">{g.place&&!near&&<button type="button" className="chat-place" onClick={()=>press.place(g.lines.find(r=>r.p)?.p)}>{g.place}</button>}<time>{clock(g.at)}</time></span></h3>
+  <h3><button type="button" aria-label={`Follow ${g.name}`} onClick={()=>press.follow(g.soulId,g.name)}><bdi>{g.name}</bdi></button><span className="chat-meta">{g.place&&!near&&<button type="button" className="chat-place" onClick={()=>press.place(g.lines.find(r=>r.p)?.p)}>{g.place}</button>}<time>{clock(g.at)}</time></span></h3>
   {line(g.lines[0]!)}
   {g.more>0&&<button type="button" className="chat-more" onClick={()=>press.unfold(g.key)}>{g.more} more line{g.more===1?'':'s'}</button>}
   {g.lines.slice(1).map(line)}
@@ -114,7 +114,7 @@ function Way({className,label,style,go,children}:{className:string;label?:string
 /** Something done: quiet, in a line of its own. The names, the words and the place each lead there. */
 function Did({r,place,colours,press}:{r:ChatRow;place:string|null;colours:readonly string[];press:Press}){
  const who=r.who??[],where=r.thing?{name:r.thing.name,p:r.thing.p??r.p}:place?{name:place,p:r.p}:null;
- const name=(s:{id:string;name:string},i:number)=><Way className="chat-did-who" label={`Follow ${s.name}`} style={{'--soul':colours[i]} as CSSProperties} go={()=>press.follow(s.id)}><bdi>{s.name}</bdi></Way>;
+ const name=(s:{id:string;name:string},i:number)=><Way className="chat-did-who" label={`Follow ${s.name}`} style={{'--soul':colours[i]} as CSSProperties} go={()=>press.follow(s.id,s.name)}><bdi>{s.name}</bdi></Way>;
  return <p className="chat-did" dir="auto">{!r.over&&<>{nameParts(who).map(({who:s,before},i)=><span key={s.id}>{before}{name(s,i)}</span>)}{restWords(who.length)} </>}
   <Way className="chat-did-what" go={()=>press.look(r)}>{didWords(r)}</Way>{r.to&&<> {name(r.to,who.length)}</>}{where&&<span className="chat-did-where">{'\u00a0· '}<Way className="" go={()=>press.place(where.p)}>{where.name}</Way></span>}</p>;
 }
