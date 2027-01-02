@@ -2,8 +2,9 @@ import { local } from '../start/browser-storage.ts';
 import { notifyAccountChanged } from '../account/account-refresh.ts';
 // X2 (0.134): the pairing card's script; the page is apps/web/pair.html.
 import { browserSession, localTestSignIn, sessionRequest, type BrowserSession } from './signin.ts';
-import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, FAULT_LINE, isChatApp, isFault, loginWords, newSoulWords, oneRefused, pairWords, refusedLine, returnOf, seeHref, SIGNED_OUT, SOUL_IS, stillWaiting, suggestSoulName } from './words.ts';
+import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, FAULT_LINE, isChatApp, isFault, loginWords, oneRefused, pairWords, refusedLine, returnOf, SOUL_IS, stillWaiting, suggestSoulName } from './words.ts';
 import { NOT_OFFERED } from './not-offered.ts';
+import { newSoulWords, seeHref, SIGNED_IN, SIGNED_OUT } from './new-soul.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -25,6 +26,8 @@ let asked: { world: string; worldName: string; name: string | null } | null = nu
 const say = (calm = false) => {
   $('heading').textContent = words.heading; $('warn').textContent = words.warn; $('warn').className = calm ? '' : 'warn'; $('soul-label').textContent = words.term;
 };
+/** No request on screen: signed in and not shown yet, or nothing (more) to answer. */
+const noRequest = () => { $('heading').textContent = SIGNED_IN; $('warn').hidden = true; $('card').hidden = true; };
 /** The way to the Soul just approved, or to its world. */
 function way(grant?: unknown) {
   const href = seeHref(asked?.world, grant);
@@ -75,9 +78,7 @@ async function show() {
   // #5914: a code answered in the last day says how it was answered, with no Approve button
   if (status === 410 && body.answered) {
     if (here) { document.body.classList.remove('one'); $('one').hidden = true; }
-    if (isChatApp(body.answered.scope, body.answered.label)) {
-      words = pairWords(body.answered.scope, null, body.answered.label); say(); document.title = 'Approve a chat app';
-    }
+    if (isChatApp(body.answered.scope, body.answered.label)) document.title = 'Approve a chat app';
     $('said').textContent = answeredLine(body.answered);
     const a = body.answered, name = a.scope !== 'creator' && a.state === 'approved' ? await worldName(a.world) : null;
     if (name && attempt === generation) { asked = { world: a.world, worldName: name, name: a.name ?? null }; way(); }
@@ -86,7 +87,7 @@ async function show() {
   if (status !== 200) { $('said').textContent = isFault(body.refused) ? 'This could not be checked just now. Reload this page in a few seconds.' : body.refused === 'not-offered' ? NOT_OFFERED : `Nothing to approve: ${body.refused}`; return; }
   if (request) {
     const r = body.request;
-    words = loginWords(r.operator === true); say();
+    words = loginWords(r.operator === true); say(); $('warn').hidden = false;
     $('code').textContent = r.confirm; $('device').textContent = r.device.name; $('label').textContent = r.agentLabel;
     $('soul').textContent = words.what ?? '';
     operator = r.operator === true;
@@ -246,7 +247,7 @@ $('decline').onclick = async () => {
   try {
     const { status, body } = await post('/v1/pair/decline', { code });
     $('said').textContent = status === 200 ? 'Declined. Nothing joined the world.' : alreadyLine(body.refused) ?? (isFault(body.refused) ? FAULT_LINE : `Refused: ${body.refused}`);
-    if (status === 200) $('card').hidden = true;
+    if (status === 200) noRequest();
   } catch (e) { $('said').textContent = (e as Error).message; } finally { $<HTMLButtonElement>('decline').disabled = false; }
 };
 $('cancel').onclick = async () => {
@@ -266,7 +267,7 @@ const signIn = async (silent = false) => {
     session = next;
     if (next) {
       unsubscribe = next.subscribeIdentity?.(() => { invalidate(); $('said').textContent = 'Account changed. Sign in again.'; });
-      if (session === next) { $('signin').hidden = true; await show(); }
+      if (session === next) { $('signin').hidden = true; noRequest(); await show(); }
       else { unsubscribe?.(); unsubscribe = undefined; }
     } else if (!silent) $('said').textContent = 'Finish signing in, then select Sign in again.';
   } catch (e) { if (!silent) $('said').textContent = (e as Error).message; }

@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { alreadyLine, answeredLine, askedAgo, deviceName, isChatApp, isFault, loginWords, newSoulWords, pairWords, refusedLine, seeHref, SIGNED_OUT, stillWaiting } from './words.ts';
+import { alreadyLine, answeredLine, askedAgo, deviceName, isChatApp, isFault, loginWords, pairWords, refusedLine, stillWaiting } from './words.ts';
+import { newSoulWords, seeHref, SIGNED_OUT } from './new-soul.ts';
 
 test('#9850: a fault of the directory\'s says to try again, never to ask for a new code', () => {
   for (const fault of ['keys-unavailable', 'store', 'store-unreachable', 'tokens-file']) {
@@ -17,7 +18,7 @@ test('#9850: a fault of the directory\'s says to try again, never to ask for a n
   assert.match(refusedLine('unknown-code'), /Ask the agent for a new code/);
 });
 
-test('#9902: a full account is told so and what makes room, and never to ask for a new code', () => {
+test('#9902: a full account is told the limit and what makes room, and never to ask for a new code', () => {
   const said = refusedLine('too-many');
   assert.equal(said, "Not approved yet: you already have as many Souls as one account can have here. Retire one to make room, then approve this again. "
     + "A Soul is retired from its card on its world's page or, if its world is archived, under My Souls on the home page.");
