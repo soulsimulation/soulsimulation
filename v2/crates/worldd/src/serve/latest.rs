@@ -56,10 +56,10 @@ impl Room {
     };
 }
 
-/// What an edge takes at its highest, in bytes for each byte of the checkpoint it begins from. Most in a copied world, whose
-/// history holds the public's whole world written out: a closed Eden's start rose by up to 950 MB within two seconds as its
-/// edge began, from a checkpoint of 11 MB (#12168).
-const TAKES: u64 = 96;
+/// The room an edge asks for, in bytes for each byte of the checkpoint it begins from: what it takes at its highest, and what
+/// the start itself still rises by just after. Most in a copied world, whose history holds the public's whole world written
+/// out: a closed Eden's start rose by about 1,060 MB from there on, 101 for each byte of its checkpoint (#12168).
+const TAKES: u64 = 128;
 /// With less than this left, bytes, an edge ends.
 pub(super) const FLOOR: u64 = 150 << 20;
 /// How often one that has no room yet asks again.
