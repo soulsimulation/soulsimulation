@@ -1,7 +1,7 @@
 /** Where somebody sent the camera from Soul chat: to a Soul, to a place, or to what was done, with those who did it. It stays there until they go back
  *  to automatic, however long that is. What is gone is said, and the camera stays where it was. */
 import {loadScenes} from '../camera/scenes-load.ts';
-import {onBroadcastChosen,requestBroadcast,requestFollowSoul} from '../souls/follow-soul-request.ts';
+import {cameraOnSoul,onBroadcastChosen,requestBroadcast,requestFollowSoul} from '../souls/follow-soul-request.ts';
 import type {WorldViewerHandle} from '../world/WorldViewer.ts';
 import type {ChatRow} from './soul-chat.ts';
 
@@ -44,20 +44,26 @@ export async function toLine(r:ChatRow,s:Stage):Promise<void>{
  for(let i=0;i<8;i++){if(scenes?.channels.goTo(bodies))return;await new Promise(f=>setTimeout(f,250));if(mine!==sent)return;}
  if(requestFollowSoul(here[0]!))hold({kind:'soul',id:here[0]!});
 }
-/** How long a Soul the camera is held on may be out of the world that goes on, ms, before the camera goes back to automatic. */
+/** How long a Soul the camera is held on may be out of the world that goes on, ms, before the hold ends. */
 export const GONE_MS=5_000;
-let missing:{id:string;tick:number;ms:number;at:number}|null=null;
-/** Looked at every second or so while the camera is held. `tick`: of the picture; null while the page has no world (the line is lost, the picture is
- *  made anew): that time does not count, nor does one in which the picture stands. Whoever comes back in time is followed again. */
-export function mindHeld(w:{there:(soulId:string)=>boolean;tick:number|null;now:number;handle:WorldViewerHandle|null}):void{
- if(held?.kind!=='soul'||missing&&missing.id!==held.id)missing=null;
- if(held?.kind!=='soul'||w.tick===null){if(missing)missing.at=w.now;return;}
- const id=held.id;
- if(w.there(id)){if(missing){missing=null;requestFollowSoul(id);}return;}
- missing??={id,tick:w.tick,ms:0,at:w.now};
- if(w.tick!==missing.tick)missing.ms+=w.now-missing.at;
- missing.tick=w.tick;missing.at=w.now;
- if(missing.ms>=GONE_MS){missing=null;toAutomatic(w.handle);}
+/** Of the Soul held: whether the camera came to it, whether it still followed when the Soul was last in the world, and since then how long the world has gone on without it. */
+let watched:{id:string;came:boolean;followed:boolean;missing:{tick:number;ms:number;at:number}|null}|null=null;
+/** Looked at every second while the camera is held on a Soul. Whoever chose another Soul by any other way holds it no longer. Once the Soul has left the
+ *  world the camera goes back to automatic, if it still followed them; where somebody moved it by hand, it is theirs and only the hold ends. Whoever is back
+ *  in time is followed again. `tick`: of the picture; null while the page has no world (the line is lost, the picture is made anew): that time does not
+ *  count, nor does one in which the picture stands. `camera`: the viewer's state. */
+export function mindHeld(w:{there:(soulId:string)=>boolean;tick:number|null;now:number;camera:Parameters<typeof cameraOnSoul>[0];handle:WorldViewerHandle|null}):void{
+ if(held?.kind!=='soul'){watched=null;return;}
+ const id=held.id;if(watched?.id!==id)watched={id,came:false,followed:false,missing:null};
+ const s=watched,chosen=w.camera?.flyingTo??w.camera?.selection?.soulId;
+ // (right after the click the page may still have the Soul from before)
+ if(s.came&&chosen&&chosen!==id){hold(null);return;}
+ if(w.tick===null){if(s.missing)s.missing.at=w.now;return;}
+ if(w.there(id)){if(s.missing&&s.followed)requestFollowSoul(id);else{s.followed=cameraOnSoul(w.camera,id)==='following';s.came||=s.followed;}s.missing=null;return;}
+ const m=s.missing??={tick:w.tick,ms:0,at:w.now};
+ if(w.tick!==m.tick)m.ms+=w.now-m.at;
+ m.tick=w.tick;m.at=w.now;
+ if(m.ms>=GONE_MS){if(s.followed)toAutomatic(w.handle);else hold(null);}
 }
 export function toAutomatic(handle:WorldViewerHandle|null):void{
  sent++;void loadScenes().then(m=>m?.channels.automatic());requestBroadcast();handle?.setCameraMode('broadcast');hold(null);

@@ -54,7 +54,7 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf,wo
  logRead.current=()=>{const b=held&&state?.presentation==='live'?bodies():null;return b&&{tick:shownTick!,bodies:b,stateOf};};
  useEffect(()=>logs?keepWorldLog(store.chat,()=>logRead.current(),()=>drawLog(n=>n+1)):undefined,[logs,store]);
  // a Soul the camera was sent to from the chat, and who has left the world, holds it no longer, whether the chat is open or not
- const heldRead=useRef<()=>void>(()=>{});heldRead.current=()=>mindHeld({there:id=>souls.has(id),tick:held?shownTick:null,now:performance.now(),handle:handle??null});
+ const heldRead=useRef<()=>void>(()=>{});heldRead.current=()=>mindHeld({there:id=>souls.has(id),tick:held?shownTick:null,now:performance.now(),camera:state,handle:handle??null});
  useEffect(()=>{const t=setInterval(()=>heldRead.current(),1000);return()=>clearInterval(t);},[]);
  const selected=state?.selection.soulId??null;
  useEffect(()=>{if(soulContext&&selected!==soulContext)setSoulContext(null);},[selected,soulContext]);

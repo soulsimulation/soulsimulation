@@ -14,6 +14,7 @@ function App(){const root=useRef(null),[edge,setEdge]=useState([]),[at,setAt]=us
  useEffect(()=>{const t=setInterval(()=>{tick+=5;setAt(tick);},250);return()=>clearInterval(t);},[]);
  useEffect(()=>onFollowSoulRequest(id=>{window.__sent.push('follow '+id);setCamera({cameraMode:'follow',soulId:id});}),[]);
  window.__say=(who,text,to)=>setEdge(e=>[...e,{type:'edge',kind:'speech',tick,at:Date.now(),id:'l'+ ++n,from:{soulId:who,name:ALL[who]},channel:{kind:'earshot',radius:5},text,heardBy:[to]}]);
+ window.__card=id=>setCamera({cameraMode:'follow',soulId:id});
  window.__leaves=id=>setHere(h=>h.filter(x=>x!==id));
  window.__comes=id=>{near(id,0);setHere(h=>[...h,id]);};
  const handle={setCameraMode:m=>{window.__sent.push(m);setCamera({cameraMode:m,soulId:null});},setManualNavigation(){},flyToPoint:()=>{window.__sent.push('place');return true;}};
@@ -51,8 +52,10 @@ try{
  await page.locator('.chat-group h3 button').first().click();assert.equal(await last(page),'follow s_kit');
  await back(page).waitFor();await page.waitForTimeout(1500);assert.equal(await last(page),'follow s_kit','it stays there');
  await back(page).click();assert.equal(await last(page),'broadcast');assert.equal(await back(page).count(),0);
- // who leaves the world holds the camera no longer
- await page.getByRole('button',{name:'Follow Ada'}).first().click();await back(page).waitFor();await page.evaluate(()=>window.__leaves('s_ada'));await back(page).waitFor({state:'detached',timeout:15_000});assert.equal(await last(page),'broadcast');
+ // who chose another Soul by its card stays there; who leaves the world holds the camera no longer
+ const ada=async()=>{await page.getByRole('button',{name:'Follow Ada'}).first().click();await back(page).waitFor();await page.waitForTimeout(2200);};
+ await ada();await page.evaluate(()=>window.__card('s_kit'));await back(page).waitFor({state:'detached'});assert.equal(await last(page),'follow s_ada','and nothing moved the camera');
+ await ada();await page.evaluate(()=>window.__leaves('s_ada'));await back(page).waitFor({state:'detached',timeout:15_000});assert.equal(await last(page),'broadcast');
  await page.getByRole('button',{name:'Close Soul chat'}).first().click();assert.equal(await page.locator(chat).count(),0);
  await page.context().close();
  // on air: the picture, its subtitles and the two standing lines

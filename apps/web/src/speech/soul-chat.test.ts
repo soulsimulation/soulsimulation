@@ -108,12 +108,17 @@ test('a Soul the camera is held on and who leaves the world gives it back after 
     dispatchEvent: (e: CustomEvent<{ soulId?: string }>) => { if (e.detail?.soulId) sent.push(`follow ${e.detail.soulId}`); for (const f of listeners.get(e.type) ?? []) f(e); return true; } };
   try {
     const { GONE_MS, heldCamera, mindHeld, toSoul } = await import('./chat-camera.ts');
-    const handle = { setCameraMode: (m: string) => sent.push(m) } as never, there = new Set(['s_ada']); let now = 0, tick = 0;
-    const pass = (s: number, line: 'goes on' | 'stands' | 'lost' = 'goes on') => { for (let i = 0; i < s; i++) { now += 1000; if (line === 'goes on') tick += 20; mindHeld({ there: (id) => there.has(id), tick: line === 'lost' ? null : tick, now, handle }); } };
-    const look = () => toSoul('s_ada', 'Ada', { handle, poseOf: () => [0, 0, 0], entityOf: () => null });
+    const there = new Set(['s_ada', 's_bo']); let now = 0, tick = 0, camera: { cameraMode: string; selection: { soulId: string | null } } = { cameraMode: 'broadcast', selection: { soulId: null } };
+    const handle = { setCameraMode: (m: string) => { sent.push(m); camera = { cameraMode: m, selection: { soulId: null } }; } } as never, on = (soulId: string, cameraMode = 'follow') => { camera = { cameraMode, selection: { soulId } }; };
+    const pass = (s: number, line: 'goes on' | 'stands' | 'lost' = 'goes on') => { for (let i = 0; i < s; i++) { now += 1000; if (line === 'goes on') tick += 20; mindHeld({ there: (id) => there.has(id), tick: line === 'lost' ? null : tick, now, camera, handle }); } };
+    const look = () => { there.add('s_ada'); toSoul('s_ada', 'Ada', { handle, poseOf: () => [0, 0, 0], entityOf: () => null }); pass(1); assert.equal(heldCamera()?.id, 's_ada', 'the camera is on its way'); on('s_ada'); pass(3); sent.length = 0; }, leaves = () => { there.delete('s_ada'); on('s_ada', 'manual'); };
     look(); pass(600); assert.deepEqual(heldCamera(), { kind: 'soul', id: 's_ada' }, 'however long');
-    there.clear(); pass(3); there.add('s_ada'); pass(60); assert.equal(heldCamera()?.id, 's_ada', 'gone for a moment'); assert.deepEqual(sent, ['follow s_ada', 'follow s_ada'], 'and followed again');
-    there.clear(); pass(1); pass(120, 'lost'); pass(120, 'stands'); assert.equal(heldCamera()?.id, 's_ada', 'the page has no world: nobody left it'); there.add('s_ada'); pass(1);
-    sent.length = 0; there.clear(); pass(GONE_MS / 1000 + 1); assert.equal(heldCamera(), null); assert.deepEqual(sent, ['broadcast'], 'back to automatic'); pass(60); assert.equal(sent.length, 1);
+    leaves(); pass(3); there.add('s_ada'); pass(1); on('s_ada'); pass(60); assert.equal(heldCamera()?.id, 's_ada', 'gone for a moment'); assert.deepEqual(sent, ['follow s_ada'], 'and followed again');
+    leaves(); pass(1); pass(120, 'lost'); pass(120, 'stands'); assert.equal(heldCamera()?.id, 's_ada', 'the page has no world: nobody left it');
+    look(); leaves(); pass(GONE_MS / 1000 + 1); assert.equal(heldCamera(), null); assert.deepEqual(sent, ['broadcast'], 'back to automatic'); pass(60); assert.equal(sent.length, 1);
+    // whoever has gone on by another way keeps the camera
+    on('s_bo'); look(); on('s_bo'); pass(1); assert.equal(heldCamera(), null, 'another Soul chosen: held no longer'); leaves(); on('s_bo'); pass(60); there.add('s_ada'); pass(5); assert.deepEqual(sent, []);
+    look(); on('s_ada', 'manual'); pass(60); assert.equal(heldCamera()?.id, 's_ada', 'moved by hand: the way back stands'); there.delete('s_ada'); pass(2); there.add('s_ada'); pass(2); assert.deepEqual(sent, [], 'not pulled back');
+    there.delete('s_ada'); pass(60); assert.equal(heldCamera(), null); assert.deepEqual(sent, [], 'only the hold ends');
   } finally { (globalThis as { window?: unknown }).window = saved; }
 });
