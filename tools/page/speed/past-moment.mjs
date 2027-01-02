@@ -3,7 +3,7 @@
 // speed by any built page, so that two builds can be compared on the same people doing the same things. It only reads: a visitor, no sign-in.
 //
 //   node tools/page/speed/past-moment.mjs <world url> --dist <built page> --at 2027-01-02T01:31:00Z --out <folder>
-//        [--query 'onair=1&chat=1'] [--wait 30] [--seconds 20] [--size 960x540] [--dpr 2] [--mode frames|cpu|trace] [--init <js>] [--press <key>]
+//        [--query 'onair=1&chat=1'] [--wait 30] [--seconds 20] [--size 960x540] [--dpr 2] [--mode frames|cpu|trace] [--init <js>] [--press <key>] [--hold: no Broadcast]
 //   node tools/page/speed/past-moment.mjs --report <folder>/<name>.cpuprofile [--dist <built page>]
 //
 // --dist is a build with source maps (vite build --sourcemap). `frames` times the pictures and nothing else; `cpu` takes a profile; `trace` the main
@@ -19,7 +19,7 @@ import { serveBuild } from '../look-proof/serve.mjs';
 
 const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { dist: { type: 'string' }, at: { type: 'string' }, out: { type: 'string' }, query: { type: 'string', default: 'onair=1&chat=1' },
   wait: { type: 'string', default: '30' }, seconds: { type: 'string', default: '20' }, size: { type: 'string', default: '960x540' }, dpr: { type: 'string', default: '2' }, mode: { type: 'string', default: 'frames' },
-  init: { type: 'string' }, press: { type: 'string' }, report: { type: 'string' } } });
+  init: { type: 'string' }, press: { type: 'string' }, hold: { type: 'boolean', default: false }, report: { type: 'string' } } });
 const rest = (ms) => new Promise((go) => setTimeout(go, ms));
 const at = (list, f) => { const s = [...list].sort((a, b) => a - b); return s.length ? +s[Math.min(s.length - 1, Math.floor(f * s.length))].toFixed(1) : null; };
 
@@ -56,6 +56,7 @@ async function main() {
     while (Date.now() - t0 < 180_000) { shown = await page.evaluate(() => { const s = window.__soulsLive, card = document.querySelector('.viewer-arrival,.world-initial-loading'); return { tick: typeof s?.tick === 'number' ? s.tick : s?.drawn ?? null, card: !!card && card.getAttribute('data-done') !== 'true', keys: s ? Object.keys(s).slice(0, 30) : null }; }).catch(() => null); if (shown?.keys && !shown.card) break; await rest(250); }
     if (o.press) for (const k of o.press.split(',')) { await page.keyboard.press(k); await rest(300); }
     await rest(Number(o.wait) * 1000);
+    if (o.hold) { await page.mouse.move(width * 0.3, height * 0.5); await page.mouse.down(); await page.mouse.move(width * 0.3 + 6, height * 0.5, { steps: 3 }); await rest(1500); }   // a hand on the picture: Broadcast rests
     await page.screenshot({ path: join(out, `${o.mode}-before.jpg`), type: 'jpeg', quality: 70 }); await rest(1500);
     await page.evaluate(() => { const f = window.__pictures = []; window.__long = []; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__long.push([Math.round(e.startTime), Math.round(e.duration)]); }).observe({ type: 'longtask' }); const next = (t) => { f.push(t); requestAnimationFrame(next); }; requestAnimationFrame(next); });
     let trace = null;
