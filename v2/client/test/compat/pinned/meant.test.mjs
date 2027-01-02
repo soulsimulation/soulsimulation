@@ -23,6 +23,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readPin, served } from '../../../pin.mjs';
 import { answer } from '../../../served/serve.mjs';
+import { pairingOf } from './source.mjs';
 import { stopThenRemove } from '../../../../tools/teardown/stop.mjs';
 
 const v2 = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -125,10 +126,10 @@ async function aClient(w, origin, name, owner) {
     });
   });
   quits.push(() => run(['quit']));
-  const pairing = /`(pair <world url>[^`]*)`/.exec((await run(['help', 'start'])).out)?.[1];
-  assert.ok(pairing, '`help start` gives the pairing command');
+  const pairing = pairingOf((await run(['help', 'start'])).out), fields = { 'world url': `${origin}/local?gateway=${w.gateway}`, Name: name };
+  assert.ok(pairing.first, '`help start` gives the pairing command');
   let approved = null;
-  const paired = await run(fill(pairing, { 'world url': `${origin}/local?gateway=${w.gateway}`, Name: name }), {
+  let paired = await run(fill(pairing.first, fields), {
     ready: (err) => {
       const code = /\b([B-DF-HJ-NP-TV-XZ]{4}-[B-DF-HJ-NP-TV-XZ]{4})\b/.exec(err)?.[1];
       if (code && !approved) approved = fetch(new URL('/v1/pair/approve', w.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -136,6 +137,7 @@ async function aClient(w, origin, name, owner) {
     },
   });
   assert.ok(approved, `the pairing showed its code: ${paired.said}`);
+  if (pairing.then) { await approved; paired = await run(fill(pairing.then, fields)); }
   assert.equal(paired.d?.ok, true, paired.said);
   return { run };
 }

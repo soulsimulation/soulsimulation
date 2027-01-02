@@ -31,6 +31,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { readPin, served } from '../../../pin.mjs';
 import { answer } from '../../../served/serve.mjs';
+import { pairingOf } from './source.mjs';
 import { stopThenRemove } from '../../../../tools/teardown/stop.mjs';
 
 const v2 = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -191,12 +192,12 @@ async function aClient(r, set, w, origin, name, owner) {
 
   // Pair, as the client's own first page says: the owner approves its code while it waits.
   const help = await run(['help', 'start']);
-  const pairing = /`(pair <world url>[^`]*)`/.exec(help.out)?.[1];
-  assert.ok(pairing, `\`help start\` gives the pairing command: ${help.said}`);
+  const pairing = pairingOf(help.out);
+  assert.ok(pairing.first, `\`help start\` gives the pairing command: ${help.said}`);
   const world = `${origin}/local?gateway=${w.gateway}`;
-  const words = fill(pairing, { 'world url': world, Name: name });
+  const fields = { 'world url': world, Name: name };
   let approved = null;
-  const paired = await run(words, {
+  let paired = await run(fill(pairing.first, fields), {
     ready: (err) => {
       const code = /\b([B-DF-HJ-NP-TV-XZ]{4}-[B-DF-HJ-NP-TV-XZ]{4})\b/.exec(err)?.[1];
       if (code && !approved) approved = fetch(new URL('/v1/pair/approve', w.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -205,6 +206,7 @@ async function aClient(r, set, w, origin, name, owner) {
   });
   assert.ok(approved, `the pairing showed its code: ${paired.said}`);
   assert.equal((await approved).status, 200, 'the owner approves');
+  if (pairing.then) paired = await run(fill(pairing.then, fields));
   assert.equal(paired.code, 0, paired.said);
   assert.equal(paired.d?.ok, true, paired.said);
   return { run, skill, home, soul: paired.d.soul };
