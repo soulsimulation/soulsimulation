@@ -87,6 +87,8 @@ export class SceneStay {
   sight: { of: string; eye: V3; head: V3; seen: boolean; /** Where Broadcast's own view would stand, and whether it shows them (null: not looked yet, since `asked`), seen from `from`. */ other: V3; shows: boolean | null; from: V3; asked: number } | null = null; path: { places: readonly V3[]; next: number; since: number; free: boolean | null } | null = null;
   /** The hold's own look on a page that does not keep time: when it last looked, and listed the scene. */
   slowAt = -Infinity; private slowPage = -Infinity; slowListed = -Infinity;
+  /** Whether Broadcast followed one by itself at the last look. */
+  private alone = false;
   scenesAt = -Infinity;
   /** Where the scene on screen is, or the last one was. */
   private place: V3 | null = null;
@@ -180,7 +182,9 @@ export class SceneStay {
     this.frame = frame;
     const now = input.now, viewer = channels.on, came = viewer !== this.chosen; if (viewer !== null || !alone) this.one.end(now, 'viewer'); const asked = viewer ?? this.one.on;
     this.noticed(input);
-    if (now - this.scenesAt >= (asked ? STAYING_EVERY : SCENES_EVERY) || now < this.scenesAt) {
+    // (as Broadcast begins to follow one it is found at once: no other picture flashes by before it)
+    const begins = alone && !this.alone; this.alone = alone;
+    if (begins || now - this.scenesAt >= (asked ? STAYING_EVERY : SCENES_EVERY) || now < this.scenesAt) {
       this.scenesAt = now;
       const started = performance.now(), at = (id: string) => frame[id]?.p, nodes = buildNodes() as ReadonlyMap<string, NodeRec> | null;
       // (the director's own candidates of a moment ago; what Souls do together from the world's published activities)

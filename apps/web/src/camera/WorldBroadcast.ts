@@ -306,7 +306,7 @@ export class WorldBroadcast {
       broadcastLog('first-move', `${r.on} ${this.opener?.why ?? ''}`); this.overview = null; this.settled(); this.picker.arrived(now); this.cutClock = now;
       if (r.on === 'scene') { // (where something goes on, or Souls are together, the picture it came to stands for a good while)
         const c = this.choice; if (c?.kind === 'subjects' && (c.members.length > 1 || activityScore(frame[c.focus]?.activity).score >= 2.5)) this.stays = now + STAYS;
-        if (this.stage) this.stage.stays = this.stays; return shot;
+        if (this.stage) this.stage.stays = this.stays + .5; /* (#12300: until the next choice has come, four a second) */ return shot;
       }
       this.broke = true; this.stage?.leave(); if (!r.kept) { this.picker.reset(); this.openingShown(); this.owed = now + FIGURE_WAIT; this.choice = null; this.lastPick = -Infinity; this.refused = null; }
     }

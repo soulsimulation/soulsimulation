@@ -47,3 +47,22 @@ test('#12300: one who rides, alone or with somebody idle elsewhere: another side
     }
   } finally { performance.now = clock; }
 });
+
+test('#12300: after the first move and its standing the first scene comes at once: no other picture flashes by before it', async () => {
+  const { Opener } = await import('../src/camera/first-move.ts'), { fakeStage } = await import('./broadcast-stage-fake.ts'), { arrivalMark } = await import('../src/start/arrival-marks.ts'), { channels } = await import('../src/camera/scene-channels.ts');
+  arrivalMark('card-done' as never);
+  const views = [{ id: 'god:heart', label: 'The heart', p: [80, 60, 80] as [number, number, number], target: [0, 3, 0] as [number, number, number], radius: 8 }], clock = performance.now; let now = 0;
+  const b = new WorldBroadcast({ ...fakeStage(), views: () => new Promise(() => {}), first: async () => ({ Opener }) }, 7), inner = b as unknown as { choice: { key: string } | null; stays: number };
+  b.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, views }); b.opening = views[0]!; await loaded(); performance.now = () => now * 1000;
+  const line = channels.subscribe(() => {}); // (the page shows how many scenes go on, counted once a second)
+  try {
+    const keys: [number, string][] = []; let stood = Infinity, tick = 100;
+    for (; now < 60; now += 1 / 30) { // (two dance; others begin to dance elsewhere just when the first picture has stood)
+      const more = now > stood - 3, at = { a: [0, 0, 0], b: [1.5, 0, 0], c: [60, 0, 0], d: [61.5, 0, 0], e: [60, 0, 1.5] } as Record<string, [number, number, number]>;
+      const frame = Object.fromEntries(Object.entries(at).map(([id, p]) => [id, { p, yaw: 0, pitch: 0, roll: 0, activity: id < 'c' || more ? 'dance' : 'idle', state: {} }])) as unknown as Record<string, SampledEntity>;
+      b.sample(frame, Object.fromEntries(Object.keys(at).map((id) => [id, { kind: 'human' }])) as unknown as Record<string, Entity>, { bounds: [-200, -200, 200, 200], levels: [], surfaces: [], obstacles: [], links: [] } as never, tick++, .05, 16 / 9, now, 1 / 30);
+      if (now < .5) await loaded(); if (inner.stays > 0) stood = inner.stays; const key = inner.choice?.key; if (stood < Infinity && key && key !== keys.at(-1)?.[1]) keys.push([now, key]); }
+    assert.ok(stood < 40, 'the first move was made'); const first = keys.findIndex(([, k]) => k.startsWith('scene:')); assert.ok(first > 0, 'a scene is followed'); assert.equal(first, 1, `straight to it: ${keys.map(([t, k]) => `${t.toFixed(1)} ${k}`).join(' | ')}`);
+    assert.ok(keys[1]![0] - stood <= .3, `at once: ${(keys[1]![0] - stood).toFixed(2)} s`);
+  } finally { line(); performance.now = clock; b.reset(); }
+});
