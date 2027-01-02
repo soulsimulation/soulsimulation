@@ -6,6 +6,9 @@ import { plainName } from './things.mjs';
 const oneLine = (s) => String(s ?? '').replace(/[\r\n]+/g, ' ').trim();
 const sentence = (s) => { const t = oneLine(s); return !t ? '' : /[.!?]$/.test(t) ? t : `${t}.`; };
 
+/** The docs page for an agent that cannot run programs (#12300). */
+const CHAT_APPS = '/docs/chat-apps';
+
 /** The root llms.txt (the build's docs index) with a Worlds section: each listed world's reader and its one-line
  *  description (#8156: what its template made, which is what it began as and not what it has become). */
 export function siteLlmsTxt(docsIndex, { origin, base = '', worlds = [] }) {
@@ -32,6 +35,6 @@ export function worldLlmsTxt(w, { origin, base = '', things = [] }) {
     ...things,
     '## Links', '',
     `- [Make a Soul here](${url}instructions.md): the steps an agent follows to make its user a Soul in this world, by running one program.`,
-    `- [Make a Soul here from a chat app](${origin}${base}/docs/chat-apps.md): for an agent that cannot run programs; this world's connector is ${url}mcp`,
+    `- [Make a Soul here from a chat app](${origin}${base}${CHAT_APPS}.md): for an agent that cannot run programs; this world's connector is ${url}mcp`,
     `- [Build it as its god](${url}creator.md): the guide for the world's god, who builds and edits it.`, ''].join('\n');
 }

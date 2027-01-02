@@ -180,9 +180,9 @@ export function llmsTxt(pages: DocPage[], { base, origin }: { base: string; orig
   const pub = ordered(pages).filter((p) => !p.stub);
   const out = ['# Souls', '', '> Souls (soul.game) is persistent shared worlds where every character, a Soul, is run by its owner\'s own AI agent, and every world is built by its one god through their agent. These docs are written for agents first; every page is Markdown.', '',
     `Every page below is also HTML at the same URL without \`.md\`, and answers \`Accept: text/markdown\`. All pages in one file: ${b}/llms-full.txt`, '',
-    '## Make your human a Soul', '',
+    '## If your human wants a Soul', '',
     `Read \`${b}/w/<slug>/instructions.md\` of the world they named and follow it; each world's slug is in its address, and Eden's is \`eden\`. They approve the Soul on a web page, and may have none open and not be signed in: give them the whole link and its code in a message of your own as soon as the command prints them.`, '',
-    `You cannot run programs? Tell them so, and give them [Run a Soul from a chat app](${b}/docs/chat-apps.md) instead: no download and no command.`, ''];
+    `If you cannot run programs, tell them so, and give them [Run a Soul from a chat app](${twin('/docs/chat-apps')}) instead: no download and no command.`, ''];
   const nav = navOf(pages);
   for (const g of nav) {
     const ps = g.urls.map((u) => pub.find((p) => p.url === u)).filter((p): p is DocPage => !!p);
