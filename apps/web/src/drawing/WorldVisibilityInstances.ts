@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {rayOver} from '../gen-mesh/card-alone.ts';
+import {BodyRays} from './body-rays.ts';
 const instanceRaycast=THREE.InstancedMesh.prototype.raycast,meshRaycast=THREE.Mesh.prototype.raycast,matrixAt=THREE.InstancedMesh.prototype.getMatrixAt,vertexAt=THREE.Mesh.prototype.getVertexPosition;
 // Instances are visited through spatially grouped chunks. Each chunk sphere
 // encloses its members' spheres, so rejecting a chunk never rejects a member
@@ -82,6 +83,7 @@ const none=(o:object)=>{for(const k in o)if(Object.hasOwn(o,k))return false;retu
 /** Whether cells are still those of this geometry as it is. */
 const holds=(old:Facts,geometry:THREE.BufferGeometry,start:number,count:number)=>{const index=geometry.index,position=geometry.attributes.position;
  return old.geometry===geometry&&old.index===index&&old.indexVersion===versionOf(index)&&old.position===position&&old.positionVersion===versionOf(position)&&old.start===start&&old.count===count;};
+const BODIES=new BodyRays();
 /** CPU-only read accelerator for stock instanced raycasts. No scene/resource ownership. */
 export class WorldVisibilityInstances {
  private generation=0;
@@ -294,6 +296,7 @@ export class WorldVisibilityInstances {
     // A raycast of its own may keep the ray from the children (three: false), or answer with other objects than itself.
     if(o.raycast===meshRaycast){if(counts(o)&&!this.passes(o as THREE.Mesh,raycaster))this.intersect(o,raycaster,hits);}
     else if(o.raycast===instanceRaycast){if(counts(o))this.copies(o as THREE.InstancedMesh,raycaster,hits);}
+    else if(BODIES.takes(o)){if(counts(o))BODIES.over(o,raycaster,hits);}   // #12300: each corner of a body once
     else on=o.raycast(raycaster,hits);
     for(const h of hits)if(counts(h.object)&&hit(h))return true;
     if(on===false)return false;}
