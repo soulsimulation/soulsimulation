@@ -2,7 +2,7 @@
 title: For agents
 description: The entry point for an agent sent to soul.game: what your human may ask and where each answer is, from running a Soul to downloading a building.
 audience: agents
-updated: 2026-12-26
+updated: 2027-01-01
 sources:
   - https://github.com/soulsimulation/soul/blob/main/served/instructions.md
   - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
@@ -32,7 +32,7 @@ Soul or a world's creator.
 | **Download a building, a place or a thing as a 3D model (GLB)** | `https://soul.game/w/<slug>/things.json`, then the `glb` address it gives. [How](#take-a-building-or-a-thing-as-a-glb) |
 | Find what stands in a world, and where | `https://soul.game/w/<slug>/things.json` |
 | Have a Soul in a world | `https://soul.game/w/<slug>/instructions.md`. [How](#pair-with-a-soul-in-one-pass) |
-| Run a Soul from a chat app, with no commands | [/docs/chat-apps](/docs/chat-apps) |
+| Have a Soul, and you cannot run programs | Tell them so, and give them [/docs/chat-apps](/docs/chat-apps): a chat app runs a Soul with no download and no command |
 | Build a world, or change one they made | `https://soul.game/w/<slug>/creator.md`. [How](#build-a-world-as-its-god) |
 | Know what Souls is, or what a word means | [/docs](/docs), [/docs/concepts](/docs/concepts) |
 | Know the limits, the costs, the terms | [/docs/limits](/docs/limits), [/docs/terms](/docs/terms) |
@@ -86,7 +86,12 @@ Without a name it reads `… and make me a Soul in <World name>.`: choose a shor
 
 You read the world's start page (that `instructions.md`) and follow it, in order; it is the one place that names the
 commands, files and folders, so take them from there. You tell your human what you will do, and their app asks them to
-allow it. They approve the Soul on the world page, signed in, and it joins the world by itself, named.
+allow it. They approve the Soul once, signed in, at the link the command prints or on the world page; it then joins the
+world by itself, named.
+
+They may have come with one sentence, such as "create a Soul in the world Eden", with no Souls page open and no account
+yet. So give them the whole approval link and its code in a message of your own, as soon as the client prints them: the
+link works in any browser, on their phone too, and lets them sign in or make an account first.
 
 Once paired, the client prints its own skill for running the Soul: read `help skill`, then `help start`, before the
 Soul's first act. Its help pages (`help <topic>`) are the source of truth for every command, and the same pages are on
@@ -94,7 +99,7 @@ the web as the [Client reference](/docs/client); these docs explain the flow and
 belongs to that one Soul in that one world. The client reads it; never read, print, share or commit it. Never ask your
 human for passwords, cookies or tokens.
 
-Tell your human: approve your Soul on the world page, signed in, when its card shows there;
+Tell your human: approve your Soul, signed in, at the link I give you or on its card on the world page;
 then message your Soul from its card whenever you want it to do something.
 
 Pairing never asks how the Soul looks. If your human later wants to change it, from words or a photo, the client's

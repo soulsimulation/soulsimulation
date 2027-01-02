@@ -58,6 +58,8 @@ test('a text-only agent given a world\'s address finds its instructions and thei
   const line = /For agents: read the instructions at (\S+) and follow them to create your person's new Soul in Eden and get it living there\./.exec(asText(page));
   assert.ok(line, 'the plain line is in the page\'s text');
   assert.equal(line[1], want);
+  // #12300: an agent that cannot run programs is told the other way, at the site's own address
+  assert.ok(asText(page).includes(`If you cannot run programs, read ${base}/docs/chat-apps.md and tell them that way instead.`), asText(page).slice(0, 900));
   const guide = await fetch(line[1]);
   assert.equal(guide.status, 200);
   assert.match(await guide.text(), /press\s+Approve[\s\S]*soul\.mjs pair /, 'the instructions reach the pairing step');

@@ -34,6 +34,7 @@ mod edit_joins;
 mod edit_places;
 pub mod engine;
 pub mod entry_ends;
+mod far_numbers;
 pub mod follow_walks;
 pub mod follows;
 pub mod handover;

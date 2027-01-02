@@ -40,13 +40,18 @@ const FOLDED: [i64; 2] = [-12_000, -92_000];
 const BEHIND: [i64; 2] = [-12_000, -82_000];
 const CHAIR: [i64; 2] = [-20_000, -106_000];
 
+/// A cart that is driven.
+pub(super) fn cart_driven() -> String {
+    cart("cart", DRIVEN)
+}
+
 fn cart(name: &str, vehicle: &str) -> String {
     CART.replace("NAME", name).replace("VEHICLE", vehicle)
 }
 
 impl Shore {
     /// The creator defines `entry` in the running world and puts one down: its id.
-    fn makes(&self, seq: u64, entry: &str, at: [i64; 2]) -> Id {
+    pub(super) fn makes(&self, seq: u64, entry: &str, at: [i64; 2]) -> Id {
         let made = defined::read(entry.as_bytes(), &|_| false).expect("a creator's kind");
         self.edit(
             seq,

@@ -13,13 +13,15 @@ const TODAY = ['# Start', '```sh', 'curl -fsS --create-dirs -o ~/.souls/soul.mjs
 const ONE_CALL = ['# Start', '```sh', 'curl -fsS --create-dirs -o ~/.souls/soul.mjs <world>/soul.mjs', '```', '```sh', 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --wait', '```', 'One more Soul:', '```sh', 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --another --wait', '```'].join('\n');
 /** The page the worlds serve since client 0.6.29: the pairing first; the fetch inline, for when Node cannot find the file. */
 const RUN_FIRST = ['# Start', '```sh', 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --wait', '```', '- Node cannot find the file: the client is not here yet. Fetch it once, then run the command again:', '  `curl -fsS --create-dirs -o ~/.souls/soul.mjs <world>/soul.mjs`'].join('\n');
+/** The page whose first call ends with the link and the code, and whose text then waits with the same command (#12300). */
+const LINK_FIRST = ['# Start', '```sh', 'node ~/.souls/soul.mjs pair <world> --name "<Name>"', '```', 'It ends at once with a `link` and a `code`. Then run the same', 'command with `--wait`: it waits for their Approve and starts the Soul.', '- Node cannot find the file: `curl -fsS --create-dirs -o ~/.souls/soul.mjs <world>/soul.mjs`'].join('\n');
 const TEN_MIN = 600_000;
 const tick = (ms = 2) => new Promise((r) => setTimeout(r, ms));
 const scratch = [];
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
 
 /** A bench with no world. `good`: a client and a world that do what the table asks; else ones that do none of it. */
-function fakeBench(good, { node18 = 'node18', node20 = 'node20', second = true, oldCardMs = TEN_MIN + 1, sets = true } = {}) {
+function fakeBench(good, { node18 = 'node18', node20 = 'node20', second = true, oldCardMs = TEN_MIN + 1, sets = true, start = ONE_CALL } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'break-test-')); scratch.push(root);
   const W = { souls: [], cards: [], said: [], procs: new Map(), hold: null, clock: 1_000_000, n: 0, homes: 0, last: new Map(),
     // part two: the served versions, the floor, the site's news, the listeners, what waits for a home, the person's standing approvals
@@ -111,14 +113,17 @@ function fakeBench(good, { node18 = 'node18', node20 = 'node20', second = true, 
     if (verb === 'pair') {
       const w = a[2], name = val('--name'), here = h.souls.find((s) => s.name === name && s.world === w);
       if (good && here) return say(0, { ok: true, step: 'here', name, say: `${name} already lives here; nothing new was asked.` });
-      if (good && !flag('--another') && h.souls.some((s) => s.world === w)) return say(1, { ok: false, step: 'soul-here', say: `${h.souls[0].name} already lives here, so ${name} was not asked for.` });
+      if (good && !flag('--another') && h.souls.some((s) => s.world === w)) return say(1, { ok: false, step: 'soul-here', say: `${h.souls[0].name} already lives here, so ${name} was not asked for. One more: \`node ~/.souls/soul.mjs pair ${w} --name "${name}" --wait --another\`` });
       // a computer with a login needs no card for one more Soul
       if (good && flag('--another') && h.souls.length) return born(dir, h, { name, world: w }, home);
-      const c = ask(dir, h, name, w, home);
+      // a request already declined is answered so, to the call that waits for it, and asked for again after that
+      const no = good && flag('--wait') && W.cards.find((x) => x.code === h.pending && x.name === name && x.state === 'declined' && !x.told);
+      const c = no || ask(dir, h, name, w, home);
       onText(`${JSON.stringify({ ok: true, step: 'approve', link: `${w}/pair?code=${c.code}`, code: c.code })}\n`);
       if (!flag('--wait')) return say(0, { ok: true, step: 'approve', link: `${w}/pair?code=${c.code}`, code: c.code, say: 'Give your user the link and the code.' });
       const got = await answered(c, killed);
       if (got === 'approved') return born(dir, h, c, home);
+      if (got === 'declined') c.told = true;
       if (got === 'declined') return say(1, { ok: false, step: 'declined', say: 'Your user declined this request on the page: `pair` asks again if they tell you to.' });
       return got === 'killed' ? { code: 143, out: '', err: '' } : say(2, { ok: false, step: 'waiting', say: 'No answer yet: run the same command again.' });
     }
@@ -173,7 +178,7 @@ function fakeBench(good, { node18 = 'node18', node20 = 'node20', second = true, 
     name: () => `Soul${++names}`, now: () => W.clock, until: async (at) => { W.clock = Math.max(W.clock, at); },
     agent: ({ node = null, world: w = null, home = null, page = null } = {}) => {
       home ??= join(root, `home-${++W.homes}`);
-      const text = good ? ONE_CALL : TODAY;
+      const text = good ? start : TODAY;
       return { ...standIn({ world: w ?? world, home, node, exec, readPage: async () => (page ? page(text) : text) }), folder: (n) => { const d = join(home, n); mkdirSync(d, { recursive: true }); return d; } };
     },
     running: async (home) => W.procs.get(home) ?? 0,
@@ -186,6 +191,11 @@ test('an agent and a world that do what the table asks pass every row', async ()
   assert.deepEqual(rep.rows.map((r) => [r.id, r.status, r.checks.filter((c) => !c.ok).map((c) => `${c.check}: ${c.detail}`)]), ROWS.map((r) => [r.id, 'pass', []]));
   assert.equal(rep.findings.length, 0);
   for (const r of rep.rows) assert.ok(r.saw.length > 0, `${r.id} keeps the text the owner would have seen`);
+});
+
+test('#12300: every row passes too on a start page that gives the link first and waits with a second call', async () => {
+  const rep = await breakStart(fakeBench(true, { start: LINK_FIRST }), { stamp: 'test' });
+  assert.deepEqual(rep.rows.map((r) => [r.id, r.status, r.checks.filter((c) => !c.ok).map((c) => `${c.check}: ${c.detail}`)]), ROWS.map((r) => [r.id, 'pass', []]));
 });
 
 test('an agent and a world that do none of it fail every row, each a finding with its text', async () => {
@@ -227,6 +237,8 @@ test('the stand-in takes the page\'s own commands, on today\'s page and on a one
   assert.deepEqual([r.fetch, r.file, r.oneCall], ['curl -fsS --create-dirs -o ~/.souls/soul.mjs <world>/soul.mjs', '~/.souls/soul.mjs', true]);
   assert.deepEqual([t.file, t.oneCall, t.start, t.another, t.client], ['~/.souls/soul.mjs', false, 'node ~/.souls/soul.mjs start', null, 'node ~/.souls/soul.mjs']);
   assert.deepEqual([o.oneCall, o.start, o.pair, o.another], [true, null, 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --wait', 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --another --wait']);
+  const l = pageCommands(LINK_FIRST), wait = 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --wait';
+  assert.deepEqual([l.oneCall, l.pair, l.start, l.fetch, t.thenWaits, o.thenWaits, r.thenWaits], [false, wait.replace(' --wait', ''), wait, r.fetch, false, false, false]);
   assert.deepEqual(words(fill(t.pair, { world: 'http://w/w/eden/', name: 'Wren Two' }), '/h'), ['node', '/h/.souls/soul.mjs', 'pair', 'http://w/w/eden', '--name', 'Wren Two']);
   assert.deepEqual(askedIn('{"ok":true,"step":"approve","link":"http://w/pair?code=AB12-CD34","code":"AB12-CD34"}'), { code: 'AB12-CD34', link: 'http://w/pair?code=AB12-CD34' });
   assert.equal(askedIn('nothing here'), null);
@@ -246,6 +258,20 @@ test('the stand-in follows the page\'s rules: fetch once, a missing client fetch
   assert.deepEqual(ran, ['curl -fsS --create-dirs', 'node ~/.souls/soul.mjs pair', 'node ~/.souls/soul.mjs start', 'node ~/.souls/soul.mjs start', 'node ~/.souls/soul.mjs start']);
   const again = await a.give({ name: 'Wren', cwd: home, chat: 'same', stop: 'request' });
   assert.deepEqual([again.fetches, again.pageReads, again.stopped], [0, 0, 'request']);
+});
+
+test('#12300: on a page that gives the link first, the person has it before the call that waits; with a login that call still starts the Soul', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'break-test-')); scratch.push(home);
+  mkdirSync(join(home, '.souls'), { recursive: true }); writeFileSync(join(home, '.souls/soul.mjs'), 'x');
+  let ran = [], login = false;
+  const exec = (line) => { ran.push(/ --wait$/.test(line) ? 'waits' : 'asks');
+    return { done: Promise.resolve({ code: 0, err: '', out: / --wait$/.test(line) ? '{"step":"started","say":"Started"}' : login ? '{"ok":true,"paired":true,"say":"Paired"}' : '{"step":"approve","code":"AB12-CD34"}' }), kill() {} }; };
+  const a = standIn({ world: 'http://w', home, exec, readPage: async () => LINK_FIRST });
+  const r = await a.give({ name: 'Wren', cwd: home, onAsked: async ({ code }) => { ran.push(code); } });
+  assert.deepEqual([r.answer.step, ran], ['started', ['asks', 'AB12-CD34', 'waits']]);
+  ran = []; login = true;
+  const second = await a.give({ name: 'Wren', cwd: home, onAsked: async () => { ran.push('nobody is asked'); } });
+  assert.deepEqual([second.answer.step, ran], ['started', ['asks', 'waits']]);
 });
 
 test('asked for one more and answered soul-here, the stand-in runs the command that answer gives, once', async () => {

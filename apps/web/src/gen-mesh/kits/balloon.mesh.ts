@@ -1,7 +1,7 @@
 // BALLOON-BODY (Soul tranche, Gene 2026-10-23): a god's balloon that is a ride (def carrier + tag balloon; server god/rides.ts
 // installs a native Core carrier `hot-air-balloon` under the same name) keeps its own envelope, but its basket is Core's:
 // the hollow 1.5 x 1.2 m wicker cabin with the door gap in the back wall (Core local -x), corner posts, valance and burner
-// frame from WorldBalloonRide. The kit's solid basket block (and its ropes/burner, which would stand inside the cabin) is
+// frame from things/balloon-cabin.ts. The kit's solid basket block (and its ropes/burner, which would stand inside the cabin) is
 // dropped, so riders stand visibly on the floor and walk in through the door instead of through a solid crate. Its floor is
 // where the world has the riders' feet (WORLD_FLOOR_Y). The cabin is built at Core's size whatever the thing's scale, in Core's
 // frame (+x forward; the entity layer turns the thing to Core's yaw while the ride twin exists, WorldEntityLayer.poseOverride).
@@ -11,7 +11,7 @@ import { kitArgs } from '@souls/generators';
 import { buildKit } from '../kit.mesh.ts';
 import { registerMesh } from '../registry.ts';
 import { bindMotionModel } from '../motion.ts';
-import { buildBalloon, WORLD_FLOOR_Y } from '../../things/WorldBalloonRide.ts';
+import { buildBalloon, WORLD_FLOOR_Y } from '../../things/balloon-cabin.ts';
 
 /** Kit shapes that belong to the basket: the solid block, its rim, the rim-to-mouth ropes and the burner. */
 const BASKET_TINTS = new Set(['basket', 'rim', 'rope', 'burner']);
