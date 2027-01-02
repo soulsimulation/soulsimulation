@@ -14,8 +14,13 @@ html.soul-chat-open.calm-view{background:#0f100e}
  -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 1.6em);mask-image:linear-gradient(to bottom,transparent 0,#000 1.6em)}
 .chat-list:focus-visible{outline:2px solid #6fd6a8;outline-offset:-3px}
 .chat-rows{margin-top:auto;padding:1.2em 1.1em 1.1em}
-.chat-group{margin:0 0 .85em;overflow:clip;overflow-clip-margin:1em}
+.chat-group{--face:2.15em;position:relative;padding-left:calc(var(--face) + .7em);min-height:var(--face);margin:0 0 .85em;overflow:clip;overflow-clip-margin:1em}
 .chat-group:last-child{margin-bottom:0}
+/* who speaks: the face the world draws of its Soul, on the ground it has everywhere; until then the first letter in the name's colour */
+.chat-face{position:absolute;left:0;top:.16em;width:var(--face);height:var(--face);border-radius:50%;overflow:hidden;display:grid;place-items:center;cursor:pointer;user-select:none;color:var(--soul);background:color-mix(in srgb,var(--soul) 20%,var(--bg));font-weight:650;transition:box-shadow .3s ease}
+/* their words stand in the subtitles now */
+.chat-group:has(.lit) .chat-face{box-shadow:0 0 0 .14em var(--bg),0 0 0 .3em var(--soul)}
+.chat-face img{display:block;width:100%;height:100%;object-fit:cover}
 .chat-group h3{display:flex;align-items:baseline;gap:.6em;margin:0 0 .1em;font:inherit;min-width:0}
 .chat-group h3>:first-child{flex:0 0 auto;max-width:65%} /* the name whole; a long place is cut */
 .chat-group h3 bdi{color:var(--soul);font-weight:650;overflow-wrap:anywhere}
@@ -24,10 +29,9 @@ html.soul-chat-open.calm-view{background:#0f100e}
 .chat-meta{display:flex;flex:1 1 0;justify-content:flex-end;gap:.5em;min-width:0;color:var(--dim);font-size:.82em;white-space:nowrap}
 .chat-place{overflow:hidden;text-overflow:ellipsis}
 .chat-meta time{flex:none;font-variant-numeric:tabular-nums}
-.chat-line{margin:0 0 0 calc(-.65em - 2px);padding:.08em 0 .08em .65em;border-left:2px solid transparent;overflow-wrap:anywhere;unicode-bidi:isolate;transition:border-color .3s ease}
-.chat-line.lit{border-left-color:var(--soul)}
+.chat-line{margin:0 0 0 -.35em;padding:.08em 0 .08em .35em;overflow-wrap:anywhere;unicode-bidi:isolate}
 .chat-line[data-look]{cursor:pointer}
-.chat-line[data-look]:hover{background:#ffffff0a;border-radius:0 4px 4px 0}
+.chat-line[data-look]:hover{background:#ffffff0a;border-radius:4px}
 .chat-more,.human-world .soul-chat button.chat-more{margin:.1em 0;min-height:0;border:0;padding:0;background:none;color:var(--dim);font:inherit;font-size:.9em;text-align:left}
 .human-world .soul-chat .chat-line button.chat-more{display:inline;margin-left:.4em;text-decoration:underline;text-underline-offset:2px}
 .human-world .soul-chat button.chat-more:hover{color:var(--fg)}
@@ -71,7 +75,7 @@ html.soul-chat-open:has(.soul-chat.air){--soul-chat:25vw}
 .soul-chat.air .chat-meta,.soul-chat.air .chat-came time,.soul-chat.air .chat-more,.soul-chat.air .chat-here h3{font-size:.88em}
 
 /* the calm view: the picture, its subtitles and the chat, on air its two standing lines; on air no names over the heads either (the subtitles say who speaks). What covers the world until it is drawn stays */
-html.calm-view .human-world>*:not(.world-scene,.subtitles,.on-air-lines,.soul-chat,.calm-leave,:has(.viewer-arrival)),
+html.calm-view .human-world>*:not(.world-scene,.subtitles,.on-air-lines,.soul-chat,.calm-leave,.viewer-arrival,:has(.viewer-arrival)),
 html.calm-view .world-viewer>*:not(.world-viewport),
 html.calm-view .world-viewport>:is(.world-link-note,.world-scenery-note,.world-place-card,.world-selection-info),
 html.calm-view.on-air :is(.world-labels,.world-hover-tooltip),
@@ -84,4 +88,4 @@ html.calm-rests,html.calm-rests *{cursor:none!important}
  html.soul-chat-open .human-world{margin-right:0}
  .soul-chat{top:auto;left:0;width:auto;height:min(46dvh,420px);border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding:0 var(--sa-r) var(--sa-b) var(--sa-l);--size:15px;box-shadow:0 -6px 28px #0006}
 }
-@media(prefers-reduced-motion:reduce){.chat-line{transition:none}}
+@media(prefers-reduced-motion:reduce){.chat-face{transition:none}}

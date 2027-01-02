@@ -83,6 +83,11 @@ test('first paint is the same picture: black, the disc and the words, and no car
   assert.match(css, /\.viewer-arrival\{[^}]*background:#000/);
 });
 
+test('on a stream\'s page too the light covers the loading: the calm view hides the page\'s own things, not the arrival', () => {
+  const css = readFileSync(new URL('../speech/SoulChat.css', import.meta.url), 'utf8');
+  assert.match(css, /html\.calm-view \.human-world>\*:not\([^{]*,\.viewer-arrival,/, 'else the page is white until the world is drawn');
+});
+
 test('the light sits above the early poster, or a phone never sees it', () => {
   const css = readFileSync(new URL('../hud/world-chrome.css', import.meta.url), 'utf8'), early = readFileSync(new URL('./early-render.ts', import.meta.url), 'utf8');
   const poster = Number(/zIndex: '(\d+)'/.exec(early)?.[1]), light = Number(/\.viewer-arrival\{[^}]*z-index:(\d+)/.exec(css)?.[1]);
