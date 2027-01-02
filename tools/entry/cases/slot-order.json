@@ -167,6 +167,7 @@
     "eden:wheelbarrow": ["tub"],
     "eden:wind_chime": ["hook"],
     "eden:wood_carving_bench": ["top"],
+    "mars:bunkhouse_mat": ["mat"],
     "mars:carry": ["load"],
     "mars:deck_bay": ["upright_a", "upright_b", "beam_low_l", "beam_low_r", "beam_high_l", "beam_high_r", "j1", "j2", "j3", "j4", "j5", "s1", "s2", "stair"],
     "mars:deck_row_2": ["frame_2", "frame_1", "beam_1_low_l", "beam_1_low_r", "beam_1_high_l", "beam_1_high_r", "frame_3", "beam_2_low_l", "beam_2_low_r", "beam_2_high_l", "beam_2_high_r", "joist_1_1", "joist_1_2", "joist_1_3", "joist_1_4", "joist_1_5", "joist_2_1", "joist_2_2", "joist_2_3", "joist_2_4", "joist_2_5", "sheet_1_1", "sheet_1_2", "sheet_2_1", "sheet_2_2", "stair"],
