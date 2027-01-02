@@ -446,7 +446,7 @@ export class SceneStay {
       for (const up of [1.7, STAIR.rise * .8, STAIR.rise + 1.6]) for (let i = 0; i < 12; i++) {
         const a = from + Math.PI + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 6, h = low + up, out: V3 = [mid[0] + Math.cos(a) * STAIR.far, h, mid[2] + Math.sin(a) * STAIR.far], level: V3 = [mid[0], h, mid[2]];
         // (as far back as the room lets it, seen from the first of the way)
-        const k = Math.min(1, (r.reach(along[0]!, out) - .5) / off(along[0]!, out)), p = at3(along[0]!, out, k); if (k * STAIR.far < STAIR.near || off(p, level) < 1 || !r.clear(p, .35)) continue;
+        const k = Math.min(1, (r.reach(along[0]!, out) - .5) / off(along[0]!, out)), p = at3(along[0]!, out, k); if (k * STAIR.far < STAIR.near || off(p, level) < 1 || !r.clear(p, .35) || !this.b.sameSide(e.p, p)) continue;
         const pose: CameraPose = { position: p, target: [...mid], fov: this.of.fov }, seen = along.filter(x => this.of.inFrame(pose, 16 / 9, x) && this.open(p, x)).length / along.length;
         const worth = seen + k * .1; if (seen >= STAIR.seen && (!top || worth > top.worth)) top = { pose, worth };
       }
@@ -480,10 +480,10 @@ export class SceneStay {
           const out: [number, number, number] = [aim[0] + Math.cos(a) * far, aim[1] + far * .22, aim[2] + Math.sin(a) * far]; const k = Math.min(1, (this.b.rendered.reach(aim, out) - .5) / off(out, aim)), p = at3(aim, out, k);
           return k * far < 1.4 ? [] : [{ p, fov: this.of.fov, room: k >= 1 && !this.b.rendered.clear(p, .4) ? .5 : k }];
         });
-        const seen = (v: { p: V3 }) => ids.some((id, i) => this.open(v.p, heads[i]!) && !this.coveredFrom(v.p, id)), first = (v: { p: V3 }) => on.auto && ids[0] === choice.focus && this.open(v.p, heads[0]!) ? 4 : 0;
+        const seen = (v: { p: V3 }) => ids.some((id, i) => this.open(v.p, heads[i]!) && !this.coveredFrom(v.p, id)), first = (v: { p: V3 }) => on.auto && ids[0] === choice.focus && this.open(v.p, heads[0]!) ? 4 : 0, side = (v: { p: V3 }) => on.auto && at[0] && this.b.sameSide(at[0], v.p) ? 8 : 0;
         const worth = (v: { p: V3; fov: number; room: number }) => v.room * .3 + ids.reduce((sum, id, i) => sum + (i > 5 || !this.open(v.p, heads[i]) || this.coveredFrom(v.p, id) ? 0 : (turned(frame[id], v.p) > 0 ? 2 : 1) * (id === speaker ? 2 : 1)), 0);
         // (Broadcast's own scene: whom it is about first, and no view that shows none of them)
-        const shown = on.auto && this.b.onScreen ? this.b.onScreen.position as V3 : null; return all.filter(v => !on.auto || seen(v) && (!shown || off(shown, v.p) > 1.5)).map((v, i) => ({ ...v, i, worth: worth(v) + first(v) })).sort((x, y) => y.worth - x.worth || x.i - y.i)[0] ?? null;
+        const shown = on.auto && this.b.onScreen ? this.b.onScreen.position as V3 : null; return all.filter(v => !on.auto || seen(v) && (!shown || off(shown, v.p) > 1.5)).map((v, i) => ({ ...v, i, worth: worth(v) + first(v) + side(v) })).sort((x, y) => y.worth - x.worth || x.i - y.i)[0] ?? null;
       });
       if (!best && !on.view) return null;
       if (best) { cut = true; on.view = { position: best.p, target: aim, fov: best.fov }; }

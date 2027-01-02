@@ -354,3 +354,12 @@ test('#12300: a scene whose people have left the world is over at once', async (
   const w = await open(); w.play(30); const s = stayOf(w) as SceneStay, id = s.staying!.id, of = [...(w.b as unknown as { choice: { members: string[] } }).choice.members];
   for (const m of of) delete w.frame[m]; const rows = w.play(6), t = rows.findIndex((r) => r.key !== id) * .05; assert.ok(t >= 0 && t < 2, `left after ${t.toFixed(1)} s`); w.close();
 });
+test('#12300: the plain view of a followed scene in a house stands in the house, not outdoors before its window', async () => {
+  // (the house lies on either side of them, so that one of the two is not where the view would stand by itself)
+  for (const to of [1, -1]) for (const axis of [0, 2]) {
+    const w = await open(); w.play(30); const s = stayOf(w) as SceneStay, inner = w.b as unknown as { choice: { members: string[] } }, me = w.frame[s.staying!.focus]!.p;
+    const roomAt = (...q: [number, number, number]) => ((q[axis]! - me[axis]!) * to > -2 ? 1 : 0); Object.defineProperty(w.b, 'space', { configurable: true, get: () => ({ map: { roomAt } }) });
+    s.staying!.view = null; s.staying!.sought = -Infinity; const plain = s.plainShot(inner.choice as never, w.frame, w.now(), drawn); Reflect.deleteProperty(w.b, 'space');
+    assert.equal(roomAt(...plain!.pose.position as [number, number, number]), 1, `${to} ${axis}: ${plain!.pose.position}`); w.close();
+  }
+});

@@ -1096,6 +1096,8 @@ export class WorldBroadcast {
   /** How many pictures were asked for, and which was the last with a ride in it. */
   private pictures = 0; private rode = -1;
   private halt: { of?: string; who: string; p: readonly number[]; since: number; small: boolean } | null = null;
+  /** Whether a place at `eye` is under a roof as whoever is filmed is, or in the open as they are: through a window nobody is well seen. */
+  sameSide(who: readonly number[], eye: readonly number[]): boolean { const m = this.space?.map; return !m?.roomAt || !!m.roomAt(who[0], who[1] + 1, who[2]) === !!m.roomAt(eye[0], eye[1], eye[2]); }
   /** How far from `a` towards `b` (m) a room begins that whoever is filmed is not in, by the map of open space; Infinity: none. */
   private indoors(who: readonly number[], a: readonly number[], b: readonly number[]) {
     const m = this.space?.map; if (!m?.roomAt) return Infinity; const own = m.roomAt(who[0], who[1] + 1, who[2]);
