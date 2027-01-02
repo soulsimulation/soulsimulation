@@ -11,6 +11,13 @@
 .subtitles b{font-weight:800;margin-right:.45em;color:var(--soul,#fff)}
 .subtitles i{font-style:normal;margin:0 .3em 0 0}.subtitles b i:last-child{margin:0 0 0 .3em}
 @media (max-width:1000px){.subtitles{--row:2}}
+/* a stream: larger, never more than two rows of words, near the foot of the picture (the size is set in Subtitles.tsx). In the scene Broadcast
+   follows one line has both rows, and stands at the foot; else two speakers have one each */
+.subtitles.air{--row:1;bottom:max(calc(4vh + var(--sa-b)),calc(var(--above,0px) + 8px));line-height:1.28;grid-template-rows:repeat(2,minmax(1.4em,auto))}
+.subtitles.air.scene{grid-template-rows:auto auto;row-gap:0}
+.subtitles.air p{max-width:min(34em,100%);padding:0 14px;background:none;text-wrap:balance}
+/* (the ground goes with the rows: a balanced pair is narrower than its box) */
+.subtitles.air p span{padding:.05em .5em .09em;border-radius:.3em;background:rgba(12,14,12,.88);-webkit-box-decoration-break:clone;box-decoration-break:clone}
 /* touch: above the "Now showing" chip, whether it is there or not */
 @media (min-width:701px) and (pointer:coarse){.subtitles{bottom:max(calc(136px + var(--sa-b)),calc(var(--above,0px) + 8px))}}
 @media (max-width:700px){.subtitles{left:calc(8px + var(--sa-l));right:calc(8px + var(--sa-r));bottom:max(calc(16px + var(--sa-b)),calc(var(--foot,0px) + 10px),calc(var(--above,0px) + 8px));font-size:17px;text-align:left}

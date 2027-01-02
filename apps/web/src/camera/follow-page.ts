@@ -93,7 +93,7 @@ const FUTURE_NEAR = 12;
 /** What the stream has said, kept for the page's life (a remounted view finds it as it left it). */
 export type Shared = { facts: WorldFacts; space: SpaceMapClient; nodeOf: Map<string, string>; places: RidePlaces };
 let shared: Shared | null = null;
-function world(): Shared {
+export function world(): Shared {
   if (shared) return shared;
   const w: Shared = shared = { facts: new WorldFacts(), space: startSpaceMap(undefined, browserNearBuild()?.things), nodeOf: new Map(), places: new RidePlaces() };
   // #6484: the soundscape hears a tune row that names a link at that link's ends (sound.ts playTunes)

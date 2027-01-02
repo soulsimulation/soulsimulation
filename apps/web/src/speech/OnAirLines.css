@@ -1,0 +1,12 @@
+/* What stands over a live stream's picture, small and quiet: that it is live, top left, and how one joins, top right, out of the middle where faces are.
+   Sizes are a share of the whole picture, just large enough to be read on a phone that shows it 390 px wide. */
+.on-air-lines{--u:min(1vw,1.78vh);position:absolute;z-index:5;top:calc(1.7*var(--u));left:calc(1.7*var(--u));right:calc(1.7*var(--u));display:flex;justify-content:space-between;align-items:flex-start;gap:calc(2*var(--u));
+ pointer-events:none;font:550 calc(1.38*var(--u))/1.3 system-ui,sans-serif;color:#fff;text-shadow:0 0 calc(.3*var(--u)) rgba(0,0,0,.55)}
+.on-air-lines p{margin:0}
+.on-air-live,.on-air-join{box-sizing:border-box;border-radius:calc(.8*var(--u));background:rgba(10,12,10,.7)}
+.on-air-live{flex:none;padding:calc(.3*var(--u)) calc(.8*var(--u));font-variant-numeric:tabular-nums}
+.on-air-live b{font-weight:700;margin-right:.15em}
+.on-air-live b::before{content:"";display:inline-block;width:.5em;height:.5em;margin-right:.45em;border-radius:50%;background:#ff4b3e;vertical-align:.08em}
+.on-air-join{margin-left:auto;padding:calc(.35*var(--u)) calc(.4*var(--u)) calc(.4*var(--u));text-align:center}
+/* as one types it into a chat */
+.on-air-prompt{margin-top:calc(.25*var(--u))!important;padding:calc(.15*var(--u)) calc(.6*var(--u));border:1px solid #ffffff80;border-radius:calc(.5*var(--u));text-wrap:balance}

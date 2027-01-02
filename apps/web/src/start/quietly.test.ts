@@ -46,7 +46,7 @@ const LATE: Record<string, readonly [alone: number, reloads: number, why?: strin
   'ground/WorldGeometry.ts': [0, 1, PICTURE], 'light/WorldAtmosphere.ts': [1, 0],
   'start/early-entry.ts': [0, 1, WORLD], 'god-ui/god-api.ts': [0, 1, ASKED], 'god-ui/edit-preview-part.ts': [0, 1, 'none: it is loaded alone too, by the name `load`'], 'god-ui/join-api.ts': [0, 2, ASKED], 'humanoid/lab.ts': [0, 1, TOOL],
   'v2-engine/bridge.ts': [2, 0], 'v2-engine/creator-catalogue.ts': [0, 1, ASKED], 'v2-engine/creator-socket.ts': [0, 1, ASKED], 'v2-engine/history.ts': [5, 0], 'v2-engine/kind-entries.ts': [0, 1, 'only in a development build'], 'v2-engine/owner-mailbox.ts': [1, 5, ASKED],
-  'speech/SoulChat.tsx': [1, 0], 'v2-engine/replica-served.ts': [0, 1, WORLD], 'v2-engine/use-v2-souls.ts': [0, 4, WORLD],
+  'speech/SoulChat.tsx': [1, 0], 'speech/world-log-page.ts': [1, 0], 'v2-engine/replica-served.ts': [0, 1, WORLD], 'v2-engine/use-v2-souls.ts': [0, 4, WORLD],
   'people/activity-poses.ts': [1, 0], 'people/floaters.ts': [1, 0], 'people/human-appearance.ts': [2, 0], 'people/humans.ts': [6, 0], 'people/lie-in.ts': [1, 0], 'replay/take-replay.ts': [2, 0],
 };
 test('#11100: every part the page fetches late has chosen whether its failure reloads the page', () => {

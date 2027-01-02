@@ -8,6 +8,7 @@ import {playSpeed} from '../v2-engine/history.ts';
 import {bubbleCould,headPlaces,POPUP_NEAR_M,showSpeech,speakingNow} from './dialogue-speaking.ts';
 import {arrowOf,arrowStands,type Arrow,besideWords,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,liftOver,noRoomOver,onConversationChoice,RECENT_MS,rowsOf,sceneOnAir,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
 import {TICK_US} from '../v2-engine/tick.ts';
+import {onAir} from '../start/on-air.ts';
 import './Subtitles.css';
 
 const TICK_MS=TICK_US/1000,NOBODY:string[]=[];
@@ -77,10 +78,13 @@ export function useSpeechLook(state:WorldViewerState|null,threads:readonly Dialo
 
 export const noRoomIn=(frame:HTMLElement|null,build:number,state:WorldViewerState|null)=>!!frame&&noRoomOver(build,frame.clientWidth,frame.clientHeight,!!followedIn(state));
 
+/** The letters of a stream, px: a share of the whole picture, so that they are as large on a phone that shows it small, and in any window it is made in.
+ *  A line there is at most so many letters' heights wide, and there are never more than two rows (Subtitles.css, `.air`). */
+const airSize=()=>Math.round(Math.max(20,Math.min(innerWidth*.0235,innerHeight*.0418))),AIR_EM=34;
 /** How a line is cut on a screen `wide` pixels wide: a part takes one row of text on a wide screen, two on a narrower one, its speaker's
  *  name included. Measured in the very letters it is drawn with (Subtitles.css). */
-function cutter(wide:number):(line:Spoken)=>readonly string[]{
- const phone=wide<=700,size=phone?17:20,rows=wide<=1000?2:1,width=Math.min(940,wide-(phone?16:48))-(phone?22:28)-4;
+function cutter(wide:number,air:number|null,onAirRows:number):(line:Spoken)=>readonly string[]{
+ const phone=wide<=700,size=air??(phone?17:20),rows=air?onAirRows:wide<=1000?2:1,width=Math.min(air?air*AIR_EM:940,wide-(phone?16:48))-(phone?22:28)-4;
  const pen=document.createElement('canvas').getContext('2d');if(!pen)return l=>cutLine(l.text);
  const measure=(weight:number)=>(text:string)=>{pen.font=`${weight} ${size}px system-ui, sans-serif`;return pen.measureText(text).width;},words=measure(500);
  return l=>{const name=measure(800)(`${l.name}:`)+size*1.8,gap='\u00a0'.repeat(Math.ceil(name/words('\u00a0')));
@@ -102,15 +106,18 @@ export function useScreen(scope:string,threads:()=>Iterable<DialogueThread>):Scr
 
 /** Subtitles at the bottom of the picture: one conversation, at most two speakers, each with its name in its own colour; in the scene Broadcast follows one line at a time. */
 export function Subtitles({root,screen:s,state,threads,held,look,build,readInCard,chatColour}:{root:RefObject<HTMLDivElement|null>;screen:Screen;state:WorldViewerState|null;threads:readonly DialogueThread[];held:boolean;look:SpeechLook;/** The Build bar's reach (useBuildBar). */build:number;/** The panel's thread whose newest line is seen in the open card: its words aren't drawn here as well. Its speakers keep their marks. */readInCard:string|null;/** With Soul chat open: each Soul's colour there, which its subtitles take too. */chatColour?:ReadonlyMap<string,string>}){
- const cuts=useRef<{wide:number;cut:ReturnType<typeof cutter>}|null>(null),box=useRef<HTMLDivElement>(null),rows=useRef(new Map<string,{row:number;top:number}>()),foot=useRef<number|null>(null),plates=useRef(new Map<string,HTMLElement>()),arrows=useRef(new Map<string,Arrow>());
+ const cuts=useRef<{for:string;cut:ReturnType<typeof cutter>}|null>(null),box=useRef<HTMLDivElement>(null),rows=useRef(new Map<string,{row:number;top:number}>()),foot=useRef<number|null>(null),plates=useRef(new Map<string,HTMLElement>()),arrows=useRef(new Map<string,Arrow>());
  const past=state?.presentation==='history',on=held&&look==='subtitles'&&!(past&&playSpeed()>=TOO_FAST),tick=state?.shownTick??0,now=tick*TICK_MS;
+ // (in the scene Broadcast follows one speaks at a time, and has both rows of a stream; else two may, a row each)
+ const inScene=state?.cameraMode==='broadcast'&&!state.flyingTo,air=onAir(location.search)?airSize():null;
  const {up,places,colours,speakers}=useMemo(()=>{
   if(!on){s.of.hide();return {up:[] as Up[],places:new Map<string,Place>(),colours:new Map<string,string>(),speakers:NOBODY};}
   const clock=performance.now(),places=new Map<string,Place>(),clear=new Set((state?.speechAnchors??[]).filter(a=>a.visible).map(a=>a.soulId));
   for(const [id,h] of headPlaces){const out=h.ahead<=0||Math.abs(h.x)>1||Math.abs(h.y)>1,near=h.distance<=POPUP_NEAR_M;
    places.set(id,{p:h.p,out,near,seen:!out&&near&&(clear.has(id)||bubbleCould(id,clock)),off:Math.hypot(h.x,h.y)+h.distance/POPUP_NEAR_M/2,side:h.x<0?-1:1});}
-  const wide=root.current?.clientWidth||innerWidth;if(cuts.current?.wide!==wide)cuts.current={wide,cut:cutter(wide)};
-  const shown=s.of.at({threads,places,now,clock,tickMs:TICK_MS,past,followed:followedIn(state),subject:state?.broadcastSoulId,scene:state?.cameraMode==='broadcast'&&!state.flyingTo?sceneOnAir():null,cut:cuts.current.cut}),up=shown?.up??[];
+  const wide=root.current?.clientWidth||innerWidth;// (a stream's lines are cut as if its chat were open, so that none grows a row when it opens: SoulChat.css, 25vw)
+  const room=air?Math.min(wide,innerWidth*.75):wide,size=`${room}/${air}/${inScene}`;if(cuts.current?.for!==size)cuts.current={for:size,cut:cutter(room,air,inScene?2:1)};
+  const shown=s.of.at({threads,places,now,clock,tickMs:TICK_MS,past,followed:followedIn(state),subject:state?.broadcastSoulId,scene:inScene?sceneOnAir():null,cut:cuts.current.cut}),up=shown?.up??[];
   // the panel's colour, unless two who talk here have one much alike there; it stays while the conversation is shown
   if(shown&&shown.id!==s.talk){s.talk=shown.id;s.threads.clear();s.colours=new Map([...s.colours].filter(([id])=>up.some(u=>u.soulId===id)));}
   for(const u of up)s.threads.set(u.thread,now);
@@ -152,7 +159,7 @@ export function Subtitles({root,screen:s,state,threads,held,look,build,readInCar
  if(look!=='subtitles')return null;
  const drawn=up.filter(u=>u.thread!==readInCard);arrows.current=new Map(drawn.map(u=>[u.key,arrowStands(arrows.current.get(u.key),arrowOf(places.get(u.soulId)),now)]));
  return <>
-  <div className="subtitles" ref={box} aria-hidden="true" hidden={!drawn.length}>{drawn.map(u=>{const arrow=arrows.current.get(u.key)?.shown;
+  <div className={air?`subtitles air${inScene?' scene':''}`:'subtitles'} ref={box} style={air?{fontSize:air}:undefined} aria-hidden="true" hidden={!drawn.length}>{drawn.map(u=>{const arrow=arrows.current.get(u.key)?.shown;
    return <p key={u.key} data-line={u.key} data-row={u.row} data-older={u.row===0&&drawn.length>1?'':undefined} style={{'--soul':colours.get(u.soulId)} as CSSProperties}><span><b>{arrow==='left'&&<i>←</i>}{u.name}{arrow==='right'&&<i>→</i>}:</b> {u.private?'🔒 ':''}{u.text}</span></p>;})}</div>
   {/* read out once each, as it comes up: what the eye sees now, here or in the card, and nothing else */}
   <div className="subtitles-read" role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation">{up.map(u=><p key={`${u.key}/${u.part}`}>{u.name}{u.private?', privately':''}: {u.text}</p>)}</div>

@@ -1,3 +1,4 @@
+import {onAir} from '../start/on-air.ts';
 import * as THREE from 'three';
 import {cameraGround} from '../camera/WorldCameraGround.ts';
 import {WorldVisibilityInstances} from '../drawing/WorldVisibilityInstances.ts';
@@ -26,6 +27,8 @@ const solid=(o:THREE.Object3D)=>o.userData.cameraTransparent!==true&&[(o as THRE
 const pooled=(o:THREE.Object3D)=>o.parent?.name==='motion pools';
 /** What lies under the mouse, one shared marker and a plain-text tooltip. */
 export class WorldHover{
+ /** A page that goes out as a stream marks nothing under the pointer, and doesn't look. */
+ private readonly streamed=typeof location!=='undefined'&&onAir(location.search);
  readonly marker=new THREE.Mesh(new THREE.RingGeometry(.58,.67,48).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:'#fff0ab',transparent:true,opacity:.6,depthTest:false,side:THREE.DoubleSide}));
  private tooltip:HTMLDivElement;private pointer:{x:number;y:number;ndc:THREE.Vector2}|null=null;private last=0;private held=false;/** The mouse moved since the last look; that look lacked cells; how long it took, ms. */private moved=false;private unmade=false;private took=0;private listeners:[EventTarget,string,EventListener][]=[];private timer:ReturnType<typeof setTimeout>|null=null;
  private target:HoverTarget|null=null;private waiting:ReturnType<typeof setTimeout>|null=null;
@@ -79,7 +82,7 @@ export class WorldHover{
   return {kind:'place',id:place.id,name:place.name,detail:place.schedule?.map(s=>s.label).join(' · '),point,radius:Math.max(8,...place.polygon.map(p=>Math.hypot(p[0]-point.x,p[1]-point.z)))};
  }
  private mark(p:THREE.Vector3){this.marker.position.copy(p);this.marker.position.y+=.05;}
- private show(t:HoverTarget,x:number,y:number){this.target=t;this.marker.visible=true;this.mark(t.markerPoint??t.point);this.marker.scale.setScalar(t.kind==='place'?Math.min(7,t.radius*.25):1);this.canvas.style.cursor='pointer';
+ private show(t:HoverTarget,x:number,y:number){this.target=t;this.marker.visible=!this.streamed;this.mark(t.markerPoint??t.point);this.marker.scale.setScalar(t.kind==='place'?Math.min(7,t.radius*.25):1);this.canvas.style.cursor='pointer';
   // #1645: a Soul's name and doing are on its name tag under the body (the tag shows the doing line while hovered), so
   // a Soul gets the ring and no tooltip; a bubble above would only repeat the tag. Objects and places keep the tooltip.
   if(t.kind==='soul'){this.tooltip.hidden=true;return;}
@@ -88,7 +91,7 @@ export class WorldHover{
  get hoveredSoul():string|null{return this.target?.kind==='soul'?this.target.id:null;}
  /** A look when the mouse has moved (30 a second at most), and now and then while it rests: the world goes on under it. In between, the ring
   *  goes with what it marks. Where a look takes long the next one waits ten times as long, up to `REST_MS`: what the mouse comes to rest on always shows by then. */
- update(now:number){if(this.held||!this.pointer)return;
+ update(now:number){if(this.streamed||this.held||!this.pointer)return;
   if(now-this.last<Math.min(REST_MS,Math.max(this.moved?MOVE_MS:REST_MS,this.took*10))){const at=this.target?.entity===undefined?null:this.o.entity(this.target.entity);if(at)this.mark(at.point);return;}
   this.last=now;this.moved=this.unmade=false;const began=performance.now(),t=this.under(this.pointer.x,this.pointer.y,MAKE_MS);this.took=performance.now()-began;this.moved=this.unmade;if(t&&named(t))this.show(t,this.pointer.x,this.pointer.y);else this.clear();}
  clear(){this.target=null;this.marker.visible=false;this.tooltip.hidden=true;this.canvas.style.cursor='';if(this.timer)clearTimeout(this.timer);this.timer=null;}
