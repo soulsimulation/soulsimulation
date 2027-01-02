@@ -31,7 +31,7 @@ function App(){const frame=useRef(null),[edge,setEdge]=useState([]),[at,setAt]=u
  const mode=m=>setMore(s=>({...s,cameraMode:m})),handle={setCameraMode:mode,setManualNavigation:()=>mode('manual')};
  const state={shownTick:at,presentation:'live',selection:{soulId:null,entityId:null},speechAnchors:[],playback:'live',loading:false,unavailableReason:null,inputScope:'viewport-pointer',...more};
  return <div ref={frame} className="human-world"><div className="world-scene"><section className="wide world-viewer" style={{height:'100%',position:'relative'}}><div className="world-viewport" style={{position:'absolute',inset:0,overflow:'hidden'}}><div id="back" style={{position:'absolute',inset:0}}/><Labels/></div>{build&&<BuildBar creator={creator} start={build} onClose={()=>setBuild(null)}/>}</section></div>
-  <DialogueDock root={frame} scope={scope} edge={edge} talk={[]} state={state} active={active} handle={handle} nameOf={id=>names[id]??'someone'}/>
+  <DialogueDock root={frame} worldName="Test" souls={new Map()} here={()=>[]} poseOf={()=>null} scope={scope} edge={edge} talk={[]} state={state} active={active} handle={handle} nameOf={id=>names[id]??'someone'}/>
   <ViewerFrame handle={handle} state={state} dt={0.05} navigationOpen={false} onNavigationChange={()=>{}} worldName="Test" slots={{status,camera}} initial={null}/>
   <header className="world-hud slim"><div className="hud-left"><div className="hud-status" ref={setStatus}/><div className="hud-camera-row"><div className="hud-camera-slot" ref={setCamera}/></div></div></header>
   {card&&<aside className="human-panel"><h1>Kit</h1><p>At the wheel of the camp car.</p>{card==='talk'&&<div className="soul-card-thread" data-soul-thread="kit"/>}</aside>}
@@ -207,7 +207,10 @@ else await Promise.all([sideways(),button(),...WIDE.map(apart),...SIZES.map(over
  assert.equal(parts.kit.join(' '),LONG);assert.equal(parts.oona.join(' '),LONG);assert.deepEqual((await read(again)).read,[],'nothing is left for a screen reader once the picture is empty');
  summary[name+'Parts']=parts.kit;
  // a speaker outside the picture has an arrow on its side; looking back with no words held shows nothing, not an empty box
- await again.evaluate(()=>{window.__away.add('oona');window.__say('oona','Kit, I am back here, wait!');window.__say('kit','Oona, I see you. Come along!');});await again.waitForTimeout(700);
+ // (who leaves it while the line stands has it once that has been so for 1.5 s, and not at once: the camera moves, and it would flicker)
+ await again.evaluate(()=>{window.__say('oona','Kit, I am back here, wait!');window.__say('kit','Oona, I see you. Come along!');});await again.waitForFunction(()=>/Oona: Kit/.test(document.querySelector('.subtitles')?.textContent??''),null,{timeout:5000,polling:50});
+ const arrowAfter=await again.evaluate(()=>new Promise(done=>{const from=performance.now(),look=()=>{const after=performance.now()-from;if(/Oona→/.test(document.querySelector('.subtitles')?.textContent??'')||after>6000)done(after);else setTimeout(look,30);};window.__away.add('oona');look();}));
+ assert.ok(arrowAfter>=1400&&arrowAfter<=6000,`the arrow comes once she has been outside for 1.5 s: after ${Math.round(arrowAfter)} ms`);
  const arrow=await read(again);assert.match(arrow.lines[0].text,/^Oona→: Kit/);assert.equal(arrow.lines.find(l=>l.text.startsWith('Kit')).text.includes('→'),false);await again.screenshot({path:`${run}/${name}-outside.png`});
  assert.deepEqual((await again.evaluate(()=>window.__onAir()))?.speaking.map(s=>s.soulId),['oona','kit'],'what Broadcast can ask');
  // a private line: gone for the ear as for the eye when its speaker leaves the picture, when another person signs in, in another world

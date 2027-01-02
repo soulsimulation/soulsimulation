@@ -140,7 +140,9 @@ export class OneScene {
       const over = !there || !(held ? awake : beside || cur!.e.rank >= (this.rank < 1 ? .2 : near ? .5 : 1));
       this.quietAt = over ? this.quietAt ?? now : null;
       const large = others.find(x => x.e.rank >= 3 && x.e.of.length >= SCENE.big && x.e.of.length >= SCENE.times * (cur?.e.of.length ?? 0) && now - x.s.born < SCENE.fresh);
-      const why = this.quietAt !== null && now - this.quietAt >= SCENE.after ? cur && near ? 'over' : 'gone' : large ? 'big' : age >= this.length * (worthy.length ? 1 : 2) ? 'time' : this.rank < 1 && age >= SCENE.idle && busy.length && worthy.length || this.rank < 2 && age >= SCENE.alone && begun(best(worthy)) ? 'somebody busy' : null;
+      // (nobody of it is in the world any more: nothing to wait for)
+      const nobody = of.length > 0 && !of.some(id => people(id));
+      const why = this.quietAt !== null && (nobody || now - this.quietAt >= SCENE.after) ? cur && near ? 'over' : 'gone' : large ? 'big' : age >= this.length * (worthy.length ? 1 : 2) ? 'time' : this.rank < 1 && age >= SCENE.idle && busy.length && worthy.length || this.rank < 2 && age >= SCENE.alone && begun(best(worthy)) ? 'somebody busy' : null;
       // (nothing else goes on: it is followed on, and with nothing left of it the director has the camera)
       if (!why || !others.length && !(this.quietAt !== null && why !== 'time' && (!cur || cur.e.rank === 0))) { this.wish = null; this.leaving = false; if (cur) this.saw(cur.s.members, now); return this.on; }
       this.wish ??= { at: now, why }; this.leaving = true; if (cur) this.saw(cur.s.members, now);

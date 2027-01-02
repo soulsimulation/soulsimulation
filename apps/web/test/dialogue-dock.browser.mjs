@@ -30,7 +30,7 @@ function App(){const frame=useRef(null);const [edge,setEdge]=useState(base);cons
  const state={shownTick:1e9,presentation:'live',cameraMode:'broadcast',selection:{soulId:sel,entityId:null},speechAnchors:anchors,playback:'live',loading:false,unavailableReason:null,inputScope:'viewport-pointer'};
  return <div ref={frame} className="human-world" style={{position:'relative',height:'100vh',background:'linear-gradient(#8fb08a,#4d6e4a)'}}>
   <details className="viewer-navigation" style={{position:'absolute',top:136,left:16,width:310}}><summary>Camera controls</summary></details>
-  <DialogueDock root={frame} scope="w" edge={edge} talk={[]} state={state} active handle={handle} nameOf={id=>({s_t:'Tamsin Quill',s_d:'His Duckness',s_m:'Moss Arden',s_i:'Ione Vale',s_b:'Bram Holt',s_p:'Pell Okafor',s_j:'Juno Reyes',s_w:'Wren Ashby'})[id]??'someone'}/><Tags/>
+  <DialogueDock root={frame} worldName="Test" souls={new Map()} here={()=>[]} poseOf={()=>null} scope="w" edge={edge} talk={[]} state={state} active handle={handle} nameOf={id=>({s_t:'Tamsin Quill',s_d:'His Duckness',s_m:'Moss Arden',s_i:'Ione Vale',s_b:'Bram Holt',s_p:'Pell Okafor',s_j:'Juno Reyes',s_w:'Wren Ashby'})[id]??'someone'}/><Tags/>
   {card&&<aside className="soul-card" style={{position:'absolute',right:16,top:16,width:'min(320px,calc(100vw - 32px))',background:'#fff',padding:12,borderRadius:10}}><h3>{card}</h3><div className="soul-card-thread" data-soul-thread={card}/></aside>}</div>;}
 createRoot(document.getElementById('app')).render(<App/>);
 window.__tn=tn;window.__sp=sp;window.__T=T;window.__M=M;window.__live=m=>({...m,at:Date.now()});window.__W=W;window.__soul=requestSoulConversations;`;

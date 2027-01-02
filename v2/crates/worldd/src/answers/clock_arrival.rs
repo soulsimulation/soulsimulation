@@ -118,6 +118,11 @@ impl Clock {
         let mut ids = Vec::new();
         replica::unnamed::ids(&intent.to_value(), &mut |id| ids.push(id));
         self.arriving = Some((key.clone(), sequence, ids));
+        // Before anything reads them: a number no world holds is refused here, whatever the command.
+        if let Err(r) = crate::far_numbers::within(&intent) {
+            let a = self.refused(actor, sequence, &r);
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+        }
         // #11637: asked after, and it never came: the number is closed here, before anybody is born or woken for a
         // question. While acts wait for their Soul's birth, the question waits behind them: answered now, it would make
         // those with a lower number stale. One a restart found open is told as any other request under its number.

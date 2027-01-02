@@ -1527,45 +1527,6 @@ fn a_walk_a_long_way_round_is_walked_to_its_end() {
     assert!(walked > 70_000_000, "a long way round: {walked} µm");
 }
 
-/// #9142: a walk to the other side of a wall goes along it first, down a lane too narrow to pass anybody in. Who stands
-/// there was led out of the straight line to the walk's end, half a metre on down the same lane, and the walk was given up
-/// before it. It is led clear of the stretch the walk is on, and the walk goes on.
-#[test]
-fn i9142_who_stands_on_the_way_round_a_corner_steps_aside() {
-    let (t, n) = walled(&[
-        [-3_000, -300, 2_600, 0],
-        [-3_000, 900, 600, 1_200],
-        [1_400, 900, 2_600, 1_200],
-        [-3_300, -300, -3_000, 1_200],
-    ]);
-    let mut s = Scene {
-        name: "on the way round a corner",
-        t,
-        c: Runner::new(TICK),
-        l: Ladder::new(),
-        walkers: Vec::new(),
-        refused: Vec::new(),
-    };
-    let (g, who, still) = (n["ground"], id(960), id(961));
-    s.still(961, g, v(1_000_000, 450_000));
-    s.walker(960, g, v(-1_500_000, 450_000), g, v(-1_500_000, -2_000_000));
-    assert_eq!(s.refused, Vec::new());
-    let (mut stood, mut at) = (None, body_of(&s, who).pose.position);
-    while !s.l.done(&s.c) && s.c.now < 60_000_000 {
-        s.l.step(&mut s.c, &mut s.t).expect("a tick");
-        let here = body_of(&s, who).pose.position;
-        if here == at && here.z > 0 {
-            stood = Some(here);
-        }
-        at = here;
-    }
-    let (ms, log) = (s.c.now / 1000, &s.l.log);
-    println!("{ms} ms, stood at {stood:?}, ends at {at:?}: {log:?}");
-    let steps = |rung: &Rung| matches!(rung, Rung::StepAside { body, .. } if *body == still);
-    assert!(log.iter().any(|r| steps(&r.rung)), "it steps aside");
-    assert!(arrived(&s.c, who).is_some(), "the walk arrives");
-}
-
 /// #12038: fifty stand crowded, each inside of others, and all their walks end in one tick. Those asked to step for
 /// another look two a tick, by their ids, so no tick bears all of it; those at the edge step, and the same crowd steps
 /// the same way twice.

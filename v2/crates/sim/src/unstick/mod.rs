@@ -1278,14 +1278,12 @@ struct Stepping {
 }
 
 /// The walker a make-way is for ([`Ladder::make_way`]): it (id, order, speed), where it stands (node, point), the line
-/// it must clear (from where it stands to its leg's end, or to the corner it aims at), the corner it walks to next where
-/// its way turns before that end, the link's far end it waits at, if any (node, point), and the corners of its way from
-/// there on, that end first, where they are known.
+/// it must clear (from where it stands to its leg's end, or to the corner it aims at), the link's far end it waits at, if
+/// any (node, point), and the corners of its way from there on, that end first, where they are known.
 struct Way {
     walker: (Id, Id, i64),
     at: (Id, Vec3),
     line: (Vec3, Vec3),
-    turns: Option<Vec3>,
     far: Option<(Id, Vec3)>,
     on: Vec<Vec3>,
 }
@@ -1644,7 +1642,7 @@ impl Ladder {
     }
 
     fn on_line(&self, runner: &Runner, town: &Town, who: Id, placed: bool) -> Option<OnLine> {
-        self.clocks.get(&who).filter(|c| c.idle >= REROUTE)?;
+        let c = self.clocks.get(&who).filter(|c| c.idle >= REROUTE)?;
         let on = &runner.controller;
         let beyond = self.closers_beyond(runner, town, who, placed);
         if waiting(runner.fields.get(&who)).is_some() || on.carrying(who).is_some() {
@@ -1653,7 +1651,12 @@ impl Ladder {
         let body = on.body(who)?;
         let (node, p) = (node_of(body), body.pose.position);
         let (_, leg) = self.leg(who)?;
-        let aim = self.next_aim(town, who, node, leg.to)?;
+        let end = [leg.to.x, leg.to.z];
+        let aim = town
+            .next_corner_toward(who)
+            .filter(|&(n, _, to)| n == node && to == Some(end))
+            .map(|(_, aim, _)| aim)
+            .or(c.aim)?;
         let closers = match placed {
             true => crate::walk::stall::placed_closers,
             false => crate::walk::stall::closers,
@@ -1673,15 +1676,6 @@ impl Ladder {
             }
         }
         Some(by)
-    }
-
-    /// The corner that `who`, on `node`, walks to next on its leg to `end`, x and z µm in that node's frame; once the
-    /// line is forgotten, the one it aimed at last.
-    fn next_aim(&self, town: &Town, who: Id, node: Id, end: Vec3) -> Option<[i64; 2]> {
-        town.next_corner_toward(who)
-            .filter(|&(n, _, to)| n == node && to == Some([end.x, end.z]))
-            .map(|(_, aim, _)| aim)
-            .or_else(|| self.clocks.get(&who)?.aim)
     }
 
     /// The leg `who` walks as the ladder keeps it: its index in the route and the leg.
@@ -2712,9 +2706,6 @@ impl Ladder {
                     walker: (who, order, speed),
                     at: (node, p),
                     line: (p, leg.to),
-                    turns: self
-                        .next_aim(town, who, node, leg.to)
-                        .map(|[x, z]| Vec3::new(x, p.y, z)),
                     far,
                     on: (far.filter(|_| level))
                         .map_or(Vec::new(), |far| self.way_on(town, &body, far)),
@@ -2789,7 +2780,6 @@ impl Ladder {
             walker: (walker, order, speed),
             at: (node_of(&body), body.pose.position),
             line,
-            turns: None,
             far: None,
             on: Vec::new(),
         };
@@ -2869,7 +2859,6 @@ impl Ladder {
             walker: (who, order, speed),
             at: (node, p),
             line,
-            turns,
             far,
             on,
         } = way;
@@ -2905,10 +2894,6 @@ impl Ladder {
                 }
                 _ => line,
             };
-            // One beside the walker's next stretch of way can stand off the straight line to its end, or behind it
-            // (#9142): where a way goes round a corner, that line is not where it walks.
-            let next =
-                (turns.map(|to| (p, to))).filter(|&next| !blocks && on_the_way(sp, next).is_some());
             let placed = reads.placed.get_or_insert_with(|| {
                 let mut by = PlacesByNode::new();
                 // A body the world is carrying (stepped aside a tick before, #6040) by where it lands.
@@ -2929,7 +2914,7 @@ impl Ladder {
             let size = size_of(runner, s);
             let on: &[Vec3] = if blocks { &on } else { &[] };
             let reach = match on {
-                [] => away(sp, line, 0).max(next.map_or(0, |next| away(sp, next, 0))),
+                [] => away(sp, line, 0),
                 _ => away(sp, line, 0).max(BEYOND_REACH + APART),
             };
             let taken = placed
@@ -2969,20 +2954,10 @@ impl Ladder {
                 })
             };
             let mut step = None;
-            // Clear of the next stretch, and not onto what comes after it: else out of the line, as where nothing turns.
-            let clear = |way: &Vec<Vec3>| {
-                (way.last()).is_some_and(|&to| to_segment(line.0, line.1, to) >= CLEAR)
-            };
-            let way = match (on, next) {
-                ([], Some(next)) => {
-                    way_aside(town, sn, (sp, size), next, &taken, straight).filter(clear)
-                }
-                _ => None,
-            }
-            .or_else(|| match on {
+            let way = match on {
                 [] => way_aside(town, sn, (sp, size), line, &taken, straight),
                 _ => beyond_aside(town, sn, (sp, size), (line, on), &taken, straight),
-            });
+            };
             if let Some(way) = way {
                 step = self.led_along(runner, (who, order, speed), s, way);
             }

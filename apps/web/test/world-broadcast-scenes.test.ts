@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from 'three';
-import { WorldBroadcast } from '../src/camera/WorldBroadcast.ts';
+import { inFrame, WorldBroadcast } from '../src/camera/WorldBroadcast.ts';
 import { channels } from '../src/camera/scene-channels.ts';
 import { HOLD } from '../src/camera/scene-hold.ts';
 import { SceneStay } from '../src/camera/scene-stay.ts';
@@ -320,14 +320,46 @@ test('#12300: one of a followed scene goes up to another floor: no picture is of
   assert.ok(plain(), 'in the open there is one'); const open_ = (s as unknown as { open: unknown }); const was = open_.open; open_.open = () => false;
   assert.equal(plain(), null, 'everybody hidden from everywhere: none'); open_.open = was; w.close();
 });
-test('#12300: with its people hidden from everywhere the scene is given up, and until then no picture is cut away before it has stood 3 s', async () => {
+test('#12300: with its people hidden from everywhere the scene is given up, and until then a picture is cut away after 1.5 s twice at most, the others after 3 s', async () => {
   const w = await open(); w.play(30); const id = (stayOf(w) as SceneStay).staying!.id, people = (w.b as unknown as { choice: { members: string[] } }).choice.members;
   const box = new Group(); for (const m of people) { const b = new Mesh(new BoxGeometry(.9, 5, .9), new MeshBasicMaterial({ side: 2 })); b.position.set(w.frame[m]!.p[0], 2, w.frame[m]!.p[2]); box.add(b); }
   box.updateMatrixWorld(true); drawn[0]!.add(box);
   try {
     const rows = w.play(25), left = rows.findIndex((r) => r.key !== id); assert.ok(left > 0, 'given up');
     assert.ok(rows[left]!.t - rows[0]!.t < 15, `after ${(rows[left]!.t - rows[0]!.t).toFixed(1)} s`);
-    const cuts = rows.slice(0, left).filter((r) => r.cut).map((r) => r.t); for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i]! - cuts[i - 1]! >= 2.9, `cuts ${(cuts[i]! - cuts[i - 1]!).toFixed(2)} s apart`);
+    const cuts = rows.slice(0, left).filter((r) => r.cut).map((r) => r.t); const gaps = cuts.slice(1).map((t, i) => t - cuts[i]!); assert.ok(gaps.every((g) => g >= 1.45) && gaps.filter((g) => g < 2.9).length <= 2, gaps.map((g) => g.toFixed(2)).join());
     assert.ok(cuts.length, 'another angle was tried');
   } finally { drawn[0]!.remove(box); w.close(); }
+});
+test('#12300: one of a followed scene goes up a stair: one picture that stands shows them the whole way; where no place shows most of the way there is none', async () => {
+  for (const shut of [false, true]) {
+    const w = await open(); w.play(30); const s = stayOf(w) as SceneStay, id = s.staying!.focus, from = [...w.frame[id]!.p] as [number, number, number], began = w.now();
+    const over = new Mesh(new BoxGeometry(60, .2, 60), new MeshBasicMaterial({ side: 2 })); over.position.set(from[0], 1.95, 0); over.updateMatrixWorld(true); if (shut) drawn[0]!.add(over);
+    try {
+      const rows = w.play(5, () => { const t = w.now() - began; w.frame[id]!.p = [from[0] + t * .7, Math.min(3, t * .6), from[2]]; });
+      const on = rows.filter((r) => r.shot.endsWith(':stair'));
+      if (shut) { assert.equal(on.length, 0, 'the way goes through a ceiling'); continue; }
+      assert.ok(on.length > 3 * 20, `it stood ${on.length / 20} s`); assert.equal(on.filter((r) => r.cut).length, 1, 'one cut');
+      assert.ok(inFrame(w.shot()!.pose as never, 16 / 9, [w.frame[id]!.p[0], w.frame[id]!.p[1] + 1, w.frame[id]!.p[2]]), 'in the picture to the top');
+      assert.ok(!w.play(8).at(-1)!.shot.endsWith(':stair'), 'and it ends');
+    } finally { drawn[0]!.remove(over); w.close(); }
+  }
+});
+test('#12300: the planner refuses its shot right after a cut: the picture that has just come stands 3 s all the same', async () => {
+  const w = await open(); w.play(30); const s = stayOf(w) as SceneStay; assert.ok(s.staying?.auto);
+  (w.b as unknown as { stage: { leave(): void } }).stage.leave(); while (!w.play(.05)[0]!.cut) if (w.now() > 90) assert.fail('no cut');
+  w.stage.answer = 'reject'; const rows = w.play(6), next = rows.findIndex((r) => r.cut); assert.ok(next > 0 && (next + 1) * .05 >= 2.9, `the next cut after ${((next + 1) * .05).toFixed(2)} s`); w.close();
+});
+test('#12300: a scene whose people have left the world is over at once', async () => {
+  const w = await open(); w.play(30); const s = stayOf(w) as SceneStay, id = s.staying!.id, of = [...(w.b as unknown as { choice: { members: string[] } }).choice.members];
+  for (const m of of) delete w.frame[m]; const rows = w.play(6), t = rows.findIndex((r) => r.key !== id) * .05; assert.ok(t >= 0 && t < 2, `left after ${t.toFixed(1)} s`); w.close();
+});
+test('#12300: the plain view of a followed scene in a house stands in the house, not outdoors before its window', async () => {
+  // (the house lies on either side of them, so that one of the two is not where the view would stand by itself)
+  for (const to of [1, -1]) for (const axis of [0, 2]) {
+    const w = await open(); w.play(30); const s = stayOf(w) as SceneStay, inner = w.b as unknown as { choice: { members: string[] } }, me = w.frame[s.staying!.focus]!.p;
+    const roomAt = (...q: [number, number, number]) => ((q[axis]! - me[axis]!) * to > -2 ? 1 : 0); Object.defineProperty(w.b, 'space', { configurable: true, get: () => ({ map: { roomAt } }) });
+    s.staying!.view = null; s.staying!.sought = -Infinity; const plain = s.plainShot(inner.choice as never, w.frame, w.now(), drawn); Reflect.deleteProperty(w.b, 'space');
+    assert.equal(roomAt(...plain!.pose.position as [number, number, number]), 1, `${to} ${axis}: ${plain!.pose.position}`); w.close();
+  }
 });

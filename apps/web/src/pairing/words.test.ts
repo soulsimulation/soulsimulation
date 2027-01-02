@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { alreadyLine, answeredLine, askedAgo, deviceName, isChatApp, isFault, loginWords, pairWords, refusedLine, SOULS_MOST, stillWaiting } from './words.ts';
+import { alreadyLine, answeredLine, askedAgo, deviceName, isChatApp, isFault, loginWords, pairWords, refusedLine, stillWaiting } from './words.ts';
+import { newSoulWords, seeHref, SIGNED_OUT } from './new-soul.ts';
 
 test('#9850: a fault of the directory\'s says to try again, never to ask for a new code', () => {
   for (const fault of ['keys-unavailable', 'store', 'store-unreachable', 'tokens-file']) {
@@ -19,11 +20,10 @@ test('#9850: a fault of the directory\'s says to try again, never to ask for a n
 
 test('#9902: a full account is told the limit and what makes room, and never to ask for a new code', () => {
   const said = refusedLine('too-many');
-  assert.equal(said, "Not approved yet: you have 20 Souls, the most one account can have. Retire one to make room, then approve this again. "
+  assert.equal(said, "Not approved yet: you already have as many Souls as one account can have here. Retire one to make room, then approve this again. "
     + "A Soul is retired from its card on its world's page or, if its world is archived, under My Souls on the home page.");
   assert.equal(stillWaiting('too-many'), true);
-  const directory = readFileSync(new URL('../../../../v2/crates/directoryd/src/pairing/mod.rs', import.meta.url), 'utf8');
-  assert.equal(Number(/pub const SOUL_CAP: usize = (\d+);/.exec(directory)![1]), SOULS_MOST);
+  assert.doesNotMatch(said, /\d/, 'the number is the directory\'s own setting, which this page does not know');
   // These settled the request: a new code, or a new Soul, is what helps
   for (const refused of ['soul-retired', 'not-yours', 'unknown-soul']) {
     assert.doesNotMatch(refusedLine(refused), new RegExp(refused));
@@ -68,10 +68,25 @@ test('a Soul request keeps the Soul words the page starts with', () => {
   assert.equal(w.term, 'Soul');
   assert.equal(w.what, null);
   assert.deepEqual(pairWords(undefined), w, 'an answer without a scope is a Soul\'s');
-  // the page's own first words are the Soul's, so a Soul's card reads the same before and after the request shows
+  // signed out, nothing is known of the request: the page's own first words say so, as the script's do
   const page = readFileSync(new URL('../../pair.html', import.meta.url), 'utf8').replace(/\s+/g, ' ');
-  assert.ok(page.includes(`<h1 id="heading">${w.heading}</h1>`));
-  assert.ok(page.includes(w.warn), 'the warning on the page is the Soul\'s');
+  assert.ok(page.includes(`<h1 id="heading">${SIGNED_OUT.heading}</h1>`));
+  assert.ok(page.includes(SIGNED_OUT.warn));
+});
+
+test('a new Soul\'s request names the Soul and its world, says what Approve allows, and leads to the Soul (#12300)', () => {
+  const w = newSoulWords('Wren', 'Eden');
+  assert.equal(w.heading, 'Wren, your new Soul in Eden');
+  for (const s of ['act and speak as Wren in Eden', 'nothing else with your account', 'disconnect it at any time', 'Approve only if you asked for this yourself', 'the same code']) assert.ok(w.warn.includes(s), s);
+  assert.match(w.approved, /^Approved\. Wren arrives in Eden .*I approved it\.$/);
+  const bare = newSoulWords(null, null);
+  assert.equal(bare.heading, 'A new Soul for you in its world');
+  assert.doesNotMatch(`${bare.heading} ${bare.warn} ${bare.approved}`, /null|undefined/);
+  const hex = 'ab'.repeat(16);
+  assert.equal(seeHref('eden', `soul-${hex}-0`), `/w/eden/?follow=1#soul/s_${hex}-0`);
+  assert.equal(seeHref('eden'), '/w/eden/');
+  assert.equal(seeHref('eden', 'creator-00-0'), '/w/eden/');
+  for (const world of [null, '', '../x', 'https://elsewhere.example', 'a/b']) assert.equal(seeHref(world, `soul-${hex}-0`), null);
 });
 
 test('#5914: an answered code says how it was answered, never unknown-code', () => {

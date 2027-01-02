@@ -234,7 +234,7 @@ test('#4986 review: a hung CDN, a lazy chunk or style that fails, a worker that 
   const seen = runCdn(js, { appCdn: CDN }); new (seen.window.Worker as unknown as new (u: string, o?: unknown) => object)(`${CDN}history-worker-D7OBKG8k.js`, { type: 'module' });
   seen.marks.push('sim:card-done'); seen.Original.made.at(-1)!.fire('error', { type: 'error' }); assert.deepEqual(seen.replaced, [], 'the viewer keeps their place');
   // but the stream's reader does: the card can go before it has failed, and without it nobody in the world lives. Its name is what reader.ts gives it
-  const live = runCdn(js, { appCdn: CDN }), named = /source\/worker\.ts', import\.meta\.url\), (\{[^}]*\})/.exec(readFileSync(new URL('../v2-engine/reader.ts', import.meta.url), 'utf8'))![1];
+  const live = runCdn(js, { appCdn: CDN }), named = /'\.\/worker\.ts', import\.meta\.url\), (\{[^}]*\})/.exec(readFileSync(new URL('../v2-engine/reader.ts', import.meta.url), 'utf8'))![1];
   live.marks.push('sim:card-done'); new (live.window.Worker as unknown as new (u: string, o?: unknown) => object)(`${CDN}worker-C1tn-FgR.js`, vm.runInNewContext(`(${named})`)); new (live.window.Worker as unknown as new (u: string, o?: unknown) => object)(`${CDN}made.worker-DJhNI9sq.js`, { type: 'module' });
   const [reader, bugbot] = live.Original.made.slice(-2); bugbot.fire('error', { type: 'error' }); assert.deepEqual(live.replaced, [], 'a bugbot\'s look is drawn on the page');
   reader.fire('error', { type: 'error' }); reader.fire('error', { type: 'error' }); assert.deepEqual(live.replaced, ['/w/eden/?appcdn=0#watch'], 'once');

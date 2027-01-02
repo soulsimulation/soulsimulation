@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { envelopeShapes, mouthOf } from './balloon.mesh.ts';
 import { MaterialLib } from '../materials.ts';
 import { meshFor, type MeshCtx } from '../registry.ts';
-import { BALLOON, buildBalloon } from '../../things/WorldBalloonRide.ts';
+import { BALLOON, buildBalloon } from '../../things/balloon-cabin.ts';
 
 {
   const shapes = [{ kind: 'lathe', at: [0, 3.2, 0], tint: 'env' }, { kind: 'extrude', at: [0, .02, 0], tint: 'basket' }, { kind: 'extrude', at: [0, .78, 0], tint: 'rim' },

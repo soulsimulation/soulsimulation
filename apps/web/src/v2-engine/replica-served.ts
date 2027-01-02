@@ -3,7 +3,7 @@
 // world routed to v2 (`<world>/replica.js` and `replica_bg.wasm`, the deployed v2 client's own files; the launcher's
 // cutover.mjs), so its bytes are always the running world's. The page's reader (reader.ts) posts that address to the
 // worker before the stream; it is taken here, ahead of the worker's own handler.
-type Replica = { default: () => Promise<unknown>; StreamPlayer: unknown; readPointer: unknown; historyAt: unknown; historyTimeline: unknown; courseAt: unknown; groundSheet?: unknown; groundSquare?: unknown; roamAt?: unknown };
+export type Replica = { default: (from?: { module_or_path: Promise<Response> }) => Promise<unknown>; StreamPlayer: unknown; readPointer: unknown; historyAt: unknown; historyTimeline: unknown; courseAt: unknown; groundSheet?: unknown; groundSquare?: unknown; roamAt?: unknown };
 
 let address: (url: string) => void = () => {};
 const served = new Promise<string>((y) => { address = y; });
@@ -43,6 +43,15 @@ export let roamAt: any;
  *  head script asked the CDN for it before the page's code had even run. */
 export const REPLICA_CDN_HANG_MS = 8_000;
 
+/** How the module at an address is asked for, how it is started, and how often both are tried: once, and a failure is told at once
+ *  (the history's worker loads it again at the next look back). The stream's reader tries on until it holds: replica-again.ts,
+ *  which only its worker carries, sets its own ways here (#12300). */
+export const ways = {
+  open: (from: string): Promise<Replica> => import(/* @vite-ignore */ from),
+  start: (m: Replica, _from: string): Promise<unknown> => m.default(),
+  hold: <T>(load: () => Promise<T>): Promise<T> => load(),
+};
+
 /** Loads the served replica.js, which fetches replica_bg.wasm beside itself (wasm-bindgen's `--target web` init).
  *  #4986: an address on the asset CDN carries the origin's copy after a `#` (`<cdn address>#<origin path>`,
  *  replica-cdn.ts): that one is loaded when the CDN's does not load (its module, in REPLICA_CDN_HANG_MS, or its WASM),
@@ -52,11 +61,11 @@ export default async function init(): Promise<unknown> {
   const url = await served, at = url.indexOf('#'), origin = at < 0 ? '' : url.slice(at + 1);
   const load = async (from: string, hang = 0) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const module = import(/* @vite-ignore */ from) as Promise<Replica>;
+    const module = ways.open(from);
     const m = await (hang ? Promise.race([module, new Promise<never>((_, no) => { timer = setTimeout(() => no(Error(`replica: ${from} did not load in ${hang} ms`)), hang); })]).finally(() => clearTimeout(timer)) : module);
-    return { m, started: await m.default() };
+    return { m, started: await ways.start(m, from) };
   };
-  const { m, started } = await (at < 0 ? load(url) : load(url.slice(0, at), REPLICA_CDN_HANG_MS).catch((error: unknown) => {
+  const { m, started } = await ways.hold(() => at < 0 ? load(url) : load(url.slice(0, at), REPLICA_CDN_HANG_MS).catch((error: unknown) => {
     if (!/^\/(?!\/)[A-Za-z0-9._/-]+\/replica\.js$/.test(origin) || origin.includes('..')) throw error;
     return load(new URL(origin, location.origin).href);
   }));

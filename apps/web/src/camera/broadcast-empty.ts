@@ -59,6 +59,8 @@ export const EMPTY = {
   give: 6,
   /** And a picture of it that has just come stands for so long (s), whatever is wrong with it: one cut right after another is a flash. */
   stands: 3,
+  /** But one with nobody of them in it only so long (s), `often` times in `within` s at most. */
+  blank: 1.5, often: 2, within: 12,
   /** #7980: a solid in the nearer `short` of the way to the subject, facing the lens (the cosine of its face to the line
    *  of sight at least `facing`: a side wall met edge on is none), over `cover` of the frame's area, stands between the
    *  lens and the subject. #7991: 0.12, not a sixth: an open leaf beside the Soul a fifth of the frame wide and two thirds
