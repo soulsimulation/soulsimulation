@@ -50,11 +50,11 @@ export function SoulChat({log,version,tick,colours,worldName,handle,poseOf,entit
   for(const r of log.rows){if(r.p!==undefined)continue;if(now-r.at>HERE_MS||r.replay){r.p=null;r.place=null;continue;}if(places){r.p=poseOf(r.soulId);r.place=r.p?places.of(r.p):null;}}
   return chatGroups(log.rows.filter(r=>(tick===null||r.tick<=tick)&&(!talk||r.kind!=='did')),open);
  },[log,version,upTo,open,places,talk]);// eslint-disable-line react-hooks/exhaustive-deps -- `upTo` says when the picture's tick changes what is shown
- // the words the subtitles show now: their row is lit, so that the two are read as one
  // the faces of those who spoke last: the world draws one for each Soul and look while it is wanted, never one for each line (souls/SoulAvatars.ts)
  const speakers=[...new Set(groups.filter(g=>g.kind==='said').map(g=>g.soulId).reverse())].slice(0,FACES).sort().join('\n'),[,drawn]=useState(0);
  useEffect(()=>{const change=()=>drawn(n=>n+1);soulAvatars.events.addEventListener('change',change);return()=>soulAvatars.events.removeEventListener('change',change);},[]);
  useEffect(()=>{if(!speakers)return;const drop=speakers.split('\n').map(wantPortrait);return()=>{for(const f of drop)f();};},[speakers]);
+ // the words the subtitles show now: their row is lit, so that the two are read as one
  const said=new Set((subtitlesOnAir()?.speaking??[]).map(s=>s.soulId)),lit=new Set<string>();
  if(said.size)for(let i=groups.length-1,left=new Set(said);i>=0&&left.size&&i>groups.length-40;i--){const g=groups[i]!;if(g.kind==='said'&&left.delete(g.soulId))lit.add(g.lines.at(-1)!.key);}
 
@@ -99,7 +99,7 @@ function Roster({here,colours,press}:{here:readonly Here[];/** Who sleeps and ha
 }
 
 /** As one reads it: a letter with its marks, or a whole emoji. */
-const firstLetter=(name:string)=>[...new Intl.Segmenter().segment(name.trim())][0]?.segment.toUpperCase()??'';
+const firstLetter=(name:string)=>{const n=name.trim();return ((typeof Intl.Segmenter==='function'?[...new Intl.Segmenter().segment(n)][0]?.segment:[...n][0])??'').toUpperCase();};
 type Press={follow:(id:string,name:string)=>void;look:(r:ChatRow)=>void;place:(p:Point|null|undefined)=>void;unfold:(key:string)=>void;whole:(key:string)=>void};
 const sameGroup=(a:{g:ChatGroup;colour:string;face?:string;lit:string|null;full:ReadonlySet<string>;fresh:boolean;near:boolean;press:Press},b:typeof a)=>a.colour===b.colour&&a.face===b.face&&a.near===b.near&&a.lit===b.lit&&a.full===b.full&&a.fresh===b.fresh&&a.g.more===b.g.more&&a.g.place===b.g.place&&a.g.name===b.g.name&&a.g.lines.length===b.g.lines.length&&a.g.lines.at(-1)===b.g.lines.at(-1)&&a.g.size===b.g.size;
 const Group=memo(function Group({g,colour,face,near,lit,full,press}:{g:ChatGroup;/** Of something done: one for each name in it. */colour:string;/** The speaker's portrait; none until the world has drawn it. */face?:string;/** From where the line above is: the place is not said again. */near:boolean;lit:string|null;full:ReadonlySet<string>;fresh:boolean;press:Press}){

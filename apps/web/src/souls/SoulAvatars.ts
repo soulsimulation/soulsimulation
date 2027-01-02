@@ -80,19 +80,19 @@ const PORTRAIT_LOOK_MS=2_000;
  * The pixels come back without waiting for the GPU (a pixel buffer and a fence, readRenderTargetPixelsAsync): the copy
  * is queued before the target is drawn again, so several may be in flight. */
 export class WorldSoulAvatars{
- private target:THREE.WebGLRenderTarget|null=null;private failed=false;private frame=-1;private spent=0;private pending=new Map<string,Promise<void>>();private latest=new Map<string,[string,THREE.Object3D,boolean]>();private keys=new Map<string,string>();private looked=new Map<string,[THREE.Object3D,number]>();
+ private target:THREE.WebGLRenderTarget|null=null;private failed=false;private frame=-1;private spent=0;private pending=new Map<string,Promise<void>>();private latest=new Map<string,[string,THREE.Object3D,boolean]>();private keys=new Map<string,string>();/** By the body's uuid: whoever has left the world is not kept in memory by its portrait. */private looked=new Map<string,[string,number]>();
  private scene=new THREE.Scene();private camera=new THREE.PerspectiveCamera(PORTRAIT_FOV,1,.01,100);
  private renderer:THREE.WebGLRenderer;
  constructor(renderer:THREE.WebGLRenderer){this.renderer=renderer;this.scene.add(new THREE.HemisphereLight(0xffffff,0x67543f,3));const light=new THREE.DirectionalLight(0xffffff,3);light.position.set(2,4,3);this.scene.add(light);}
  async capture(id:string,key:string,body:THREE.Object3D|null,rigid:boolean,now:number):Promise<void>{
   if(!body||this.failed)return;
-  const last=this.looked.get(id);if(last&&last[0]===body&&now-last[1]<PORTRAIT_LOOK_MS)return;
+  const last=this.looked.get(id);if(last&&last[0]===body.uuid&&now-last[1]<PORTRAIT_LOOK_MS)return;
   // one readback a Soul at a time: a capture asked meanwhile is kept, the latest one only, and drawn when it ends
   const inFlight=this.pending.get(id);
   if(inFlight){this.latest.set(id,[key,body,rigid]);return inFlight.then(()=>{const next=this.latest.get(id);if(!next)return this.pending.get(id);/* another waiter drew the latest: wait for it */this.latest.delete(id);return this.capture(id,next[0],next[1],next[2],performance.now());});}
   if(now!==this.frame){this.frame=now;this.spent=0;}if(this.spent>=PORTRAIT_FRAME_MS)return;const surfaces:string[]=[];let arriving=false;body.traverse(o=>{const m=o as THREE.Mesh;if(m.isMesh&&m.userData.bodyModel==='stand-in'&&body.userData.bodyModel!=='stand-in')arriving=true;if(m.isMesh&&!activityProp(o))surfaces.push(m.geometry.uuid+':'+[m.material].flat().map(material=>material.uuid+':'+((material as THREE.MeshStandardMaterial).map?.uuid??'')).join(','));});
   if(arriving)return; // #10571: the body is still growing out of its stand-in: the next look, once it stands alone
-  key+='|'+surfaces.join(';');if(this.keys.get(id)===key){this.looked.set(id,[body,now]);return;}const started=performance.now();
+  key+='|'+surfaces.join(';');if(this.keys.get(id)===key){this.looked.set(id,[body.uuid,now]);return;}const started=performance.now();
   let portrait:THREE.Object3D|null=null,read:Promise<unknown>|null=null;const pixels=new Uint8Array(96*96*4);
   const fail=()=>{this.failed=true;this.target?.dispose();this.target=null;soulAvatars.images.delete(id);soulAvatars.sources.delete(id);soulAvatars.events.dispatchEvent(new Event('change'));};
   try{
